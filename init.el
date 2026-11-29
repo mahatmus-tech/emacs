@@ -152,7 +152,7 @@
   :demand t
   :init
   (setq modus-themes-mixed-fonts t) ;. tables, code, drawers, dates and checkboxes inherit fixed-pitch, so they stay monospace under variable-pitch-mode in Org (me/set-prose-font, custom.el)
-  (setq modus-themes-headings '((1 . (1.3)) (2 . (1.15)) (3 . (1.05)) (t . (1.0))))) ;. heading scale for every theme; no weight or family, headings follow the buffer's proportional font
+  (setq modus-themes-headings '((1 . (1.6)) (2 . (1.35)) (3 . (1.15)) (t . (1.0))))) ;. heading scale for every theme; no weight or family, headings follow the buffer's proportional font
 
 (use-package omarchy ;> omarchy visual themes
   :straight nil ;. local clone of omarchy.el, not a package-archive install
@@ -775,7 +775,8 @@
   (org-mode . org-modern-mode)
   (org-agenda-finalize . org-modern-agenda)
   :custom
-  (org-modern-table nil)) ;. off because org-modern would draw a table that org-table-wrap already redrew a second time
+  (org-modern-table nil) ;. off because org-modern would draw a table that org-table-wrap already redrew a second time
+  (org-modern-list '((?+ . "◦") (?- . "•") (?* . "•")))) ;. round bullets instead of the default plus, dash and star glyphs
 
 (use-package org-table-wrap ;> a table wider than the window is drawn wrapped inside its cells; display overlay only, the buffer text is never changed, and it shows as plain Org text while point is in it
   :straight (:host github :repo "benthamite/org-table-wrap")

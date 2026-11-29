@@ -628,6 +628,67 @@ foreign Org file would otherwise run shell code on export."
   "Return RELATIVE expanded under `me/org-directory'."
   (expand-file-name relative me/org-directory))
 
+(defvar me/org-line-spacing 0.35 ;> `line-spacing' of every Org buffer, as a fraction of the line height
+  "Extra space between the visual lines of an Org buffer.
+Set it with \\[eval-expression] and run `me/org-reading-retune'.")
+
+(defvar me/org-heading-gap 0.9 ;> `line-spacing' of the newline before a heading, which moves the heading down; has to exceed `me/org-line-spacing' to show
+  "Extra room above an Org heading, as a `line-spacing' value.
+Set it with \\[eval-expression] and run `me/org-reading-retune'.")
+
+(defvar me/org-list-item-gap 0.6 ;> `line-spacing' of the newline that ends a list item line; has to exceed `me/org-line-spacing' to show
+  "Extra room below a line of an Org list item, as a `line-spacing' value.
+Set it with \\[eval-expression] and run `me/org-reading-retune'.")
+
+(defun me/org-match-newline-before-heading (limit) ;> font-lock matcher for the newline that ends the line above a heading
+  "Find the next newline before LIMIT that is followed by an Org heading.
+Set the match data to that newline and return t, or return nil.  The gap
+goes on the newline above the heading because a `line-spacing' text
+property on the newline of the heading itself does not move it."
+  (let ((found nil))
+    (while (and (not found) (search-forward "\n" limit t))
+      (when (looking-at-p "\\*+ ")
+        (set-match-data (list (1- (point)) (point)))
+        (setq found t)))
+    found))
+
+(defun me/org-font-lock-extend-to-previous-line () ;> font-lock region extension: a heading refontifies the line above it, which holds its gap
+  "Move `font-lock-beg' to the previous line when it starts at a heading.
+Return non-nil when it moved.  For `font-lock-extend-region-functions'.
+Without it a new heading gets its gap only when the line above is
+fontified again."
+  (when (and (> font-lock-beg (point-min))
+             (save-excursion
+               (goto-char font-lock-beg)
+               (and (bolp) (looking-at-p "\\*+ "))))
+    (setq font-lock-beg (save-excursion
+                          (goto-char font-lock-beg)
+                          (forward-line -1)
+                          (point)))
+    t))
+
+(defvar me/org-reading-font-lock-keywords ;> font-lock rules of the reading view: a gap after list item lines and above headings
+  '(("^\\(?:[ \t]*\\(?:[-+]\\|[0-9]+[.)]\\)\\|[ \t]+\\*\\) .*\\(\n\\)" ;. a list item line, `*' bullets only when indented; match 1 is its newline
+     (1 (list 'face nil 'line-spacing me/org-list-item-gap))) ;. evaluated at fontification time, so a changed variable applies after `font-lock-flush'
+    (me/org-match-newline-before-heading
+     (0 (list 'face nil 'line-spacing me/org-heading-gap)))) ;. second, so the heading gap wins on a newline that both rules match
+  "Font-lock keywords that give Org list items and headings their gaps.")
+
+(defun me/org-reading-retune () ;> tune live: apply the spacing variables to every Org buffer without reloading
+  "Apply `me/org-line-spacing' and the two gap variables to all Org buffers.
+Set a variable with \\[eval-expression], then run this command.  Each Org
+buffer gets its `line-spacing' back, is refontified so the gaps are
+computed again, and has its header grid redrawn unless the raw header is
+shown."
+  (interactive)
+  (dolist (buf (buffer-list))
+    (with-current-buffer buf
+      (when (derived-mode-p 'org-mode)
+        (setq-local line-spacing me/org-line-spacing)
+        (font-lock-flush)
+        (unless me/org-header--raw
+          (me/org-header-draw))))))
+
 (defun me/org-reading-setup () ;> buffer-local reading view for every Org buffer: soft wrap, no line numbers, airy lines
   "Set up the current Org buffer for reading.
 Turn on `visual-line-mode', turn off `display-line-numbers-mode', add
@@ -636,11 +697,14 @@ on `variable-pitch-mode' and cancel the prose scale on `fixed-pitch', so
 tables and code keep the editor size.  Run from `org-mode-hook'."
   (visual-line-mode 1) ;. wraps at word boundaries; also sets truncate-lines to nil, which beats the global t
   (display-line-numbers-mode -1) ;. the gutter sits next to prose; global-display-line-numbers-mode stays on elsewhere
-  (setq-local line-spacing 0.15) ;. fraction of the line height, so it follows the font size
+  (setq-local line-spacing me/org-line-spacing) ;. fraction of the line height, so it follows the font size
   (when me/prose-font-applied
     (variable-pitch-mode 1) ;. buffer-local remap of default to variable-pitch; Modus keeps tables and code on fixed-pitch
     (face-remap-add-relative 'fixed-pitch :height (/ 1.0 me/prose-font-scale))) ;. a relative height multiplies the remapped default (130 x 1.05), so divide it back; buffer-local, other buffers keep fixed-pitch at 1.0
   (add-hook 'text-scale-mode-hook #'me/org-reading-refit nil t) ;. `text-scale-adjust' changes glyph widths without resizing any window, so nothing else would refit the tables
+  (add-to-list (make-local-variable 'font-lock-extra-managed-props) 'line-spacing) ;. font-lock then removes the property when it refontifies, so text that stops being a heading or list item loses its gap
+  (add-hook 'font-lock-extend-region-functions #'me/org-font-lock-extend-to-previous-line nil t) ;. a new heading refontifies the line above it, which holds its gap
+  (font-lock-add-keywords nil me/org-reading-font-lock-keywords 'append) ;. the list item and heading gaps; appended, so Org's own rules run first
   (add-hook 'post-command-hook #'me/org-header-post-command nil t) ;. shows the raw header while point is in it and brings the grid back after
   (add-hook 'after-revert-hook #'me/org-header-draw nil t) ;. revert-buffer replaces the text, which drops the overlays
   (me/org-header-draw)) ;. the grid is there from the first display
