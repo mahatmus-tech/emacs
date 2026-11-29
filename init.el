@@ -780,22 +780,27 @@
   (org-mode . org-modern-mode)
   (org-agenda-finalize . org-modern-agenda)
   :custom
-  (org-modern-table nil) ;. off because org-modern would draw a table that org-table-wrap already redrew a second time
+  (org-modern-table nil) ;. off because org-modern would draw every table a second time, org-table-wrap already boxes them all
   (org-modern-list '((?+ . "◦") (?- . "•") (?* . "•"))) ;. round bullets instead of the default plus, dash and star glyphs
   (org-modern-block-name (me/org-callout-block-names))) ;. resumo and atencao blocks become tinted cards, every other block keeps its default look (custom.el, Org)
 
-(use-package org-table-wrap ;> a table wider than the window is drawn wrapped inside its cells; display overlay only, the buffer text is never changed, and it shows as plain Org text while point is in it
+(use-package org-table-wrap ;> every table is drawn as a box and one wider than the window wraps inside its cells; display overlay only, the buffer text is never changed, and it shows as plain Org text while point is in it
   :straight (:host github :repo "benthamite/org-table-wrap")
   :hook (org-mode . org-table-wrap-mode)
   :custom
   (org-table-wrap-width-fraction 1.0) ;. the default 0.75 drew a 90-column body at 66 columns, so rows grew tall; the pixel fit pass still shrinks a table that overflows
+  (org-table-wrap-padding 2) ;. two spaces on each side of a cell instead of one, the box breathes
   :config
   (advice-add 'org-table-wrap--apply-overlay :after #'me/org-table-wrap-draw-by-display) ;. [fix]: draw with `display' so the page scrolls back up over the table
   (advice-add 'org-table-wrap--table-width :around #'me/org-table-wrap-measure-bare) ;. [fix]: measure the table, not its drawing
   (advice-add 'org-table-wrap--add-face :override #'me/org-table-wrap-add-face) ;. [fix]: no extra fixed-pitch face on `=code=' cells, else their glyphs draw narrower and the row drifts
   (advice-add 'org-table-wrap--rendered-line-pixel-width :override #'me/org-table-wrap-rendered-width) ;. [fix]: measure the drawn table without the window width as its limit, so an overflow is seen and shrunk
   (advice-add 'org-table-wrap--allocate-widths :filter-args #'me/org-table-wrap-scale-allocation) ;. [fix]: budget in table glyphs, not frame columns, so tables fit at any text scale
-  (advice-add 'org-table-wrap--post-command :around #'me/org-table-wrap-skip-while-scrolling)) ;. [fix]: scrolling must not unwrap or wrap a table, that is what made the page jump
+  (advice-add 'org-table-wrap--post-command :around #'me/org-table-wrap-skip-while-scrolling) ;. [fix]: scrolling must not unwrap or wrap a table, that is what made the page jump
+  (advice-add 'org-table-wrap--table-width :filter-return #'me/org-table-wrap-always) ;. a table is never "narrow enough" to stay plain text, so every table gets the box
+  (advice-add 'org-table-wrap--allocate-widths :around #'me/org-table-wrap-natural-when-fits '((depth . 100))) ;. innermost, so it sees the budget already converted; a table that fits keeps its natural width
+  (advice-add 'org-table-wrap--parse-table :filter-return #'me/org-table-wrap-bold-header) ;. the header rows above the first rule are bold
+  (advice-add 'org-table-wrap--parse-table :filter-return #'me/org-table-wrap-plain-cells)) ;. [fix]: a footnote reference in a cell is drawn narrow by its `display' property, so the right border drifted on that row
 
 (use-package org-appear ;> show the emphasis markers (*bold*, =code=) while point is inside the text; org-hide-emphasis-markers is on
   :hook (org-mode . org-appear-mode))

@@ -1109,6 +1109,50 @@ are, since each border is one glyph."
                          "/DONE|CANCELED" 'file)
         (message "Archived %d DONE/CANCELED entries" n)))))
 
+(defun me/org-table-wrap-always (_width) ;> org-table-wrap (a13daf6) only draws a table wider than the window; a table width of "infinite" makes it draw every table as a box
+  "Return a table width that never fits the window.
+Filter-return advice for `org-table-wrap--table-width', which is only used to
+compare the table with the window width in `org-table-wrap--process-table'.
+Together with `me/org-table-wrap-natural-when-fits' a table that fits keeps
+its natural width."
+  most-positive-fixnum)
+
+(defun me/org-table-wrap-natural-when-fits (fn natural available) ;> a table that fits keeps its natural column widths, so a boxed small table is as wide as its text and not stretched to the window
+  "Return NATURAL column widths when they fit in AVAILABLE, else call FN.
+Around advice for `org-table-wrap--allocate-widths', added with depth 100 so
+it is the innermost one and AVAILABLE is already converted by
+`me/org-table-wrap-scale-allocation'.  Every width is at least
+`org-table-wrap-min-column-width'."
+  (if (<= (apply #'+ (append natural nil)) available)
+      (vconcat (mapcar (lambda (w) (max w org-table-wrap-min-column-width)) natural))
+    (funcall fn natural available)))
+
+(defun me/org-table-wrap-bold-header (rows) ;> the rows above the first rule are the header, drawn bold; Org tables have no other header marker
+  "Add the `bold' face to the header cells in ROWS and return ROWS.
+Filter-return advice for `org-table-wrap--parse-table'.  ROWS holds the symbol
+`hline' or a list of cell strings.  The header is every data row before the
+first `hline' that follows a data row; a table without one has no header."
+  (let ((rest rows) header)
+    (while (and rest (not (and header (eq (car rest) 'hline))))
+      (when (consp (car rest)) (push (car rest) header)) ;. a rule above the first data row is skipped
+      (setq rest (cdr rest)))
+    (when rest ;. the loop stopped at a rule below the header
+      (dolist (row header)
+        (dolist (cell row)
+          (add-face-text-property 0 (length cell) 'bold nil cell)))))
+  rows)
+
+(defun me/org-table-wrap-plain-cells (rows) ;> [fix]: a cell with a `display' property (a footnote reference drawn as a small superscript) is narrower than its characters, and the box, which counts characters, drifts left on that row
+  "Remove the `display' property from every cell of ROWS and return ROWS.
+Filter-return advice for `org-table-wrap--parse-table'.  The box puts one
+character in one table glyph, so text that draws narrower breaks the
+right border; the cell strings are copies, the buffer text is not touched."
+  (dolist (row rows)
+    (when (consp row)
+      (dolist (cell row)
+        (remove-text-properties 0 (length cell) '(display nil) cell))))
+  rows)
+
 (defvar me/mermaid-cli-path (executable-find "mmdc") ;> mmdc for ob-mermaid; nil falls back to ob-mermaid's own PATH lookup; pin one in local.el
   "Path to the mermaid CLI.
 Override in `local.el' to pin a specific version; see local.el.example.")
