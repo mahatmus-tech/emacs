@@ -7,6 +7,7 @@
 (defvar dirvish-side-auto-expand)
 (defvar org-gcal-client-id)
 (defvar org-gcal-client-secret)
+(defvar org-link-bracket-re)
 (defvar org-map-continue-from)
 (declare-function auth-info-password "auth-source")
 (declare-function auth-source-search "auth-source")
@@ -31,6 +32,7 @@
 (declare-function org-collect-keywords "org")
 (declare-function org-map-entries "org")
 (declare-function org-export-derived-backend-p "ox")
+(declare-function org-link-open-from-string "ol")
 (declare-function tabspaces--list-tabspaces "tabspaces")
 (declare-function tabspaces--local-buffer-p "tabspaces")
 (declare-function tabspaces-reset-buffer-list "tabspaces")
@@ -638,19 +640,229 @@ tables and code keep the editor size.  Run from `org-mode-hook'."
   (when me/prose-font-applied
     (variable-pitch-mode 1) ;. buffer-local remap of default to variable-pitch; Modus keeps tables and code on fixed-pitch
     (face-remap-add-relative 'fixed-pitch :height (/ 1.0 me/prose-font-scale))) ;. a relative height multiplies the remapped default (130 x 1.05), so divide it back; buffer-local, other buffers keep fixed-pitch at 1.0
-  (add-hook 'text-scale-mode-hook #'me/org-reading-refit nil t)) ;. `text-scale-adjust' changes glyph widths without resizing any window, so nothing else would refit the tables
+  (add-hook 'text-scale-mode-hook #'me/org-reading-refit nil t) ;. `text-scale-adjust' changes glyph widths without resizing any window, so nothing else would refit the tables
+  (add-hook 'post-command-hook #'me/org-header-post-command nil t) ;. shows the raw header while point is in it and brings the grid back after
+  (add-hook 'after-revert-hook #'me/org-header-draw nil t) ;. revert-buffer replaces the text, which drops the overlays
+  (me/org-header-draw)) ;. the grid is there from the first display
 
 (defun me/org-reading-refit () ;> [fix]: after a text scale change the table wrap is still the one computed for the old glyph width, so tables overflow and wrap again
   "Redo the wrapped tables of the current Org buffer after a short idle time.
 Run from the buffer-local `text-scale-mode-hook', as the package does for a
-window resize."
+window resize.  Redraw the header grid too, unless its raw text is shown."
+  (unless me/org-header--raw
+    (me/org-header-draw)) ;. the value column is measured in pixels, so a new glyph width moves it
   (when (and (derived-mode-p 'org-mode) (bound-and-true-p org-table-wrap-mode))
     (org-table-wrap--window-size-changed nil)))
+
+(defvar me/org-header-hidden-keys '("startup") ;> lower-case keyword names whose line takes no space in the header grid
+  "Keywords at the top of an Org file that the header grid hides.")
+
+(defvar me/org-header-labels '(("filetags" . "tags")) ;> (keyword . label), keyword in lower case; a keyword not listed is its own label
+  "Labels the header grid shows in place of a keyword name.")
+
+(defvar me/org-header-date-format "%d %b %Y" ;> `format-time-string' format for a header value that is exactly YYYY-MM-DD
+  "Format of a header date value; the month name follows the locale.")
+
+(defvar me/org-header-gap 2 ;> space between the widest label and the value column, in default character widths
+  "Width of the gap between the label column and the value column.")
+
+(defface me/org-header-label '((t :inherit (shadow fixed-pitch))) ;> dim label of the header grid, in the editor font so it lines up with the chips
+  "Face of the labels in the Org document header grid.")
+
+(defvar-local me/org-header--raw nil ;> non-nil while the raw header text is shown for editing
+  "Non-nil when the header of this buffer is drawn as raw Org text.")
+
+(defvar-local me/org-header--last-point nil ;> point after the previous command, so only a real move reveals the raw header
+  "Point after the last command, or nil before the first one.")
+
+(defvar-local me/org-header--timer nil ;> idle timer that brings the grid back after point left the header
+  "Pending timer that redraws the header grid, or nil.")
+
+(defvar me/org-header-link-map ;> clicking a drawn header link opens it, as the same link opens in the body
+  (let ((map (make-sparse-keymap)))
+    (define-key map [mouse-1] #'me/org-header-open-link)
+    (define-key map [mouse-2] #'me/org-header-open-link)
+    map)
+  "Keymap of a link drawn in the Org document header.")
+
+(defun me/org-header--drawer-end () ;> position after the property drawer that opens the buffer, nil when there is none
+  "Return the position after the top property drawer, or nil.
+Look from the start of the widened buffer."
+  (save-excursion
+    (goto-char (point-min))
+    (when (looking-at-p "[ \t]*:PROPERTIES:[ \t]*$")
+      (when (re-search-forward "^[ \t]*:END:[ \t]*$" nil t)
+        (forward-line 1)
+        (point)))))
+
+(defun me/org-header-bounds () ;> (BEG . END) of the drawer and keyword lines that open the buffer, nil when no keyword line is there
+  "Return the header region of the current buffer as (BEG . END), or nil.
+The header is an optional property drawer followed by consecutive
+`#+key:' lines.  A drawer alone is not a header."
+  (save-excursion
+    (save-restriction
+      (widen)
+      (goto-char (or (me/org-header--drawer-end) (point-min)))
+      (let ((seen nil))
+        (while (looking-at-p "#\\+[A-Za-z_]+:")
+          (setq seen t)
+          (forward-line 1))
+        (and seen (cons (point-min) (point)))))))
+
+(defun me/org-header-clear () ;> drop every overlay of the header grid, which shows the raw text again
+  "Delete the header grid overlays of the current buffer."
+  (save-restriction
+    (widen)
+    (remove-overlays (point-min) (point-max) 'me/org-header t)))
+
+(defun me/org-header--ov (beg end &rest props) ;> one grid overlay: tagged for `me/org-header-clear' and gone when its text is
+  "Return an overlay over BEG..END holding the property list PROPS."
+  (let ((ov (make-overlay beg end)))
+    (overlay-put ov 'me/org-header t)
+    (overlay-put ov 'evaporate t)
+    (while props
+      (overlay-put ov (pop props) (pop props)))
+    ov))
+
+(defun me/org-header--link-string (text target raw) ;> the drawn form of a header link: description only, in the link face, clickable
+  "Return TEXT as a clickable link display string for TARGET.
+RAW is the link as written; the click handler reads it back."
+  (propertize text 'face 'org-link 'mouse-face 'highlight 'help-echo target
+              'me/org-header-link raw 'keymap me/org-header-link-map))
+
+(defun me/org-header--draw-line (entry px) ;> the overlays of one `#+key: value' line; PX is the pixel x of the value column
+  "Draw the header line described by ENTRY with its value at pixel PX.
+ENTRY is (NAME LINE-BEG COLON-END WS-END VAL-BEG VAL-END LINE-END)."
+  (pcase-let ((`(,name ,lb ,colon-end ,ws-end ,vb ,ve ,le) entry))
+    (cond
+     ((member name me/org-header-hidden-keys)
+      (me/org-header--ov lb (min (1+ le) (point-max)) 'invisible t))
+     ((equal name "title")
+      (me/org-header--ov lb ws-end 'invisible t))
+     (t
+      (me/org-header--ov lb (+ lb 2) 'invisible t) ;. org-modern hides the `#+' with a text property; this keeps it hidden when that is off
+      (me/org-header--ov (+ lb 2) colon-end
+                         'display (propertize (or (cdr (assoc name me/org-header-labels)) name)
+                                              'face 'me/org-header-label))
+      (when (> ws-end colon-end)
+        (me/org-header--ov colon-end ws-end 'display `(space :align-to (,px)))) ;. a separate overlay over one whitespace run: `:align-to' inside a display string is ignored
+      (me/org-header--ov lb le 'wrap-prefix (propertize " " 'display `(space :width (,px)))) ;. a long value continues under the value column
+      (save-excursion
+        (goto-char vb)
+        (while (re-search-forward org-link-bracket-re ve t)
+          (let* ((raw (match-string-no-properties 0))
+                 (target (match-string-no-properties 1))
+                 (desc (match-string-no-properties 2))
+                 (text (or desc target)))
+            (me/org-header--ov (match-beginning 0) (match-end 0)
+                               'display (me/org-header--link-string text target raw)
+                               'mouse-face 'highlight 'help-echo target
+                               'me/org-header-link raw 'keymap me/org-header-link-map))))
+      (let ((value (buffer-substring-no-properties vb ve)))
+        (when (string-match "\\`\\([0-9]\\{4\\}\\)-\\([0-9]\\{2\\}\\)-\\([0-9]\\{2\\}\\)\\'" value)
+          (let ((day (string-to-number (match-string 3 value)))
+                (month (string-to-number (match-string 2 value)))
+                (year (string-to-number (match-string 1 value))))
+            (when-let* ((text (ignore-errors
+                                (format-time-string me/org-header-date-format
+                                                    (encode-time (list 0 0 0 day month year))))))
+              (me/org-header--ov vb ve 'display text)))))))))
+
+(defun me/org-header-draw () ;> draw the keyword lines at the top of an Org buffer as a label and value grid; the text never changes
+  "Draw the document header of the current buffer as a two column grid.
+Do nothing off a graphic display or outside Org mode.  Hide the top
+property drawer and the keywords in `me/org-header-hidden-keys', show the
+title bare, and align every other value at one pixel column.  Only
+overlays are used: the buffer text and its modified flag stay as they are."
+  (when (and (display-graphic-p) (derived-mode-p 'org-mode))
+    (save-excursion
+      (save-restriction
+        (widen)
+        (me/org-header-clear)
+        (setq me/org-header--raw nil)
+        (when-let* ((bounds (me/org-header-bounds)))
+          (let ((end (cdr bounds))
+                (drawer-end (me/org-header--drawer-end))
+                entries)
+            (when drawer-end
+              (me/org-header--ov (point-min) drawer-end 'invisible t))
+            (goto-char (or drawer-end (point-min)))
+            (while (< (point) end)
+              (when (looking-at "#\\+\\([A-Za-z_]+\\):\\([ \t]*\\)\\(.*?\\)[ \t]*$")
+                (push (list (downcase (match-string-no-properties 1))
+                            (point) (1+ (match-end 1)) (match-end 2)
+                            (match-beginning 3) (match-end 3) (line-end-position))
+                      entries))
+              (forward-line 1))
+            (setq entries (nreverse entries))
+            (let* ((labels (delq nil
+                                 (mapcar (lambda (e)
+                                           (let ((name (car e)))
+                                             (unless (or (equal name "title")
+                                                         (member name me/org-header-hidden-keys))
+                                               (or (cdr (assoc name me/org-header-labels)) name))))
+                                         entries)))
+                   (px (+ (apply #'max 0
+                                 (mapcar (lambda (label)
+                                           (string-pixel-width
+                                            (propertize label 'face 'me/org-header-label)
+                                            (current-buffer)))
+                                         labels))
+                          (* me/org-header-gap (default-font-width)))))
+              (dolist (entry entries)
+                (me/org-header--draw-line entry px)))))))))
+
+(defun me/org-header-open-link (event) ;> open the header link under a mouse click
+  "Open the link drawn at the mouse click EVENT, as it would open in the body."
+  (interactive "e")
+  (let* ((start (event-start event))
+         (pos (posn-point start))
+         (raw (with-current-buffer (window-buffer (posn-window start))
+                (get-char-property pos 'me/org-header-link))))
+    (when raw
+      (org-link-open-from-string raw))))
+
+(defun me/org-header-post-command () ;> shows the raw header while point is in it and brings the grid back once point leaves
+  "Show the raw header when a command moves point into it, the grid when out.
+Buffer-local on `post-command-hook'.  Scrolling and a point that has not
+moved leave the header as it is, so opening a file or switching to its
+buffer, both with point at the start, keep the grid."
+  (let ((moved (and me/org-header--last-point
+                    (/= me/org-header--last-point (point)))))
+    (setq me/org-header--last-point (point))
+    (unless (me/scroll-only-command-p this-command)
+      (let* ((bounds (me/org-header-bounds))
+             (in (and bounds (< (point) (cdr bounds)))))
+        (cond
+         ((and in moved (not me/org-header--raw))
+          (me/org-header-clear)
+          (setq me/org-header--raw t))
+         ((and (not in) me/org-header--raw)
+          (setq me/org-header--raw nil)
+          (when (timerp me/org-header--timer)
+            (cancel-timer me/org-header--timer))
+          (setq me/org-header--timer
+                (run-with-idle-timer
+                 0.2 nil
+                 (let ((buf (current-buffer)))
+                   (lambda ()
+                     (when (buffer-live-p buf)
+                       (with-current-buffer buf
+                         (unless me/org-header--raw
+                           (me/org-header-draw))))))))))))))
 
 (defvar me/scroll-commands ;> scroll commands without the standard `scroll-command' property; they drag point like the others, which must not unwrap a table (see `me/org-table-wrap-skip-while-scrolling')
   '(pixel-scroll-start-momentum pixel-scroll-interpolate-down pixel-scroll-interpolate-up
     scroll-bar-toolkit-scroll)
   "Commands whose only job is to scroll and that lack the `scroll-command' property.")
+
+(defun me/scroll-only-command-p (command) ;> the single test for "this command only scrolls", used by the table wrap and the header grid
+  "Return non-nil when COMMAND only scrolls.
+True for a command with the standard `scroll-command' property and for
+those listed in `me/scroll-commands'."
+  (and (symbolp command) ;; a lambda binding would make `get' signal and drop the hook
+       (or (get command 'scroll-command)
+           (memq command me/scroll-commands))))
 
 (defun me/org-table-wrap-skip-while-scrolling (fn &rest args) ;> [fix]: org-table-wrap (a13daf6) unwraps the table point enters and wraps it again 0.2 s after point leaves; scrolling drags point through a table, so the page jumped
   "Call FN with ARGS unless the current command only scrolls.
@@ -659,9 +871,7 @@ leaves the table wrapped; the next ordinary command with point in the
 table unwraps it, so editing still shows plain Org text.  The standard
 scroll commands (wheel, `scroll-up-command', ...) carry the
 `scroll-command' property; `me/scroll-commands' lists the rest."
-  (unless (and (symbolp this-command) ;; a lambda binding would make `get' signal and drop the hook
-               (or (get this-command 'scroll-command)
-                   (memq this-command me/scroll-commands)))
+  (unless (me/scroll-only-command-p this-command)
     (apply fn args)))
 
 (defun me/org-table-wrap-draw-by-display (&rest _) ;> [fix]: org-table-wrap (a13daf6) draws with `invisible' + `before-string', after which redisplay cannot scroll back up over the table under word-wrap and a window margin
