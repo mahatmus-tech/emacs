@@ -13,6 +13,8 @@
 (declare-function auth-source-search "auth-source")
 (declare-function calfw-org--schedule-period-to-calendar "calfw-org")
 (declare-function calfw-org--tp "calfw-org")
+(declare-function color-name-to-rgb "color")
+(declare-function color-rgb-to-hex "color")
 (declare-function dired-get-filename "dired")
 (declare-function dired-goto-file "dired")
 (declare-function dirvish--redisplay "dirvish")
@@ -25,6 +27,7 @@
 (declare-function forge-current-topic "forge")
 (declare-function forge-get-repository "forge")
 (declare-function forge-pullreq-p "forge")
+(declare-function json-encode "json")
 (declare-function magit-status-setup-buffer "magit-status")
 (declare-function make-calfw-event "calfw")
 (declare-function make-calfw-source "calfw")
@@ -33,6 +36,7 @@
 (declare-function org-map-entries "org")
 (declare-function org-export-derived-backend-p "ox")
 (declare-function org-link-open-from-string "ol")
+(declare-function org-link-preview-refresh "ol")
 (declare-function tabspaces--list-tabspaces "tabspaces")
 (declare-function tabspaces--local-buffer-p "tabspaces")
 (declare-function tabspaces-reset-buffer-list "tabspaces")
@@ -705,6 +709,7 @@ tables and code keep the editor size.  Run from `org-mode-hook'."
   (add-to-list (make-local-variable 'font-lock-extra-managed-props) 'line-spacing) ;. font-lock then removes the property when it refontifies, so text that stops being a heading or list item loses its gap
   (add-hook 'font-lock-extend-region-functions #'me/org-font-lock-extend-to-previous-line nil t) ;. a new heading refontifies the line above it, which holds its gap
   (font-lock-add-keywords nil me/org-reading-font-lock-keywords 'append) ;. the list item and heading gaps; appended, so Org's own rules run first
+  (add-hook 'window-size-change-functions #'me/org-image-refit nil t) ;. a resized window changes the width and height limit of its inline images
   (add-hook 'post-command-hook #'me/org-header-post-command nil t) ;. shows the raw header while point is in it and brings the grid back after
   (add-hook 'after-revert-hook #'me/org-header-draw nil t) ;. revert-buffer replaces the text, which drops the overlays
   (me/org-header-draw)) ;. the grid is there from the first display
@@ -1024,6 +1029,102 @@ are, since each border is one glyph."
 (defvar me/mermaid-cli-path (executable-find "mmdc") ;> mmdc for ob-mermaid; nil falls back to ob-mermaid's own PATH lookup; pin one in local.el
   "Path to the mermaid CLI.
 Override in `local.el' to pin a specific version; see local.el.example.")
+
+(defun me/color-hex (color) ;> COLOR as #rrggbb, the only form Mermaid's themeVariables take; nil when COLOR is not a known color
+  "Return COLOR, a color name or hex string, as a #rrggbb string, or nil."
+  (require 'color)
+  (when-let* ((rgb (color-name-to-rgb color)))
+    (apply #'color-rgb-to-hex (append rgb '(2)))))
+
+(defun me/color-blend (base color alpha) ;> #rrggbb of BASE mixed with COLOR, ALPHA being the share of COLOR from 0.0 to 1.0
+  "Return BASE mixed with COLOR as a #rrggbb string.
+ALPHA is the share of COLOR, 0.0 to 1.0, applied to each channel."
+  (require 'color)
+  (apply #'color-rgb-to-hex
+         (append (seq-mapn (lambda (b c) (+ (* (- 1.0 alpha) b) (* alpha c)))
+                           (color-name-to-rgb base)
+                           (color-name-to-rgb color))
+                 '(2))))
+
+(defvar me/mermaid-config-file (expand-file-name "var/mermaid-config.json" user-emacs-directory) ;> mmdc configuration generated from the active theme by `me/mermaid-write-config'; never edit it by hand
+  "File that `ob-mermaid-default-config-file' points at.")
+
+(defun me/mermaid-write-config (&rest _) ;> write the mmdc configuration for the active theme; on `enable-theme-functions' and once when ob-mermaid loads
+  "Write `me/mermaid-config-file' from the faces of the active theme.
+Do nothing until `ob-mermaid' is loaded, so the theme hook costs nothing
+at startup.  On a graphic display the file selects Mermaid's `base' theme
+with colors from the default, `link' and `shadow' faces and the prose
+font; elsewhere it only turns `htmlLabels' off, so labels are plain SVG
+text without `foreignObject'.  A diagram already rendered keeps the colors
+of the theme that was active when it was rendered."
+  (when (featurep 'ob-mermaid)
+    (require 'json)
+    (make-directory (file-name-directory me/mermaid-config-file) t)
+    (let* ((plain '(("htmlLabels" . :json-false)
+                    ("flowchart" . (("htmlLabels" . :json-false)))))
+           (hex (lambda (face attr)
+                  (let ((c (face-attribute face attr nil t)))
+                    (and (stringp c) (me/color-hex c)))))
+           (bg (and (display-graphic-p) (funcall hex 'default :background)))
+           (fg (and (display-graphic-p) (funcall hex 'default :foreground))))
+      (with-temp-file me/mermaid-config-file
+        (insert
+         (json-encode
+          (if (not (and bg fg))
+              plain
+            (let* ((accent (or (funcall hex 'link :foreground) fg))
+                   (dim (or (funcall hex 'shadow :foreground) fg))
+                   (surface (me/color-blend bg fg 0.10))
+                   (surface2 (me/color-blend bg fg 0.05))
+                   (font (if me/prose-font-applied
+                             (format "\"%s\", sans-serif" me/prose-font-applied)
+                           "sans-serif")))
+              `(("theme" . "base")
+                ("htmlLabels" . :json-false)
+                ("fontFamily" . ,font)
+                ("flowchart" . (("htmlLabels" . :json-false)))
+                ("themeVariables"
+                 . (("darkMode" . ,(if (eq (frame-parameter nil 'background-mode) 'dark) t :json-false))
+                    ("background" . ,bg) ("fontFamily" . ,font)
+                    ("primaryColor" . ,surface) ("primaryTextColor" . ,fg)
+                    ("primaryBorderColor" . ,accent)
+                    ("secondaryColor" . ,surface2) ("tertiaryColor" . ,surface2)
+                    ("lineColor" . ,dim) ("textColor" . ,fg) ("titleColor" . ,fg)
+                    ("mainBkg" . ,surface) ("nodeBorder" . ,accent)
+                    ("clusterBkg" . ,surface2) ("clusterBorder" . ,dim)
+                    ("edgeLabelBackground" . ,bg))))))))))))
+
+(defvar me/org-image-max-height-fraction 0.9 ;> share of the window body height an inline Org image may take; 1.0 would let it fill the window and hide the text around it
+  "Largest height of an inline Org image, as a fraction of the window body.")
+
+(defun me/org-image-fit-height (image) ;> [fix]: `org-image-max-width' limits the width only, so a tall diagram scaled to the window width ran past the bottom of the window
+  "Limit IMAGE to `me/org-image-max-height-fraction' of the window height.
+`:filter-return' advice for `org--create-inline-image'.  Return IMAGE.  The
+image keeps its aspect ratio, so it also gets narrower."
+  (when (and image (display-graphic-p))
+    (setf (image-property image :max-height)
+          (floor (* me/org-image-max-height-fraction (window-body-height nil t)))))
+  image)
+
+(defvar-local me/org-image--timer nil ;> idle timer that refreshes the inline images after a window resize
+  "Pending timer that refreshes the inline images of this buffer, or nil.")
+
+(defun me/org-image-refit (window) ;> redo the inline images after the window changed size, so they follow the new width and height
+  "Refresh the inline images of the buffer shown in WINDOW after a short idle time.
+Buffer-local on `window-size-change-functions', which Emacs calls for each
+window showing the buffer that was added or resized."
+  (when (seq-some (lambda (ov) (overlay-get ov 'org-image-overlay))
+                  (overlays-in (point-min) (point-max)))
+    (when (timerp me/org-image--timer)
+      (cancel-timer me/org-image--timer))
+    (let ((buf (current-buffer)))
+      (setq me/org-image--timer
+            (run-with-idle-timer
+             0.3 nil
+             (lambda ()
+               (when (and (window-live-p window) (eq (window-buffer window) buf))
+                 (with-selected-window window
+                   (org-link-preview-refresh)))))))))
 
 (defvar me/org-agenda-categories ;> (key label file has-agenda-view face [parent]) — file is relative to me/org-directory; drives capture
   '(("w" "Work"  "agenda/work.org"  t   font-lock-function-name-face) ;. templates, refile targets, per-category agenda views, and the calendar source color

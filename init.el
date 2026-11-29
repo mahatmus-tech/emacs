@@ -175,6 +175,7 @@
 (add-hook 'after-init-hook #'me/tab-bar-refresh-focus-highlight) ;. catches whatever theme startup already applied
 (add-hook 'enable-theme-functions #'me/set-prose-font) ;> proportional and fixed-pitch families survive any theme switch (a theme may set these faces after the pin)
 (add-hook 'enable-theme-functions #'me/set-editor-font -10) ;> weight and bold weight survive any theme switch (a theme sets `bold' and may set `default'); depth -10 runs it before me/set-prose-font, which copies the default family
+(add-hook 'enable-theme-functions #'me/mermaid-write-config) ;> the Mermaid configuration follows the theme; does nothing until ob-mermaid is loaded, so it costs nothing at startup
 
 ;;;; Modeline
 (use-package doom-modeline ;> compact mode line with project-relative file names
@@ -650,6 +651,7 @@
   (org-ellipsis " ⬎")
   (org-hide-emphasis-markers t)
   (org-pretty-entities t)
+  (org-image-max-width 'window) ;. an inline image is at most as wide as the window; `me/org-image-fit-height' (custom.el) limits the height
   (org-use-sub-superscripts nil)
   (org-agenda-tags-column 0)
   (org-agenda-show-tags t)
@@ -766,6 +768,7 @@
    'org-babel-load-languages
    '((clojure . t)
      (shell . t))) ;. shell blocks run hledger reports in the ledger notes
+  (advice-add 'org--create-inline-image :filter-return #'me/org-image-fit-height) ;. [fix]: `org-image-max-width' limits the width only, so a tall diagram ran past the bottom of the window
   (keymap-set org-mode-map "C-c C-x C-S-a" #'me/org-archive-done-in-file)) ;. Shift form of C-c C-x C-a (archive subtree): archive every DONE/CANCELED in the file
 
 ;;;; Packages
@@ -914,12 +917,12 @@
   :demand t ;. load immediately after org (required to register the babel backend)
   :custom
   (ob-mermaid-cli-path me/mermaid-cli-path) ;. [fix]: mermaid-cli 11.x strips spaces inside multi-word node labels under htmlLabels:false, 10.9.1 does not; pin a 10.9.1 binary in local.el (see local.el.example) when the system mmdc is 11.x
-  (ob-mermaid-default-config-file ;. htmlLabels:false — labels as plain SVG text, no foreignObject
-   (expand-file-name "mermaid-config-emacs.json" user-emacs-directory))
+  (ob-mermaid-default-config-file me/mermaid-config-file) ;. generated from the active theme (custom.el): Mermaid's base theme with the Emacs colors and prose font, htmlLabels:false so labels are plain SVG text without foreignObject
   :config
-  (setq org-babel-default-header-args:mermaid ;. theme, background, and system chromium (mmdc couldn't find its own chrome-headless-shell)
+  (me/mermaid-write-config) ;. ob-mermaid is loaded now, so write the file for the theme that is active at startup
+  (setq org-babel-default-header-args:mermaid ;. background and system chromium (mmdc couldn't find its own chrome-headless-shell); the theme is in the config file
         `((:results . "file") (:exports . "results") ;. ob-mermaid.el's own defaults — without these, Org drops the result and never inserts the image
-          (:theme . "dark") (:background-color . "transparent")
+          (:background-color . "transparent")
           (:puppeteer-config-file . ,(expand-file-name "mermaid-puppeteer-config.json" user-emacs-directory))))
   (org-babel-do-load-languages
    'org-babel-load-languages

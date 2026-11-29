@@ -237,7 +237,7 @@ Spacing is set by three variables in =custom.el=, all =line-spacing= values (a f
 
 ** Org export & presentations
 - *Self-contained HTML export* (=ox-html= + =htmlize=): pick a CSS theme per file with =#+HTML_THEME: name=, images (including generated diagrams) are inlined as base64 so the exported =.html= is a single portable file, no external assets, no broken links when you email it or drop it in a wiki.
-- *Mermaid diagrams* via [[https://github.com/arnm/ob-mermaid][ob-mermaid]]: =#+begin_src mermaid :file diagram.svg= blocks render to SVG on =C-c C-c=, shown inline in the buffer.
+- *Mermaid diagrams* via [[https://github.com/arnm/ob-mermaid][ob-mermaid]]: =#+begin_src mermaid :file diagram.svg= blocks render to SVG on =C-c C-c=, shown inline in the buffer. The colors and the font come from the active theme: =me/mermaid-write-config= (=custom.el=) writes =var/mermaid-config.json= with Mermaid's =base= theme, the default, link and shadow faces, and the prose font, and it rewrites the file on every theme switch, so no command is needed. =htmlLabels= stays off, so labels are plain SVG text and keep their spaces. A diagram file changes only when its block is run again; it keeps the colors of the theme that was active at that moment, also in the HTML export. Inline images are drawn no wider than the window and no taller than ~me/org-image-max-height-fraction~ (0.9) of its height, and they are refitted about 0.3 s after the window changes size. Off a graphic display the file only turns =htmlLabels= off.
 - *Reveal.js presentations* via [[https://gitlab.com/oer/org-re-reveal][org-re-reveal]]: any Org file exports to a full HTML5 slide deck with =C-c C-e R R=.
 
 ** Claude Code integration
