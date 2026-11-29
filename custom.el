@@ -682,7 +682,7 @@ line, and the foreground of COLOR-FACE colors the card.")
   "Share of the callout color mixed into the theme background, 0.0 to 1.0.
 Run `me/org-callout-refresh-faces' after changing it.")
 
-(defvar me/org-callout-title-height 1.15 ;> height of the callout title relative to the body; org-modern also shrinks the block name by 0.8, so raise it if the title looks small
+(defvar me/org-callout-title-height 1.45 ;> height of the callout title relative to the body; org-modern also shrinks the block name by 0.8, so 1.45 (1.15 / 0.8) draws it larger than the body
   "Height of a callout title, relative to the block body.
 Run `me/org-callout-refresh-faces' after changing it.")
 
@@ -728,6 +728,45 @@ face, and the empty string replaces the whole `#+end_NAME'.  The final
                   me/org-callout-types)
           '((t . t))))
 
+(defun me/org-callout-tint-prefixes (beg end face) ;> [fix]: `org-indent' draws the prefix of every visual line in a face with no background, which left an untinted notch at the left of each wrapped line of a card
+  "Give the line and wrap prefixes of the lines from BEG to before END the background of FACE.
+Each prefix is a string that `org-indent' put on the line as a text
+property; it is copied, since `org-indent' shares some of them, and put back
+on the whole line.  An older tint on the copy is replaced, so a theme switch
+shows the new one."
+  (let ((bg (face-background face nil t)))
+    (when (stringp bg)
+      (save-excursion
+        (goto-char beg)
+        (forward-line 0)
+        (with-silent-modifications
+          (while (< (point) end)
+            (let ((lb (point)) (le (min (1+ (line-end-position)) (point-max))))
+              (dolist (prop '(line-prefix wrap-prefix))
+                (let ((prefix (get-text-property lb prop)))
+                  (when (and (stringp prefix) (not (string-empty-p prefix)))
+                    (let ((copy (copy-sequence prefix)))
+                      (put-text-property
+                       0 (length copy) 'face
+                       (append (seq-remove (lambda (f) (eq (car-safe f) :background)) ;. drop the tint of an earlier pass
+                                           (ensure-list (get-text-property 0 'face copy)))
+                               (list (list :background bg)))
+                       copy)
+                      (put-text-property lb le prop copy))))))
+            (forward-line 1)))))))
+
+(defun me/org-callout-indent-tint (&rest _) ;> [fix]: after `org-indent' sets the prefixes of a line it must tint them when the line is inside a callout card; font-lock may have run before it
+  "Tint the prefixes `org-indent-set-line-properties' just set, inside a card.
+After advice: that function moves point to the next line, so look at the
+previous one.  Only the `face' text property is read, which costs nothing on
+a line outside a card."
+  (save-excursion
+    (forward-line -1)
+    (when-let* ((face (seq-find (lambda (f) (and (symbolp f) (string-prefix-p "me/org-callout-" (symbol-name f))))
+                                (flatten-tree (get-text-property (point) 'face)))))
+      (me/org-callout-tint-prefixes (point) (line-beginning-position 2)
+                                    (intern (string-remove-suffix "-title" (symbol-name face)))))))
+
 (defun me/org-callout-fontify (limit) ;> font-lock matcher: put the card face on a whole callout block, begin line to end line
   "Face the next callout block that begins before LIMIT; return t when one began.
 Search for `#+begin_NAME' of a type in `me/org-callout-types', find its
@@ -750,7 +789,8 @@ case off a graphic display."
                       (min (1+ (match-end 0)) (point-max))))))
         (when (and end (facep face))
           (add-face-text-property beg end face)
-          (put-text-property beg end 'font-lock-multiline t)))
+          (put-text-property beg end 'font-lock-multiline t)
+          (me/org-callout-tint-prefixes beg end face))) ;. the other half of the tint: `org-indent' may already have set the prefixes
       t)))
 
 (defvar me/org-reading-font-lock-keywords ;> font-lock rules of the reading view: a gap after list item lines and above headings, and the callout cards
@@ -821,6 +861,9 @@ window resize.  Redraw the header grid too, unless its raw text is shown."
 (defface me/org-header-label '((t :inherit (shadow fixed-pitch))) ;> dim label of the header grid, in the editor font so it lines up with the chips
   "Face of the labels in the Org document header grid.")
 
+(defface me/org-header-value '((t :inherit (variable-pitch default))) ;> one look for every header value; Org gives `#+date:' a bright proportional face and an unknown key a dim fixed one
+  "Face of the values in the Org document header grid.")
+
 (defvar-local me/org-header--raw nil ;> non-nil while the raw header text is shown for editing
   "Non-nil when the header of this buffer is drawn as raw Org text.")
 
@@ -879,7 +922,7 @@ The header is an optional property drawer followed by consecutive
 (defun me/org-header--link-string (text target raw) ;> the drawn form of a header link: description only, in the link face, clickable
   "Return TEXT as a clickable link display string for TARGET.
 RAW is the link as written; the click handler reads it back."
-  (propertize text 'face 'org-link 'mouse-face 'highlight 'help-echo target
+  (propertize text 'face '(org-link me/org-header-value) 'mouse-face 'highlight 'help-echo target
               'me/org-header-link raw 'keymap me/org-header-link-map))
 
 (defun me/org-header--draw-line (entry px) ;> the overlays of one `#+key: value' line; PX is the pixel x of the value column
@@ -918,7 +961,9 @@ ENTRY is (NAME LINE-BEG COLON-END WS-END VAL-BEG VAL-END LINE-END)."
             (when-let* ((text (ignore-errors
                                 (format-time-string me/org-header-date-format
                                                     (encode-time (list 0 0 0 day month year))))))
-              (me/org-header--ov vb ve 'display text)))))))))
+              (me/org-header--ov vb ve 'display (propertize text 'face 'me/org-header-value))))))
+      (unless (equal name "filetags") ;. the tag chips keep the faces of `org-modern'
+        (me/org-header--ov vb le 'face 'me/org-header-value 'priority 10)))))) ;. over the faces Org puts on the value
 
 (defun me/org-header-draw () ;> draw the keyword lines at the top of an Org buffer as a label and value grid; the text never changes
   "Draw the document header of the current buffer as a two column grid.
@@ -1117,15 +1162,30 @@ Together with `me/org-table-wrap-natural-when-fits' a table that fits keeps
 its natural width."
   most-positive-fixnum)
 
-(defun me/org-table-wrap-natural-when-fits (fn natural available) ;> a table that fits keeps its natural column widths, so a boxed small table is as wide as its text and not stretched to the window
+(defvar me/org-table-narrow-column-floor 12 ;> a column with text at most this wide keeps its text whole when its table must shrink; 12 holds the header `Igualado?' (9) without a split
+  "Width in table glyphs that a narrow column is not shrunk below.
+A column whose natural width is smaller keeps that width instead.  The
+columns are taken from the widest column, which never drops below this value.")
+
+(defun me/org-table-wrap-natural-when-fits (fn natural available) ;> a table that fits keeps its natural column widths, so a boxed small table is as wide as its text and not stretched to the window; one that does not fit keeps its narrow columns whole
   "Return NATURAL column widths when they fit in AVAILABLE, else call FN.
 Around advice for `org-table-wrap--allocate-widths', added with depth 100 so
 it is the innermost one and AVAILABLE is already converted by
 `me/org-table-wrap-scale-allocation'.  Every width is at least
-`org-table-wrap-min-column-width'."
+`org-table-wrap-min-column-width'.  When FN shrinks a narrow column below
+`me/org-table-narrow-column-floor', the missing width moves from the widest
+column, so the sum stays the same and the table still fits."
   (if (<= (apply #'+ (append natural nil)) available)
       (vconcat (mapcar (lambda (w) (max w org-table-wrap-min-column-width)) natural))
-    (funcall fn natural available)))
+    (let ((allocated (funcall fn natural available)))
+      (dotimes (i (length allocated))
+        (let* ((need (- (min (aref natural i) me/org-table-narrow-column-floor) (aref allocated i)))
+               (j (seq-position allocated (seq-max allocated)))) ;. the widest column, looked up again as it changes
+          (when (and (> need 0) (/= j i)
+                     (>= (- (aref allocated j) need) me/org-table-narrow-column-floor))
+            (aset allocated i (+ (aref allocated i) need))
+            (aset allocated j (- (aref allocated j) need)))))
+      allocated)))
 
 (defun me/org-table-wrap-bold-header (rows) ;> the rows above the first rule are the header, drawn bold; Org tables have no other header marker
   "Add the `bold' face to the header cells in ROWS and return ROWS.
@@ -1152,6 +1212,16 @@ right border; the cell strings are copies, the buffer text is not touched."
       (dolist (cell row)
         (remove-text-properties 0 (length cell) '(display nil) cell))))
   rows)
+
+(defun me/org-table-wrap-dim-borders (string) ;> the vertical borders show gaps from `line-spacing' that nothing inside a table can remove; drawn dim, the gaps stop drawing the eye and the table reads as rows of text
+  "Draw every box character in STRING with the face `shadow' and return STRING.
+Filter-return advice for `org-table-wrap--build-display-string'.  The face
+changes only the color, so the glyph widths stay as they were."
+  (let ((pos 0))
+    (while (string-match "[│─┌┐└┘├┤┬┴┼]+" string pos)
+      (add-face-text-property (match-beginning 0) (match-end 0) 'shadow nil string)
+      (setq pos (match-end 0))))
+  string)
 
 (defvar me/mermaid-cli-path (executable-find "mmdc") ;> mmdc for ob-mermaid; nil falls back to ob-mermaid's own PATH lookup; pin one in local.el
   "Path to the mermaid CLI.

@@ -152,7 +152,7 @@
   :demand t
   :init
   (setq modus-themes-mixed-fonts t) ;. tables, code, drawers, dates and checkboxes inherit fixed-pitch, so they stay monospace under variable-pitch-mode in Org (me/set-prose-font, custom.el)
-  (setq modus-themes-headings '((1 . (1.6)) (2 . (1.35)) (3 . (1.15)) (t . (1.0))))) ;. heading scale for every theme; no weight or family, headings follow the buffer's proportional font
+  (setq modus-themes-headings '((0 . (1.9)) (1 . (1.6)) (2 . (1.35)) (3 . (1.15)) (t . (1.0))))) ;. heading scale for every theme (key 0 is the document title, the largest); no weight or family, headings follow the buffer's proportional font
 
 (use-package omarchy ;> omarchy visual themes
   :straight nil ;. local clone of omarchy.el, not a package-archive install
@@ -771,6 +771,7 @@
      (shell . t))) ;. shell blocks run hledger reports in the ledger notes
   (advice-add 'org--create-inline-image :filter-return #'me/org-image-fit-height) ;. [fix]: `org-image-max-width' limits the width only, so a tall diagram ran past the bottom of the window
   (me/org-callout-refresh-faces) ;. org is loaded now, so define the callout faces for the theme that is active at startup
+  (with-eval-after-load 'org-indent (advice-add 'org-indent-set-line-properties :after #'me/org-callout-indent-tint)) ;. [fix]: whichever of font-lock and `org-indent' runs second must leave the wrapped lines of a callout card tinted
   (keymap-set org-mode-map "C-c C-x C-S-a" #'me/org-archive-done-in-file)) ;. Shift form of C-c C-x C-a (archive subtree): archive every DONE/CANCELED in the file
 
 ;;;; Packages
@@ -800,7 +801,8 @@
   (advice-add 'org-table-wrap--table-width :filter-return #'me/org-table-wrap-always) ;. a table is never "narrow enough" to stay plain text, so every table gets the box
   (advice-add 'org-table-wrap--allocate-widths :around #'me/org-table-wrap-natural-when-fits '((depth . 100))) ;. innermost, so it sees the budget already converted; a table that fits keeps its natural width
   (advice-add 'org-table-wrap--parse-table :filter-return #'me/org-table-wrap-bold-header) ;. the header rows above the first rule are bold
-  (advice-add 'org-table-wrap--parse-table :filter-return #'me/org-table-wrap-plain-cells)) ;. [fix]: a footnote reference in a cell is drawn narrow by its `display' property, so the right border drifted on that row
+  (advice-add 'org-table-wrap--parse-table :filter-return #'me/org-table-wrap-plain-cells) ;. [fix]: a footnote reference in a cell is drawn narrow by its `display' property, so the right border drifted on that row
+  (advice-add 'org-table-wrap--build-display-string :filter-return #'me/org-table-wrap-dim-borders)) ;. borders in `shadow', so the line-spacing gaps in the vertical borders stop drawing the eye
 
 (use-package org-appear ;> show the emphasis markers (*bold*, =code=) while point is inside the text; org-hide-emphasis-markers is on
   :hook (org-mode . org-appear-mode))
