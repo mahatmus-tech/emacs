@@ -176,6 +176,7 @@
 (add-hook 'enable-theme-functions #'me/set-prose-font) ;> proportional and fixed-pitch families survive any theme switch (a theme may set these faces after the pin)
 (add-hook 'enable-theme-functions #'me/set-editor-font -10) ;> weight and bold weight survive any theme switch (a theme sets `bold' and may set `default'); depth -10 runs it before me/set-prose-font, which copies the default family
 (add-hook 'enable-theme-functions #'me/mermaid-write-config) ;> the Mermaid configuration follows the theme; does nothing until ob-mermaid is loaded, so it costs nothing at startup
+(add-hook 'enable-theme-functions #'me/org-callout-refresh-faces) ;> the callout card colors follow any theme; does nothing until org is loaded
 
 ;;;; Modeline
 (use-package doom-modeline ;> compact mode line with project-relative file names
@@ -769,6 +770,7 @@
    '((clojure . t)
      (shell . t))) ;. shell blocks run hledger reports in the ledger notes
   (advice-add 'org--create-inline-image :filter-return #'me/org-image-fit-height) ;. [fix]: `org-image-max-width' limits the width only, so a tall diagram ran past the bottom of the window
+  (me/org-callout-refresh-faces) ;. org is loaded now, so define the callout faces for the theme that is active at startup
   (keymap-set org-mode-map "C-c C-x C-S-a" #'me/org-archive-done-in-file)) ;. Shift form of C-c C-x C-a (archive subtree): archive every DONE/CANCELED in the file
 
 ;;;; Packages
@@ -779,7 +781,8 @@
   (org-agenda-finalize . org-modern-agenda)
   :custom
   (org-modern-table nil) ;. off because org-modern would draw a table that org-table-wrap already redrew a second time
-  (org-modern-list '((?+ . "◦") (?- . "•") (?* . "•")))) ;. round bullets instead of the default plus, dash and star glyphs
+  (org-modern-list '((?+ . "◦") (?- . "•") (?* . "•"))) ;. round bullets instead of the default plus, dash and star glyphs
+  (org-modern-block-name (me/org-callout-block-names))) ;. resumo and atencao blocks become tinted cards, every other block keeps its default look (custom.el, Org)
 
 (use-package org-table-wrap ;> a table wider than the window is drawn wrapped inside its cells; display overlay only, the buffer text is never changed, and it shows as plain Org text while point is in it
   :straight (:host github :repo "benthamite/org-table-wrap")

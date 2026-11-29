@@ -671,12 +671,95 @@ fontified again."
                           (point)))
     t))
 
-(defvar me/org-reading-font-lock-keywords ;> font-lock rules of the reading view: a gap after list item lines and above headings
+(defvar me/org-callout-types ;> callout blocks as (name icon title color-face); a new type is one more entry here
+  '(("resumo" "\uf022" "Resumo" ansi-color-cyan) ;. icons are private-use glyphs the editor font's icon fontset draws, written as escapes so the file stays plain text
+    ("atencao" "\uf071" "Atenção" ansi-color-yellow)) ;. the color face is a theme color: its foreground gives the title color and the tint of the card
+  "Special blocks drawn as callout cards, each (NAME ICON TITLE COLOR-FACE).
+NAME is the block name in `#+begin_NAME', ICON and TITLE make the title
+line, and the foreground of COLOR-FACE colors the card.")
+
+(defvar me/org-callout-tint 0.12 ;> share of the type color in the card background; higher is stronger, 0.12 keeps the body text contrast
+  "Share of the callout color mixed into the theme background, 0.0 to 1.0.
+Run `me/org-callout-refresh-faces' after changing it.")
+
+(defvar me/org-callout-title-height 1.15 ;> height of the callout title relative to the body; org-modern also shrinks the block name by 0.8, so raise it if the title looks small
+  "Height of a callout title, relative to the block body.
+Run `me/org-callout-refresh-faces' after changing it.")
+
+(defun me/org-callout-face (name &optional title) ;> the face symbol of callout NAME: the body face, or the title face when TITLE is non-nil
+  "Return the face symbol `me/org-callout-NAME', or `me/org-callout-NAME-title'."
+  (intern (format "me/org-callout-%s%s" name (if title "-title" ""))))
+
+(defun me/org-callout-refresh-faces (&rest _) ;> (re)define both faces of every callout type from the active theme; on `enable-theme-functions' and once when org loads
+  "Define the body and title faces of every type in `me/org-callout-types'.
+Do nothing until Org is loaded and a graphic display is in use.  The color
+is the foreground of the type's color face, or the default foreground when
+that is not a color; the background is `me/org-callout-tint' of it over the
+default background.  Ignore its arguments so it can sit on
+`enable-theme-functions'."
+  (when (and (featurep 'org) (display-graphic-p))
+    (require 'ansi-color) ;. defines the ansi-color-* faces the types name
+    (require 'color)
+    (let ((bg (face-attribute 'default :background))
+          (fg (face-attribute 'default :foreground)))
+      (dolist (type me/org-callout-types)
+        (let* ((name (car type))
+               (c (face-attribute (nth 3 type) :foreground nil t))
+               (color (if (stringp c) c fg))
+               (tint (me/color-blend bg color me/org-callout-tint))
+               (body (me/org-callout-face name))
+               (head (me/org-callout-face name t)))
+          (make-face body)
+          (make-face head)
+          (set-face-attribute body nil :background tint :extend t) ;. extend: the tint reaches the window edge, not only the end of the text
+          (set-face-attribute head nil :inherit 'variable-pitch :foreground color :background tint
+                              :weight 'bold :height me/org-callout-title-height :extend t))))))
+
+(defun me/org-callout-block-names () ;> the value for `org-modern-block-name': each callout begin line becomes its title, each end line becomes empty, other blocks stay as before
+  "Return the `org-modern-block-name' alist for `me/org-callout-types'.
+Each entry is (NAME BEGIN \"\"): BEGIN is the icon and title in the title
+face, and the empty string replaces the whole `#+end_NAME'.  The final
+`(t . t)' keeps every other block as `org-modern' draws it by default."
+  (append (mapcar (lambda (type)
+                    (list (nth 0 type)
+                          (propertize (concat (nth 1 type) "  " (nth 2 type))
+                                      'face (me/org-callout-face (nth 0 type) t))
+                          ""))
+                  me/org-callout-types)
+          '((t . t))))
+
+(defun me/org-callout-fontify (limit) ;> font-lock matcher: put the card face on a whole callout block, begin line to end line
+  "Face the next callout block that begins before LIMIT; return t when one began.
+Search for `#+begin_NAME' of a type in `me/org-callout-types', find its
+`#+end_NAME' (past LIMIT if need be), and prepend the type's body face to
+the text between, so its background wins over the one Org puts on blocks.
+Mark the text `font-lock-multiline' so a partial refontification covers the
+whole block.  Do nothing for a type whose face is not defined, which is the
+case off a graphic display."
+  (let ((case-fold-search t))
+    (when (re-search-forward
+           (format "^[ \t]*#\\+begin_\\(%s\\)[ \t]*$"
+                   (regexp-opt (mapcar #'car me/org-callout-types)))
+           limit t)
+      (let* ((name (downcase (match-string-no-properties 1)))
+             (beg (match-beginning 0))
+             (face (me/org-callout-face name))
+             (end (save-excursion
+                    (when (re-search-forward
+                           (format "^[ \t]*#\\+end_%s[ \t]*$" (regexp-quote name)) nil t)
+                      (min (1+ (match-end 0)) (point-max))))))
+        (when (and end (facep face))
+          (add-face-text-property beg end face)
+          (put-text-property beg end 'font-lock-multiline t)))
+      t)))
+
+(defvar me/org-reading-font-lock-keywords ;> font-lock rules of the reading view: a gap after list item lines and above headings, and the callout cards
   '(("^\\(?:[ \t]*\\(?:[-+]\\|[0-9]+[.)]\\)\\|[ \t]+\\*\\) .*\\(\n\\)" ;. a list item line, `*' bullets only when indented; match 1 is its newline
      (1 (list 'face nil 'line-spacing me/org-list-item-gap))) ;. evaluated at fontification time, so a changed variable applies after `font-lock-flush'
     (me/org-match-newline-before-heading
-     (0 (list 'face nil 'line-spacing me/org-heading-gap)))) ;. second, so the heading gap wins on a newline that both rules match
-  "Font-lock keywords that give Org list items and headings their gaps.")
+     (0 (list 'face nil 'line-spacing me/org-heading-gap))) ;. second, so the heading gap wins on a newline that both rules match
+    (me/org-callout-fontify)) ;. third: the callout card face, added after Org's own block faces so its background wins
+  "Font-lock keywords that give Org list items and headings their gaps and callout blocks their card.")
 
 (defun me/org-reading-retune () ;> tune live: apply the spacing variables to every Org buffer without reloading
   "Apply `me/org-line-spacing' and the two gap variables to all Org buffers.
