@@ -1162,6 +1162,52 @@ display)."
             (setq done t)))))
     done))
 
+(defvar me/org-heading-label-scale 0.75 ;> size of the labels on a heading (todo keyword, priority, cookie, tag) as a fraction of the heading size; 1.0 draws them as large as the title; run `me/org-reading-retune' after a change
+  "Fraction of the heading height at which `org-modern' draws its labels on a heading line.
+`org-modern' sizes a label at 0.8 of the body text on every heading, while its
+background fills the heading row, so a label on a level 1 heading is a tall box
+around small text.  The rule `me/org-heading-label-fontify' makes it
+the heading height times this value, and never less than the body size.")
+
+(defun me/org-label-face-p (face) ;> non-nil when FACE, a value of the `face' property, is or inherits `org-modern-label'
+  "Return non-nil when FACE is, or inherits from, the face `org-modern-label'.
+FACE is a face name, a list of faces or a property list that has `:inherit',
+as in the `face' text property.  The todo, done, priority and tag faces of
+`org-modern' inherit it, and so does the list `(FACE org-modern-label)' that
+it puts on a label with a user face."
+  (cond ((eq face 'org-modern-label) t)
+        ((and face (symbolp face) (facep face)) (me/org-label-face-p (face-attribute face :inherit nil)))
+        ((keywordp (car-safe face)) (me/org-label-face-p (plist-get face :inherit)))
+        ((consp face) (seq-some #'me/org-label-face-p face))))
+
+(defun me/org-heading-label-height (level) ;> the `:height' of a label on a heading of LEVEL, or nil when the label keeps the size of `org-modern'
+  "Return the height that a label on a heading of LEVEL gets, or nil for none.
+It is the float `:height' of the face `org-level-N' of that level (1.0 when it
+is not a float) times `me/org-heading-label-scale'.  The label face keeps its
+own 0.8, so the text is that fraction of this value above the body size.  A
+value of 1.0 or less changes nothing, so it returns nil."
+  (let* ((h (face-attribute (intern (format "org-level-%d" (1+ (mod (1- level) 8)))) :height nil t)) ;. Org cycles its eight level faces
+         (scaled (* (if (floatp h) h 1.0) me/org-heading-label-scale)))
+    (and (> scaled 1.0) scaled)))
+
+(defun me/org-heading-label-fontify (limit) ;> font-lock matcher: the labels of the next heading line scale with the heading
+  "Scale the labels of the next heading line that begins before LIMIT; return t when one was visited.
+On every stretch of the line whose `face' is or inherits `org-modern-label',
+prepend the face `(:height H)', H being `me/org-heading-label-height' of the
+heading level.  Labels outside heading lines are not touched.  The rule has
+to run after the keywords of `org-modern', which set those faces.  It does:
+`org-modern-mode' adds its keywords at the front of `font-lock-keywords' and
+`me/org-reading-setup' adds this list at the end."
+  (when (re-search-forward "^\\(\\*+\\) .*$" limit t)
+    (when-let* ((h (me/org-heading-label-height (- (match-end 1) (match-beginning 1)))))
+      (let ((pos (match-beginning 0)) (end (match-end 0)))
+        (while (< pos end)
+          (let ((next (next-single-property-change pos 'face nil end)))
+            (when (me/org-label-face-p (get-text-property pos 'face))
+              (add-face-text-property pos next (list :height h)))
+            (setq pos next)))))
+    t))
+
 (defvar me/org-reading-font-lock-keywords ;> font-lock rules of the reading view: gaps around list items and headings, and the callout cards
   '(("^\\(?:[ \t]*\\(?:[-+]\\|[0-9]+[.)]\\)\\|[ \t]+\\*\\) .*\\(\n\\)" ;. a list item line, `*' bullets only when indented; match 1 is its newline
      (1 (list 'face nil 'line-spacing me/org-list-item-gap))) ;. evaluated at fontification time, so a changed variable applies after `font-lock-flush'
@@ -1173,11 +1219,13 @@ display)."
      (0 (list 'face nil 'me/org-gap (me/org-gap-string (me/org-heading-gap-at me/org-heading-gap-above (save-excursion (goto-char (me/org-heading-after (match-end 0))) (skip-chars-forward "*"))) (match-beginning 0))))) ;. the spacer row above the heading, by level; after the rule above, so it wins on a newline that two rules match
     (me/org-match-heading-drawer
      (0 (list 'face nil 'invisible 'me/org-drawer 'font-lock-multiline t))) ;. the heading property drawers take no row; `font-lock-multiline' refontifies the whole drawer after an edit inside it
+    (me/org-heading-label-fontify) ;. after the keywords of org-modern, which set the label faces: `font-lock-add-keywords' puts them at the front and this list goes to the end
     (me/org-callout-fontify) ;. the callout card face, added after Org's own block faces so its background wins
     (me/org-special-block-fontify)) ;. last: the block background of the other special blocks, which Org leaves bare
   "Font-lock keywords that give Org list items and headings their gaps, callout blocks their card and other special blocks their background.
 List items get a `line-spacing' value; headings get a spacer row above and
-under them, the property `me/org-gap'.  A later rule wins on a newline that two rules match.")
+under them, the property `me/org-gap', and the labels on them the size of the heading.
+A later rule wins on a newline that two rules match.")
 
 (defun me/org-reading-apply-margins () ;> side margins for the current Org buffer and for every window that shows it; the fringes sit next to the text and the right one pads the callout cards, or stay at the window edge when `me/org-callout-right-padding' is nil
   "Give the current buffer and its windows the margins of `me/org-reading-margin'.
