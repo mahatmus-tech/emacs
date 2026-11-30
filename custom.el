@@ -1000,13 +1000,13 @@ width is cached for the text scale and prose font in use."
 
 (defun me/org-heading-text-x (level) ;> pixel x where the text of a heading of LEVEL starts, from the left edge of the text area, as the heading is drawn; nil when it cannot be measured
   "Return the pixel x of the text of a heading of LEVEL, or nil.
-Measure the nearest heading of that level at or before point, fontified, so
-the hidden stars and the folding mark of `org-modern' count as they look: the
-width of the `org-indent' prefix of a heading of that level, plus the width of
-the line from its start to the first character after the stars and the
-space.  Cached for the text scale and prose font in use.  Return nil with no
-graphic display, for level 0, and when no heading of that level is found; the
-caller then leaves the prefixes of `org-indent' alone."
+Measure the nearest heading of that level on the line of point or before it,
+fontified, so the hidden stars and the folding mark of `org-modern' count as
+they look: the width of the `org-indent' prefix of a heading of that level,
+plus the width of the line from its start to the first character after the
+stars and the space.  Cached for the text scale and prose font in use.
+Return nil with no graphic display, for level 0, and when no heading of that
+level is found; the caller then leaves the prefixes of `org-indent' alone."
   (when (and (display-graphic-p) (integerp level) (> level 0)
              (vectorp org-indent--heading-line-prefixes))
     (unless me/org-heading-x-cache
@@ -1016,6 +1016,7 @@ caller then leaves the prefixes of `org-indent' alone."
           (save-excursion
             (save-restriction
               (widen)
+              (end-of-line) ;. a backward search finds only a match that ends before its start, so from the start of a heading line that line itself is missed: the first heading of a level, with a cold cache, would stay unaligned
               (when (re-search-backward (format "^\\*\\{%d\\} " level) nil t)
                 (let ((beg (point)) (end (match-end 0)))
                   (font-lock-ensure beg (line-end-position)) ;. org-modern puts the star and the heading face on at fontification
