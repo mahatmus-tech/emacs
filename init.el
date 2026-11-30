@@ -828,6 +828,13 @@
          ("C-c n a" . me/meeting-actions-to-inbox) ;. run inside a meeting note
          ("C-c n d" . me/daily))) ;. read-only *Daily* buffer; C-u asks for the first day
 
+(use-package me-board ;> task board, the second view of the me-dashboard package: buffer (C-c n b, or b in the dashboard), its HTML page, and the HTML page of one task (C-c n h)
+  :straight nil ;. local file — local-packages/me-dashboard/me-board.el
+  :load-path ("local-packages/me-dashboard" "local-packages/me-meeting" "local-packages/me-task") ;. me-board requires me-dashboard and me-meeting (agenda file readers), which requires me-task
+  :commands (me/board me/board-export me/task-html) ;. autoload only: nothing loads until one of the keys
+  :bind (("C-c n b" . me/board) ;. *Board* buffer; e there exports the HTML board
+         ("C-c n h" . me/task-html))) ;. on a task heading, an agenda line or inside a task file
+
 (use-package org-super-agenda ;> grouped agenda: section headers from category, tag and outline path
   :after org
   :hook ((org-agenda-mode . org-super-agenda-mode) ;. global mode; first agenda buffer is the right moment to load it

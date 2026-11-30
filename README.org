@@ -62,7 +62,7 @@ See =local.el.example= for the full list of overridable variables and their expe
 | =local.el=                  | Your values, gitignored; overrides the defaults in =custom.el= (template: =local.el.example=) |
 | =custom-set.el=             | Custom's own output, gitignored; written by Emacs, never edited by hand                  |
 | =init.el=                   | Bootstrap, built-in settings, one =use-package= per package, key bindings; wiring only     |
-| =local-packages/me-dashboard= | The project dashboard: buffer, HTML export and agenda view (GPL-3.0-or-later, own tests) |
+| =local-packages/me-dashboard= | The project dashboard (buffer, HTML export, agenda view) and the task board (buffer, HTML page, HTML page of a task); GPL-3.0-or-later, own tests |
 | =local-packages/me-task= | Task files for agenda headings: open or create, summary table (own tests) |
 | =local-packages/me-meeting= | Meeting notes for calendar events, their actions to the Inbox, the daily summary (own tests) |
 | =local-packages/ob-json.el=, =omarchy.el= | Small local packages: jq-backed JSON babel blocks, Omarchy theme sync              |
@@ -218,6 +218,18 @@ A meeting is a calendar event, a heading that org-gcal keeps in =agenda/gcal-*.o
 - =C-c n a= (~me/meeting-actions-to-inbox~), inside a note, turns each unchecked action into a =TODO= at the end of the =Inbox= of the company's agenda file, with a link back to the note. The item becomes a link to the new heading, so a second run sends only new items. Turning one of them into a full task is still =C-c n t=.
 - =C-c n d= (~me/daily~) shows a read-only =*Daily*= buffer for the team's daily, built from the agenda files that have a =TASK_PROFILE= line: what was closed since the previous workday (archive files included) and the =Log= lines written in task files since then; today's work (=NEXT= tasks and open tasks scheduled or due up to today) and today's meetings; and the =WAIT= tasks as impediments. =C-u C-c n d= asks for the first day of the period, for the return from a holiday.
 
+*** Task board and task pages (=C-c n b=, =C-c n h=)
+=C-c n b= (~me/board~), or =b= in the dashboard, opens the =*Board*= buffer: a read-only board of the work tasks. It is the second view of the =me-dashboard= package (file =me-board.el=) and looks like the dashboard: one section per TODO keyword in the keyword's Org face, inside it one section per project, and one row per task with aligned columns for the team's ID, the title, the day and the tags. =TAB= folds a keyword or a project; =D= goes back to the dashboard.
+
+- A card is a heading with a keyword in an agenda file that has a =#+PROPERTY: TASK_PROFILE= line, or in the archive file of one. The project is the label the dashboard gives to the file.
+- The day of an open task is its deadline (or schedule) and how far it is; a late one is in the error face. The day of a closed task is its closing day.
+- The board starts on the current sprint (~me/org-sprint-start~, 14 days): the open tasks and the tasks closed in it. Keys in the buffer: =s= picks the sprint from a list (each with its days and its number of tasks; a past sprint shows what was closed in it; empty answer or =todas= shows all), =[= and =]= step to the nearest older and newer sprint that has tasks, =k= picks one keyword, =t= one tag, =d= a period, =/= a text, =c= clears the filters, =g= reads the files again.
+- A period compares the day of the card; a task without a day does not pass a period.
+- =RET= opens the task file of the card, or its heading when it has none. =h= exports the task page of the card and opens it in the browser.
+- =e= (~me/board-export~) writes the HTML board and opens it in the browser: one full-width column per keyword in the dashboard colours, and the same filters as controls on the page. A card shows the project and links the team's ticket, the merge requests and the task page.
+- =C-c n h= (~me/task-html~), on a task heading, on an agenda line or inside a task file, exports the task file to an HTML page and opens it. The summary table is refreshed in the export only; the task file is not changed.
+- The pages go to =var/board/= under the Emacs directory (~me/board-directory~), outside the Org tree, so nothing generated is versioned. Set the themes in =local.el=: ~me/board-html-theme~ for the board and ~me/board-task-html-themes~ (company to theme) for the task pages.
+
 *** Calendar (=C-c C=)
 The same agenda files, drawn as a calendar by [[https://github.com/kiwanami/emacs-calfw][calfw]] 2.0 plus [[https://github.com/haji-ali/calfw-blocks][calfw-blocks]]: =C-c C= (~me/calendar~) opens the week as time blocks, entries with a time (=<2026-08-12 Wed 10:00-11:30>= or a timed =SCHEDULED=) become blocks sized by their duration, all-day entries and multi-day ranges sit in the strip at the top, and each category draws in its own theme color (work = function-name face, home = string face, learn = type face; =inbox.org=/=someday.org= in grey). Brazilian national holidays show in the cells (~calendar-holidays~).
 
@@ -293,6 +305,8 @@ Multiple projects each get their own session; =M-x claude-code-ide-list-sessions
 | =C-c n m=         | ~me/meeting-open~             | Open or create the meeting note of the calendar event (or agenda line) at point |
 | =C-c n a=         | ~me/meeting-actions-to-inbox~ | In a meeting note: send the open actions to the Inbox as TODOs |
 | =C-c n d=         | ~me/daily~                    | Summary for the team's daily (C-u: ask the first day)         |
+| =C-c n b=         | ~me/board~                    | Task board by TODO keyword; e exports the HTML board          |
+| =C-c n h=         | ~me/task-html~                | Export the task file of the task at point to HTML and open it |
 | =M-;=             | ~comment-or-uncomment-region~ | Toggle comment on region/line                                 |
 | =M-S-<up/down>=   | multiple-cursors            | Add a cursor on the line above / below                        |
 | =M-g f=           | ~consult-flymake~             | Jump to a diagnostic (Eglot/Flymake)                          |

@@ -750,6 +750,8 @@ It holds LABEL in FACE, a bar for DONE/TOTAL in COLOR, then STATS."
 (keymap-set me/dashboard-mode-map "RET" #'me/dashboard-visit)
 (keymap-set me/dashboard-mode-map "e" #'me/dashboard-export)
 (keymap-set me/dashboard-mode-map "q" #'quit-window)
+(autoload 'me/board "me-board" nil t) ;> the task board lives in me-board.el of this package
+(keymap-set me/dashboard-mode-map "b" #'me/board) ;. D in the board comes back here
 
 ;;;###autoload
 (defun me/dashboard () ;> open (or refresh) the *Dashboard* buffer
