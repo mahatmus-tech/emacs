@@ -903,14 +903,18 @@ case off a graphic display."
   "Font-lock keywords that give Org list items and headings their gaps and callout blocks their card.
 A later rule wins on a newline that two rules match.")
 
-(defun me/org-reading-apply-margins () ;> side margins for the current Org buffer and for every window that shows it
+(defun me/org-reading-apply-margins () ;> side margins for the current Org buffer and for every window that shows it, with the fringe at the window edge
   "Give the current buffer and its windows the margins of `me/org-reading-margin'.
-The buffer-local margin variables cover every later display of the buffer
+The fringe is put at the window edge, outside the margins, so the dark fringe
+strip stays at the border and the empty margin sits between it and the text.
+The buffer-local variables cover every later display of the buffer
 and a split of its window; the loop covers the windows that show it now."
   (setq-local left-margin-width me/org-reading-margin ;. display margins, not the fringe (kept for indicators) and not a `line-prefix' (which would clash with the indent prefixes)
-              right-margin-width me/org-reading-margin)
+              right-margin-width me/org-reading-margin
+              fringes-outside-margins t) ;. fringe, margin, text; the default order puts the dark fringe strip between the empty margin and the text
   (dolist (win (get-buffer-window-list nil nil t))
-    (set-window-margins win me/org-reading-margin me/org-reading-margin)))
+    (set-window-margins win me/org-reading-margin me/org-reading-margin)
+    (set-window-fringes win nil nil t))) ;. nil widths keep the frame's fringe width; t is OUTSIDE-MARGINS, for a window that shows the buffer already
 
 (defun me/org-reading-retune () ;> tune live: apply the spacing variables to every Org buffer without reloading
   "Apply `me/org-line-spacing' and the gap variables to all Org buffers.
