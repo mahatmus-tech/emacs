@@ -740,6 +740,10 @@ fontified again, and a line that stops being a heading leaves its gap behind."
 NAME is the block name in `#+begin_NAME', ICON and TITLE make the title
 line, and the foreground of COLOR-FACE colors the card.")
 
+(defvar me/org-special-block-skip '("src" "example" "export" "quote" "verse" "center" "comment") ;> block names that already have their own look, so `me/org-special-block-fontify' leaves them alone
+  "Names of blocks (lower case) that do not get the `me/org-special-block' face.
+Callout types are skipped too.")
+
 (defvar me/org-callout-tint 0.12 ;> share of the type color in the card background; higher is stronger, 0.12 keeps the body text contrast
   "Share of the callout color mixed into the theme background, 0.0 to 1.0.
 Run `me/org-callout-refresh-faces' after changing it.")
@@ -780,7 +784,10 @@ default background.  Ignore its arguments so it can sit on
     (require 'ansi-color) ;. defines the ansi-color-* faces the types name
     (require 'color)
     (let ((bg (face-attribute 'default :background))
-          (fg (face-attribute 'default :foreground)))
+          (fg (face-attribute 'default :foreground))
+          (block-bg (face-background 'org-block nil t)))
+      (make-face 'me/org-special-block)
+      (set-face-attribute 'me/org-special-block nil :background (if (stringp block-bg) block-bg bg) :extend t) ;. only the background of `org-block': inheriting it would bring its fixed-pitch family into the prose
       (dolist (type me/org-callout-types)
         (let* ((name (car type))
                (c (face-attribute (nth 3 type) :foreground nil t))
@@ -1076,6 +1083,31 @@ case off a graphic display."
           (me/org-callout-tint-prefixes beg end face))) ;. the other half of the tint: `org-indent' may already have set the prefixes
       t)))
 
+(defun me/org-special-block-fontify (limit) ;> font-lock matcher: the body of a special block that is not a callout and not a block Org already draws gets the block background
+  "Face the next special block that begins before LIMIT; return t when one began.
+Search for `#+begin_NAME' whose NAME is neither a callout type nor in
+`me/org-special-block-skip', find its `#+end_NAME', and append the face
+`me/org-special-block' to the lines between them, so the body reads as part of
+the block like source code does and keeps the prose font.  The begin and end
+lines are not touched.  Mark the text `font-lock-multiline'.  Do nothing for a
+block whose end is missing, or while the face is not defined (no graphic
+display)."
+  (let ((case-fold-search t) done)
+    (while (and (not done)
+                (re-search-forward "^[ \t]*#\\+begin_\\([^ \t\n]+\\).*$" limit t))
+      (let ((name (downcase (match-string-no-properties 1))) (bstart (match-beginning 0)) (body (min (1+ (match-end 0)) (point-max))))
+        (unless (or (member name me/org-special-block-skip)
+                    (assoc name me/org-callout-types))
+          (when-let* (((facep 'me/org-special-block))
+                      (end (save-excursion
+                             (when (re-search-forward (format "^[ \t]*#\\+end_%s[ \t]*$" (regexp-quote name)) nil t)
+                               (match-beginning 0)))))
+            (when (< body end)
+              (add-face-text-property body end 'me/org-special-block 'append)
+              (put-text-property bstart end 'font-lock-multiline t))
+            (setq done t)))))
+    done))
+
 (defvar me/org-reading-font-lock-keywords ;> font-lock rules of the reading view: gaps around list items and headings, and the callout cards
   '(("^\\(?:[ \t]*\\(?:[-+]\\|[0-9]+[.)]\\)\\|[ \t]+\\*\\) .*\\(\n\\)" ;. a list item line, `*' bullets only when indented; match 1 is its newline
      (1 (list 'face nil 'line-spacing me/org-list-item-gap))) ;. evaluated at fontification time, so a changed variable applies after `font-lock-flush'
@@ -1085,8 +1117,9 @@ case off a graphic display."
      (2 (list 'face nil 'me/org-gap (me/org-gap-string (me/org-heading-gap-at me/org-heading-gap-below (- (match-end 1) (match-beginning 1))) (match-beginning 2))))) ;. the spacer row under the heading, by level; `me/org-gap' acts as `display' (see `me/org-reading-setup')
     (me/org-match-newline-before-heading
      (0 (list 'face nil 'me/org-gap (me/org-gap-string (me/org-heading-gap-at me/org-heading-gap-above (save-excursion (goto-char (match-end 0)) (skip-chars-forward "*"))) (match-beginning 0))))) ;. the spacer row above the heading, by level; after the rule above, so it wins on a newline that two rules match
-    (me/org-callout-fontify)) ;. last: the callout card face, added after Org's own block faces so its background wins
-  "Font-lock keywords that give Org list items and headings their gaps and callout blocks their card.
+    (me/org-callout-fontify) ;. the callout card face, added after Org's own block faces so its background wins
+    (me/org-special-block-fontify)) ;. last: the block background of the other special blocks, which Org leaves bare
+  "Font-lock keywords that give Org list items and headings their gaps, callout blocks their card and other special blocks their background.
 List items get a `line-spacing' value; headings get a spacer row above and
 under them, the property `me/org-gap'.  A later rule wins on a newline that two rules match.")
 
