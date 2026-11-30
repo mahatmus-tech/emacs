@@ -869,7 +869,7 @@ face, and the empty string replaces the whole `#+end_NAME'.  The final
                   me/org-callout-types)
           '((t . t))))
 
-(defun me/org-callout-fringe-width () ;> pixel width of the right fringe that pads a callout card, or nil when the card gets no right padding (option off, terminal)
+(defun me/org-block-fringe-width () ;> pixel width of the right fringe that pads a callout card and ends every block with a background at one edge, or nil when there is none (option off, terminal)
   "Return the width in pixels of the right fringe, or nil.
 It is as wide as the left pad of a card, `me/org-callout-padding' columns of
 the frame's default font.  Nil when `me/org-callout-right-padding' is nil and
@@ -899,14 +899,14 @@ this again replaces it, which is how a theme switch gives it the new color."
     (dolist (buf (buffer-list))
       (with-current-buffer buf
         (when (derived-mode-p 'org-mode)
-          (me/org-reading-remap-fringe (and (me/org-callout-fringe-width) t)))))))
+          (me/org-reading-remap-fringe (and (me/org-block-fringe-width) t)))))))
 
 (defun me/org-callout-strip-prefix (prefix) ;> PREFIX without the characters a card put in it (right fringe marker, left pad), so a second pass starts from what `org-indent' made
   "Return the string PREFIX without the characters that `me/org-callout-tint-prefixes' added.
-Those carry the properties `me/org-callout-fringe' and `me/org-callout-pad'."
+Those carry the properties `me/org-block-fringe' and `me/org-callout-pad'."
   (apply #'concat
          (cl-loop for i below (length prefix)
-                  unless (or (get-text-property i 'me/org-callout-fringe prefix)
+                  unless (or (get-text-property i 'me/org-block-fringe prefix)
                              (get-text-property i 'me/org-callout-pad prefix))
                   collect (substring prefix i (1+ i)))))
 
@@ -915,20 +915,20 @@ Those carry the properties `me/org-callout-fringe' and `me/org-callout-pad'."
 Each prefix is a string that `org-indent' put on the line as a text
 property, or the empty string when there is none.  It is copied, since
 `org-indent' shares some of them, and put back on the whole line in this
-order: the right fringe marker (when `me/org-callout-fringe-width' is
+order: the right fringe marker (when `me/org-block-fringe-width' is
 non-nil), the indentation of the heading level as `org-indent' made it, with
 no background so the card starts under its heading, then `me/org-callout-padding'
 columns of space and whatever follows (a list indent), all with the
 background of FACE.  The marker is a character whose `display' puts an empty
 bitmap in the right fringe in the face FACE, so the fringe is the right
 padding of the card; it takes no width in the text.  The marker and the pad
-carry the properties `me/org-callout-fringe' and `me/org-callout-pad': a
+carry the properties `me/org-block-fringe' and `me/org-callout-pad': a
 second pass removes them first, so neither is ever doubled, and an older tint
 on the copy is replaced, so a theme switch shows the new one.  The
 indentation of the level is the length of the prefix `org-indent' gives plain
 text of the level, or nothing when `org-indent-mode' is off."
   (let ((bg (face-background face nil t))
-        (fringe (me/org-callout-fringe-width)))
+        (fringe (me/org-block-fringe-width)))
     (when (stringp bg)
       (save-excursion
         (goto-char beg)
@@ -956,10 +956,7 @@ text of the level, or nothing when `org-indent-mode' is off."
                    tail)
                   (put-text-property
                    lb le prop
-                   (concat (and fringe
-                                (propertize " " 'display (list 'right-fringe 'me/org-empty-fringe face)
-                                            'me/org-callout-fringe t))
-                           head tail)))))
+                   (concat (and fringe (me/org-block-fringe-marker face)) head tail)))))
             (forward-line 1)))))))
 
 (defun me/org-callout-indent-tint (&rest _) ;> [fix]: after `org-indent' sets the prefixes of a line it must tint them when the line is inside a callout card; font-lock may have run before it
@@ -969,10 +966,62 @@ previous one.  Only the `face' text property is read, which costs nothing on
 a line outside a card."
   (save-excursion
     (forward-line -1)
-    (when-let* ((face (seq-find (lambda (f) (and (symbolp f) (string-prefix-p "me/org-callout-" (symbol-name f))))
-                                (flatten-tree (get-text-property (point) 'face)))))
-      (me/org-callout-tint-prefixes (point) (line-beginning-position 2)
-                                    (intern (string-remove-suffix "-title" (symbol-name face)))))))
+    (when-let* ((face (me/org-block-fringe-face (point)))
+                ((string-prefix-p "me/org-callout-" (symbol-name face))))
+      (me/org-callout-tint-prefixes (point) (line-beginning-position 2) face))))
+
+(defconst me/org-block-fringe-faces '(org-block org-block-begin-line org-block-end-line me/org-special-block) ;> the faces of a block whose background reaches the window edge, outside a card: source, example and other special blocks and their begin and end lines
+  "Faces that make `me/org-block-fringe-face' return them, on a line outside a card.")
+
+(defun me/org-block-fringe-face (pos) ;> the one answer to "which background does the right fringe of this line take": the card face, a block face, or nil for every other line
+  "Return the face whose background the right fringe of the line at POS takes, or nil.
+POS is the start of the line (its newline, on an empty line).  Inside a
+callout card that is the body face of the card.  Elsewhere it is the first face
+of the `face' property that is in `me/org-block-fringe-faces' and has a
+background and `:extend', so ordinary text, headings and tables get none."
+  (let ((faces (flatten-tree (get-text-property pos 'face))))
+    (if-let* ((c (seq-find (lambda (f) (and (symbolp f) (string-prefix-p "me/org-callout-" (symbol-name f)))) faces)))
+        (intern (string-remove-suffix "-title" (symbol-name c)))
+      (seq-find (lambda (f) (and (memq f me/org-block-fringe-faces) (facep f)
+                                 (stringp (face-background f nil t))
+                                 (eq (face-attribute f :extend nil t) t)))
+                faces))))
+
+(defun me/org-block-fringe-marker (face) ;> the character that puts an empty bitmap with the background of FACE in the right fringe; it takes no width in the text
+  "Return a one-character string that fills the right fringe with the background of FACE.
+Its `display' is a `right-fringe' spec with the empty bitmap, which Emacs draws
+on every visual row of a line whose prefixes hold it.  It carries
+`me/org-block-fringe', so a later pass finds it and never adds a second one."
+  (propertize " " 'display (list 'right-fringe 'me/org-empty-fringe face) 'me/org-block-fringe t))
+
+(defun me/org-block-fringe-mark-line () ;> set, replace or remove the right fringe marker of the line at point from the faces on it; both callers (indent advice and font-lock rule) end here, because either may run last
+  "Give the line at point the right fringe marker its faces ask for.
+In both prefixes, `line-prefix' and `wrap-prefix', the marker is the first
+character.  The line gets one when `me/org-block-fringe-face' names a face (and
+`me/org-block-fringe-width' is non-nil), a marker of another face is replaced
+and one on a line that is no longer a block line is removed.  A line that
+already has the right marker is not touched, which is what cards have from
+`me/org-callout-tint-prefixes'."
+  (let* ((lb (line-beginning-position)) (le (min (1+ (line-end-position)) (point-max)))
+         (face (and (get-text-property lb 'face) (me/org-block-fringe-width) (me/org-block-fringe-face lb))))
+    (dolist (prop '(line-prefix wrap-prefix))
+      (let* ((old (get-text-property lb prop))
+             (marked (and (stringp old) (> (length old) 0) (get-text-property 0 'me/org-block-fringe old))))
+        (unless (or (not (or marked face))
+                    (and marked (eq (nth 2 (get-text-property 0 'display old)) face)))
+          (let ((new (concat (and face (me/org-block-fringe-marker face)) (if marked (substring old 1) old))))
+            (with-silent-modifications
+              (if (string-empty-p new)
+                  (remove-text-properties lb le (list prop nil))
+                (put-text-property lb le prop new)))))))))
+
+(defun me/org-block-fringe-indent () ;> last step of the indent advice: the faces of the line may be known already, and then the prefixes `org-indent' just made need the marker back
+  "Mark the line that `org-indent-set-line-properties' just set the prefixes of.
+After advice step: that function moves point to the next line, so look at the
+previous one."
+  (save-excursion
+    (forward-line -1)
+    (me/org-block-fringe-mark-line)))
 
 (defvar-local me/org-list-width-cache nil ;> measured pixel widths for `me/org-list-lead-width', per text scale and prose font; the same few strings repeat on every list line
   "Hash table of strings and their pixel width in this buffer, or nil.")
@@ -1110,7 +1159,8 @@ list line."
            (if (display-graphic-p)
                (concat line pad (propertize " " 'display (list 'space :width (list (me/org-list-lead-width lb indentation)))))
              (concat (if (stringp wrap) wrap "") pad)))))))
-  (me/org-callout-indent-tint)) ;. second, so the list indent inside a card is tinted
+  (me/org-callout-indent-tint) ;. second, so the list indent inside a card is tinted
+  (me/org-block-fringe-indent)) ;. last: the right fringe marker of the other blocks goes in front of the prefix as every earlier step left it
 
 (defun me/org-callout-fontify (limit) ;> font-lock matcher: put the card face on a whole callout block, begin line to end line
   "Face the next callout block that begins before LIMIT; return t when one began.
@@ -1162,6 +1212,18 @@ display)."
               (put-text-property bstart end 'font-lock-multiline t))
             (setq done t)))))
     done))
+
+(defun me/org-block-fringe-fontify (limit) ;> font-lock matcher, last of the list: the faces of a block line are known only after the rules above, so the right fringe marker of every line up to LIMIT is set or removed here
+  "Mark the lines from point to LIMIT with `me/org-block-fringe-mark-line'; return nil.
+Visit every line that starts before LIMIT, with the faces of the rules before
+this one on it.  Point ends at LIMIT and the value is nil, so font-lock does
+not call it again for the same region."
+  (forward-line 0)
+  (while (< (point) limit)
+    (me/org-block-fringe-mark-line)
+    (forward-line 1))
+  (goto-char limit)
+  nil)
 
 (defvar me/org-heading-label-scale 0.75 ;> size of the labels on a heading (todo keyword, priority, cookie, tag) as a fraction of the heading size; 1.0 draws them as large as the title; run `me/org-reading-retune' after a change
   "Fraction of the heading height at which `org-modern' draws its labels on a heading line.
@@ -1222,7 +1284,8 @@ to run after the keywords of `org-modern', which set those faces.  It does:
      (0 (list 'face nil 'invisible 'me/org-drawer 'font-lock-multiline t))) ;. the heading property drawers take no row; `font-lock-multiline' refontifies the whole drawer after an edit inside it
     (me/org-heading-label-fontify) ;. after the keywords of org-modern, which set the label faces: `font-lock-add-keywords' puts them at the front and this list goes to the end
     (me/org-callout-fontify) ;. the callout card face, added after Org's own block faces so its background wins
-    (me/org-special-block-fontify)) ;. last: the block background of the other special blocks, which Org leaves bare
+    (me/org-special-block-fontify) ;. the block background of the other special blocks, which Org leaves bare
+    (me/org-block-fringe-fontify)) ;. last: the right fringe of every block with a background, from the faces the rules above left
   "Font-lock keywords that give Org list items and headings their gaps, callout blocks their card and other special blocks their background.
 List items get a `line-spacing' value; headings get a spacer row above and
 under them, the property `me/org-gap', and the labels on them the size of the heading.
@@ -1231,14 +1294,14 @@ A later rule wins on a newline that two rules match.")
 (defun me/org-reading-apply-margins () ;> side margins for the current Org buffer and for every window that shows it; the fringes sit next to the text and the right one pads the callout cards, or stay at the window edge when `me/org-callout-right-padding' is nil
   "Give the current buffer and its windows the margins of `me/org-reading-margin'.
 With `me/org-callout-right-padding' the layout is margin, fringe, text,
-fringe, margin: the right fringe is `me/org-callout-fringe-width' pixels wide
+fringe, margin: the right fringe is `me/org-block-fringe-width' pixels wide
 and holds the right padding of the callout cards, and the `fringe' face is
 the background of the text, so the fringes show no band.  Without it the
 fringe is put at the window edge, outside the margins, so the dark fringe
 strip stays at the border and the empty margin sits between it and the text.
 The buffer-local variables cover every later display of the buffer
 and a split of its window; the loop covers the windows that show it now."
-  (let ((fringe (me/org-callout-fringe-width)))
+  (let ((fringe (me/org-block-fringe-width)))
     (setq-local left-margin-width me/org-reading-margin ;. display margins, not the fringe (kept for indicators) and not a `line-prefix' (which would clash with the indent prefixes)
                 right-margin-width me/org-reading-margin
                 left-fringe-width nil ;. the frame's width
