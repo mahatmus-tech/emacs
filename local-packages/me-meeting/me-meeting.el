@@ -1,0 +1,319 @@
+;;; me-meeting.el --- Meeting notes and the daily summary -*- lexical-binding: t -*-
+
+;; Author: Mahatmus
+;; Version: 0.1.0
+;; Package-Requires: ((emacs "29.1") (org "9.6"))
+;; Keywords: outlines, tools
+;; URL: https://github.com/mahatmus-tech/emacs
+
+;; This file is not part of GNU Emacs.
+;; It is licensed like the rest of this configuration (MIT), see LICENSE.
+
+;;; Commentary:
+
+;; Three commands on top of the work agenda:
+;;
+;; `me/meeting-open' gives a calendar event (an org-gcal heading, which has
+;; an entry-id property) a meeting note under
+;; roam/projects/<company>/meetings/, built from one template.  The note
+;; records the event in its MEETING_EVENT property; the event heading is
+;; left untouched, because org-gcal rewrites it on every sync.
+;;
+;; `me/meeting-actions-to-inbox' turns the open checklist items of the
+;; note's actions section into TODO headings in the Inbox of the company's
+;; agenda file, linked back to the note.
+;;
+;; `me/daily' shows what to say in the team's daily: what was closed or
+;; logged since the previous workday, what is next today with the day's
+;; meetings, and what is waiting.
+;;
+;; The company comes from the "#+PROPERTY: TASK_PROFILE" line of an agenda
+;; file, as in `me-task'.  The package expects the host configuration to
+;; define `me/org-file'; see custom.el.
+
+;;; Code:
+
+(require 'org)
+(require 'org-id)
+(require 'subr-x)
+(require 'me-task)
+
+(declare-function me/org-file "custom" (relative))
+
+(defvar me/meeting-template-file "roam/resources/meeting-template.org" ;> the meeting note skeleton, relative to `me/org-directory'
+  "Template of a meeting note, relative to `me/org-directory'.
+Its placeholders are {{ID}}, {{EVENT_ID}}, {{TITLE}}, {{PROFILE}},
+{{DATE}} and {{WHEN}}.")
+
+(defvar me/meeting-directory-format "roam/projects/%s/meetings/" ;> where meeting notes go, relative to `me/org-directory'; %s is the TASK_PROFILE value
+  "Directory of a company's meeting notes, relative to `me/org-directory'.
+The %s is replaced by the company, the value of TASK_PROFILE.")
+
+(defvar me/meeting-actions-heading "Ações" ;> the section of a note whose open checklist items become Inbox TODOs
+  "Title of the level-1 heading of a meeting note that lists its actions.")
+
+(defvar me/meeting-inbox-heading "Inbox" ;> the level-1 heading of the agenda file that receives the actions
+  "Title of the level-1 heading that receives the actions of a meeting.")
+
+(defvar me/daily-next-keywords '("NEXT") ;> states listed under today in the daily
+  "TODO keywords of the tasks listed as today's work in the daily.")
+
+(defvar me/daily-log-skip-regexp "\\`\\(?:Task criada\\|Enviada ao \\|Atualizada no \\)" ;> bookkeeping lines the org-task skill writes; nobody says them in a daily
+  "Regexp of the task Log lines the daily leaves out.")
+
+(defvar me/daily-waiting-keywords '("WAIT") ;> states listed as blocked in the daily
+  "TODO keywords of the tasks listed as blocked in the daily.")
+
+;;; Meeting notes
+
+(defun me/meeting--find (directory event-id)
+  "Return the note in DIRECTORY whose MEETING_EVENT is EVENT-ID, or nil."
+  (when (file-directory-p directory)
+    (seq-find (lambda (file)
+                (with-temp-buffer
+                  (insert-file-contents file nil 0 2000)
+                  (re-search-forward
+                   (concat "^:MEETING_EVENT:[ \t]+" (regexp-quote event-id) "[ \t]*$") nil t)))
+              (directory-files directory t "\\.org\\'"))))
+
+(defun me/meeting--create (event-id profile)
+  "Create the note of the event heading at point and return its path.
+EVENT-ID is the entry-id of the heading and PROFILE its company."
+  (let* ((title (org-get-heading t t t t))
+         (stamp (save-excursion
+                  (and (re-search-forward "<\\([0-9]\\{4\\}-[0-9]\\{2\\}-[0-9]\\{2\\}\\)[^>\n]*>"
+                                          (save-excursion (org-end-of-subtree t) (point)) t)
+                       (match-string-no-properties 0))))
+         (date (if stamp (substring stamp 1 11) (format-time-string "%Y-%m-%d")))
+         (rel (concat (format me/meeting-directory-format profile)
+                      date "-" (me/task--slug title) ".org"))
+         (file (me/org-file rel)))
+    (when (file-exists-p file)
+      (user-error "Another meeting note already has this name: %s" rel))
+    (make-directory (file-name-directory file) t)
+    (with-temp-file file
+      (insert-file-contents (me/org-file me/meeting-template-file))
+      (dolist (pair `(("{{ID}}" . ,(org-id-new))
+                      ("{{EVENT_ID}}" . ,event-id)
+                      ("{{TITLE}}" . ,title)
+                      ("{{PROFILE}}" . ,profile)
+                      ("{{DATE}}" . ,date)
+                      ("{{WHEN}}" . ,(if stamp (concat "[" (substring stamp 1 -1) "]") ""))))
+        (goto-char (point-min))
+        (while (search-forward (car pair) nil t)
+          (replace-match (cdr pair) t t))))
+    file))
+
+;;;###autoload
+(defun me/meeting-open ()
+  "Open the meeting note of the calendar event at point, creating it when missing.
+Work on an event heading and on an event line of an agenda buffer."
+  (interactive)
+  (let* ((marker (cond ((derived-mode-p 'org-agenda-mode)
+                        (or (org-get-at-bol 'org-hd-marker)
+                            (user-error "No event on this line")))
+                       ((derived-mode-p 'org-mode) (point-marker))
+                       (t (user-error "Not in an Org or agenda buffer"))))
+         (file (org-with-point-at marker
+                 (org-back-to-heading t)
+                 (let* ((event-id (or (org-entry-get nil "entry-id")
+                                      (user-error "Not a calendar event: the heading has no entry-id")))
+                        (profile (or (org-entry-get nil "TASK_PROFILE" t)
+                                     (user-error "No TASK_PROFILE: add \"#+PROPERTY: TASK_PROFILE <company>\" to this file"))))
+                   (or (me/meeting--find (me/org-file (format me/meeting-directory-format profile))
+                                         event-id)
+                       (me/meeting--create event-id profile))))))
+    (find-file file)))
+
+(defun me/meeting--inbox-file (profile)
+  "Return the agenda file of PROFILE that has the Inbox heading."
+  (or (seq-find (lambda (file)
+                  (with-temp-buffer
+                    (insert-file-contents file)
+                    (and (re-search-forward
+                          (concat "^#\\+PROPERTY:[ \t]+TASK_PROFILE[ \t]+" (regexp-quote profile) "[ \t]*$")
+                          nil t)
+                         (progn (goto-char (point-min))
+                                (re-search-forward
+                                 (concat "^\\* " (regexp-quote me/meeting-inbox-heading) "[ \t]*$")
+                                 nil t)))))
+                (org-agenda-files))
+      (user-error "No agenda file of %s has a \"* %s\" heading" profile me/meeting-inbox-heading)))
+
+(defun me/meeting--add-todo (file text note-id note-title)
+  "Add a TODO with TEXT as the last child of the Inbox in FILE; return its ID.
+The body links the note NOTE-ID, shown as NOTE-TITLE."
+  (let ((id (org-id-new))
+        (stamp (let ((system-time-locale "C")) (format-time-string "[%Y-%m-%d %a %H:%M]"))))
+    (with-current-buffer (find-file-noselect file)
+      (org-with-wide-buffer
+       (goto-char (point-min))
+       (re-search-forward (concat "^\\* " (regexp-quote me/meeting-inbox-heading) "[ \t]*$"))
+       (org-end-of-subtree t)
+       (unless (bolp) (insert "\n"))
+       (insert "\n** TODO " text "\n:PROPERTIES:\n:CREATED: " stamp "\n:ID:       " id
+               "\n:END:\nReunião: [[id:" note-id "][" note-title "]]\n"))
+      (save-buffer))
+    id))
+
+;;;###autoload
+(defun me/meeting-actions-to-inbox ()
+  "Send the open actions of this meeting note to the Inbox of its company.
+Each unchecked item of the actions section becomes a TODO heading and the
+item becomes a link to it, so a second run sends only new items."
+  (interactive)
+  (let* ((profile (or (org-entry-get (point-min) "MEETING_PROFILE")
+                      (user-error "Not a meeting note: no MEETING_PROFILE property")))
+         (note-id (org-entry-get (point-min) "ID"))
+         (note-title (or (cadar (org-collect-keywords '("TITLE"))) (buffer-name)))
+         (inbox (me/meeting--inbox-file profile))
+         (count 0))
+    (org-with-wide-buffer
+     (goto-char (point-min))
+     (unless (re-search-forward
+              (concat "^\\* " (regexp-quote me/meeting-actions-heading) "[ \t]*$") nil t)
+       (user-error "This note has no \"* %s\" heading" me/meeting-actions-heading))
+     (let ((end (copy-marker (save-excursion (org-end-of-subtree t) (point)) t)))
+       (while (re-search-forward "^[ \t]*- \\[ \\] \\(.*[^ \t\n].*\\)$" end t)
+         (let ((text (string-trim (match-string-no-properties 1)))
+               (from (match-beginning 1))
+               (to (copy-marker (match-end 1))))
+           (unless (string-match-p "\\[\\[id:" text)
+             (let ((id (me/meeting--add-todo inbox text note-id note-title)))
+               (goto-char from)
+               (delete-region from to)
+               (insert "[[id:" id "][" text "]]")
+               (setq count (1+ count))))))))
+    (when (buffer-modified-p) (save-buffer))
+    (message "%d action%s sent to %s" count (if (= count 1) "" "s")
+             (file-name-nondirectory inbox))))
+
+;;; Daily
+
+(defun me/daily--default-start ()
+  "Return the start of the previous workday (Monday to Friday) as a time."
+  (let* ((now (decode-time))
+         (back (pcase (decoded-time-weekday now) (1 3) (0 2) (_ 1))))
+    (encode-time (list 0 0 0 (- (decoded-time-day now) back)
+                       (decoded-time-month now) (decoded-time-year now) nil -1 nil))))
+
+(defun me/daily--profile-files ()
+  "Return the agenda files that have a TASK_PROFILE line."
+  (seq-filter (lambda (file)
+                (with-temp-buffer
+                  (insert-file-contents file)
+                  (re-search-forward "^#\\+PROPERTY:[ \t]+TASK_PROFILE[ \t]+[^ \t\n]" nil t)))
+              (org-agenda-files)))
+
+(defun me/daily--log-lines (file since)
+  "Return the texts of the Log lines of the task FILE dated SINCE or later.
+SINCE is a date as YYYY-MM-DD."
+  (when (file-exists-p file)
+    (with-temp-buffer
+      (insert-file-contents file)
+      (let (lines)
+        (when (re-search-forward "^\\* Log[ \t]*$" nil t)
+          (let ((end (save-excursion (if (re-search-forward "^\\* " nil t) (match-beginning 0) (point-max)))))
+            (while (re-search-forward
+                    "^- \\[\\([0-9]\\{4\\}-[0-9]\\{2\\}-[0-9]\\{2\\}\\)[^]]*\\] \\(.+\\)$" end t)
+              (unless (or (string< (match-string 1) since)
+                          (string-match-p me/daily-log-skip-regexp (match-string 2)))
+                (push (match-string 2) lines)))))
+        (nreverse lines)))))
+
+;; Not `org-map-entries' on the file list: an archive file is not visited in
+;; Org mode by a bare Emacs, and the summary must not leave buffers behind.
+(defun me/daily--map-file (file function)
+  "Call FUNCTION on each heading of FILE, with point on the heading.
+Read the buffer that visits FILE when there is one, so unsaved edits
+count; read a temporary buffer otherwise."
+  (let ((buffer (find-buffer-visiting file)))
+    (if (and buffer (with-current-buffer buffer (derived-mode-p 'org-mode)))
+        (with-current-buffer buffer
+          (org-with-wide-buffer (org-map-entries function)))
+      (with-temp-buffer
+        (insert-file-contents file)
+        (let ((org-inhibit-startup t))
+          (delay-mode-hooks (org-mode)))
+        (org-map-entries function)))))
+
+(defun me/daily--collect (start)
+  "Return the daily items since the time START, as a plist.
+The keys are :done, :log, :next, :waiting and :events; each value is a
+list of items without the list marker.  A :log item is a task title
+followed by its Log lines as a nested list."
+  (let* ((since (format-time-string "%Y-%m-%d" start))
+         (today (format-time-string "%Y-%m-%d"))
+         (files (me/daily--profile-files))
+         (archives (seq-filter #'file-exists-p (mapcar (lambda (f) (concat f "_archive")) files)))
+         done log next waiting events)
+    (dolist (file (append files archives))
+      (me/daily--map-file
+       file
+       (lambda ()
+         (let* ((ref (org-entry-get nil "TASK_REF"))
+                (title (concat (if ref (concat ref " ") "") (org-get-heading t t t t)))
+                (state (org-get-todo-state))
+                (closed (org-entry-get nil "CLOSED"))
+                (task-file (org-entry-get nil "TASK_FILE"))
+                (due (seq-some (lambda (property)
+                                 (when-let* ((stamp (org-entry-get nil property)))
+                                   (not (string< today (substring stamp 1 11)))))
+                               '("SCHEDULED" "DEADLINE"))))
+           (cond
+            ((org-entry-get nil "entry-id")
+             (save-excursion
+               (when (re-search-forward
+                      (concat "<" today "[^>\n]*?\\([0-9]\\{1,2\\}:[0-9]\\{2\\}\\(?:-[0-9]\\{1,2\\}:[0-9]\\{2\\}\\)?\\)?>")
+                      (save-excursion (outline-next-heading) (point)) t)
+                 (push (concat (or (match-string 1) "dia todo") " " title) events))))
+            (t
+             (when (and closed (not (time-less-p (org-time-string-to-time closed) start)))
+               (push (concat state " " title) done))
+             (when task-file
+               (when-let* ((lines (me/daily--log-lines (me/org-file task-file) since)))
+                 (push (concat title (mapconcat (lambda (line) (concat "\n  - " line)) lines "")) log)))
+             (cond ((member state me/daily-waiting-keywords) (push title waiting))
+                   ((and state (not (member state org-done-keywords))
+                         (or due (member state me/daily-next-keywords)))
+                    (push title next)))))))))
+    (list :done (nreverse done) :log (nreverse log) :next (nreverse next)
+          :waiting (nreverse waiting) :events (sort events #'string<))))
+
+(defun me/daily--text (start)
+  "Return the daily summary since the time START, as Org text."
+  (let ((items (me/daily--collect start))
+        (bullets (lambda (lines)
+                   (if lines (mapconcat (lambda (line) (concat "- " line "\n")) lines "") "- nada\n"))))
+    (concat "#+title: Daily " (format-time-string "%Y-%m-%d") "\n\n"
+            "* Desde " (format-time-string "%Y-%m-%d" start) "\n"
+            (funcall bullets (append (plist-get items :done) (plist-get items :log)))
+            "\n* Hoje\n"
+            (funcall bullets (plist-get items :next))
+            "\n** Reuniões\n"
+            (funcall bullets (plist-get items :events))
+            "\n* Impedimentos\n"
+            (funcall bullets (plist-get items :waiting)))))
+
+;;;###autoload
+(defun me/daily (&optional ask)
+  "Show the summary for the team's daily.
+List what was closed or logged since the previous workday, what is next
+today with the day's meetings, and what is waiting.  With the prefix
+argument ASK, ask for the first day of the period."
+  (interactive "P")
+  (let ((start (if ask
+                   (org-read-date nil t nil "Desde: ")
+                 (me/daily--default-start))))
+    (with-current-buffer (get-buffer-create "*Daily*")
+      (let ((inhibit-read-only t)
+            (text (me/daily--text start)))
+        (erase-buffer)
+        (insert text)
+        (org-mode)
+        (goto-char (point-min))
+        (view-mode 1))
+      (pop-to-buffer (current-buffer)))))
+
+(provide 'me-meeting)
+;;; me-meeting.el ends here

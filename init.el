@@ -820,6 +820,14 @@
   :commands me/task-open ;. autoload only: nothing loads until C-c n t
   :bind ("C-c n t" . me/task-open)) ;. next to the org-roam keys: a task file is a roam note; global, so it also works on an agenda line
 
+(use-package me-meeting ;> meeting notes for calendar events (C-c n m), their actions to the Inbox (C-c n a) and the daily summary (C-c n d)
+  :straight nil ;. local package — local-packages/me-meeting
+  :load-path ("local-packages/me-meeting" "local-packages/me-task") ;. me-meeting requires me-task (the slug), so both directories
+  :commands (me/meeting-open me/meeting-actions-to-inbox me/daily) ;. autoload only: nothing loads until one of the keys
+  :bind (("C-c n m" . me/meeting-open) ;. next to C-c n t: a meeting note is a roam note too; global, so it works on an agenda line
+         ("C-c n a" . me/meeting-actions-to-inbox) ;. run inside a meeting note
+         ("C-c n d" . me/daily))) ;. read-only *Daily* buffer; C-u asks for the first day
+
 (use-package org-super-agenda ;> grouped agenda: section headers from category, tag and outline path
   :after org
   :hook ((org-agenda-mode . org-super-agenda-mode) ;. global mode; first agenda buffer is the right moment to load it
