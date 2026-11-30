@@ -646,12 +646,19 @@ with \\[eval-expression] and run `me/org-reading-retune'.")
 Each entry is (LEVEL . VALUE); the entry keyed `t' is the fallback.  Set it
 with \\[eval-expression] and run `me/org-reading-retune'.")
 
-(defvar me/org-list-item-gap 0.6 ;> `line-spacing' of the newline that ends a list item line and of the one above the first item; has to exceed `me/org-line-spacing' to show
+(defvar me/org-list-item-gap 0.2 ;> `line-spacing' of the newline that ends a list item line and of the one above the first item; at or below `me/org-line-spacing' it adds no room (items sit as close as wrapped lines)
   "Extra room below a line of an Org list item, as a `line-spacing' value.
+A value at or below `me/org-line-spacing' gives no extra space, because a
+`line-spacing' text property cannot tighten the buffer value; a larger
+value spaces the items further apart.
 Set it with \\[eval-expression] and run `me/org-reading-retune'.")
 
 (defvar me/org-list-indent 2 ;> columns of the default font that every line of a list item is moved to the right, so a list stands under its paragraph and not flush with it
   "Left indent of Org list lines, in columns of the default font.
+Set it with \\[eval-expression] and run `me/org-reading-retune'.")
+
+(defvar me/org-reading-margin 2 ;> columns of the default font left empty on each side of a window that shows an Org buffer, so text, cards and tables do not touch the window edges; 0 turns it off
+  "Width of the left and right display margin of an Org window, in columns.
 Set it with \\[eval-expression] and run `me/org-reading-retune'.")
 
 (defun me/org-heading-gap-at (alist level) ;> the gap of heading LEVEL in ALIST, or its `t' entry
@@ -896,21 +903,31 @@ case off a graphic display."
   "Font-lock keywords that give Org list items and headings their gaps and callout blocks their card.
 A later rule wins on a newline that two rules match.")
 
+(defun me/org-reading-apply-margins () ;> side margins for the current Org buffer and for every window that shows it
+  "Give the current buffer and its windows the margins of `me/org-reading-margin'.
+The buffer-local margin variables cover every later display of the buffer
+and a split of its window; the loop covers the windows that show it now."
+  (setq-local left-margin-width me/org-reading-margin ;. display margins, not the fringe (kept for indicators) and not a `line-prefix' (which would clash with the indent prefixes)
+              right-margin-width me/org-reading-margin)
+  (dolist (win (get-buffer-window-list nil nil t))
+    (set-window-margins win me/org-reading-margin me/org-reading-margin)))
+
 (defun me/org-reading-retune () ;> tune live: apply the spacing variables to every Org buffer without reloading
   "Apply `me/org-line-spacing' and the gap variables to all Org buffers.
 The gap variables are `me/org-heading-gap-above', `me/org-heading-gap-below'
-and `me/org-list-item-gap'; `me/org-list-indent' and `me/org-callout-padding'
-are applied too.
+and `me/org-list-item-gap'; `me/org-list-indent', `me/org-callout-padding'
+and `me/org-reading-margin' are applied too.
 Set a variable with \\[eval-expression], then run this command.  Each Org
-buffer gets its `line-spacing' back, is refontified so the gaps and the card
-padding are computed again, has its indent redone when `org-indent-mode' is
-on (the list indent is set there), and has its header grid redrawn unless
-the raw header is shown."
+buffer gets its `line-spacing' and its side margins back, is refontified so
+the gaps and the card padding are computed again, has its indent redone when
+`org-indent-mode' is on (the list indent is set there), and has its header
+grid redrawn unless the raw header is shown."
   (interactive)
   (dolist (buf (buffer-list))
     (with-current-buffer buf
       (when (derived-mode-p 'org-mode)
         (setq-local line-spacing me/org-line-spacing)
+        (me/org-reading-apply-margins) ;. before the refontify and the redraws: they measure the narrower text area
         (when (bound-and-true-p org-indent-mode)
           (org-indent-indent-buffer)) ;. the list indent has no marker to find again, so the prefixes are set from scratch
         (font-lock-flush)
@@ -936,6 +953,7 @@ tables and code keep the editor size.  Run from `org-mode-hook'."
   (add-hook 'window-size-change-functions #'me/org-image-refit nil t) ;. a resized window changes the width and height limit of its inline images
   (add-hook 'post-command-hook #'me/org-header-post-command nil t) ;. shows the raw header while point is in it and brings the grid back after
   (add-hook 'after-revert-hook #'me/org-header-draw nil t) ;. revert-buffer replaces the text, which drops the overlays
+  (me/org-reading-apply-margins) ;. before the header grid, whose value column is measured in the window
   (me/org-header-draw)) ;. the grid is there from the first display
 
 (defun me/org-reading-refit () ;> [fix]: after a text scale change the table wrap is still the one computed for the old glyph width, so tables overflow and wrap again
