@@ -744,8 +744,21 @@ line, and the foreground of COLOR-FACE colors the card.")
   "Share of the callout color mixed into the theme background, 0.0 to 1.0.
 Run `me/org-callout-refresh-faces' after changing it.")
 
-(defvar me/org-callout-padding 2 ;> columns of the default font between the left edge of a callout card and its text; the card background still reaches both window edges
+(defvar me/org-callout-padding 2 ;> columns of the default font between the left edge of a callout card and its text; the right fringe of an Org window is as wide, so the right padding of a card is the same
   "Left padding inside a callout card, in columns of the default font.
+With `me/org-callout-right-padding' the right fringe of the window is as
+wide, so the text of a card has the same room on both sides.
+Set it with \\[eval-expression] and run `me/org-reading-retune'.")
+
+(defvar me/org-callout-right-padding t ;> non-nil: the right fringe is the right padding of a callout card, so the dark fringe strips leave the window edges; nil keeps the strips and the card text runs to the right edge of the tint
+  "Whether a callout card has a right padding.
+Non-nil: the right fringe of an Org window is `me/org-callout-padding'
+columns wide and takes the card's background on every row of a card, so the
+card text is never at the edge of the tint; the fringes then sit next to the
+text, between it and the margins, with the background of the text.  A fringe
+is in one place only, so the dark strips at the window edges, which the
+margins of `me/org-reading-margin' otherwise leave there, are gone.  Nil
+brings the strips back and gives the card no right padding.
 Set it with \\[eval-expression] and run `me/org-reading-retune'.")
 
 (defvar me/org-callout-title-height 1.45 ;> height of the callout title relative to the body; org-modern also shrinks the block name by 0.8, so 1.45 (1.15 / 0.8) draws it larger than the body
@@ -779,7 +792,8 @@ default background.  Ignore its arguments so it can sit on
           (make-face head)
           (set-face-attribute body nil :background tint :extend t) ;. extend: the tint reaches the window edge, not only the end of the text
           (set-face-attribute head nil :inherit 'variable-pitch :foreground color :background tint
-                              :weight 'bold :height me/org-callout-title-height :extend t))))))
+                              :weight 'bold :height me/org-callout-title-height :extend t))))
+    (me/org-reading-refresh-fringes))) ;. the fringe remap holds the default background, which a theme switch changes
 
 (defun me/org-callout-block-names () ;> the value for `org-modern-block-name': each callout begin line becomes its title, each end line becomes empty, other blocks stay as before
   "Return the `org-modern-block-name' alist for `me/org-callout-types'.
@@ -794,21 +808,66 @@ face, and the empty string replaces the whole `#+end_NAME'.  The final
                   me/org-callout-types)
           '((t . t))))
 
-(defun me/org-callout-tint-prefixes (beg end face) ;> [fix]: `org-indent' draws the prefix of every visual line in a face with no background, which left an untinted notch at the left of each wrapped line of a card; also pads every line of the card on the left and drops the heading-level indentation, so every card has the same inner inset
+(defun me/org-callout-fringe-width () ;> pixel width of the right fringe that pads a callout card, or nil when the card gets no right padding (option off, terminal)
+  "Return the width in pixels of the right fringe, or nil.
+It is as wide as the left pad of a card, `me/org-callout-padding' columns of
+the frame's default font.  Nil when `me/org-callout-right-padding' is nil and
+on a terminal.  Defines the fringe bitmap `me/org-empty-fringe' the first time."
+  (when (and me/org-callout-right-padding (display-graphic-p) (fboundp 'define-fringe-bitmap))
+    (unless (fringe-bitmap-p 'me/org-empty-fringe)
+      (define-fringe-bitmap 'me/org-empty-fringe [0] 1 8 '(top t))) ;. one empty row, as tall as the fringe cell: the fringe takes the background of the FACE of the display spec and nothing is drawn on it
+    (round (* me/org-callout-padding (frame-char-width)))))
+
+(defvar-local me/org-fringe-remap nil ;> cookie of the `fringe' face remap of this buffer, so `me/org-reading-setup' running again does not stack a second one
+  "Cookie of `face-remap-add-relative' for the `fringe' face, or nil.")
+
+(defun me/org-reading-remap-fringe (on) ;> give the fringes of the current buffer the background of the text when ON, so they are no visible band next to it; remove the remap when nil
+  "Make the `fringe' face of the current buffer the `default' background when ON.
+The remap is buffer-local and kept once, in `me/org-fringe-remap'; calling
+this again replaces it, which is how a theme switch gives it the new color."
+  (when me/org-fringe-remap
+    (face-remap-remove-relative me/org-fringe-remap)
+    (setq me/org-fringe-remap nil))
+  (when on
+    (setq me/org-fringe-remap
+          (face-remap-add-relative 'fringe :background (face-background 'default nil t)))))
+
+(defun me/org-reading-refresh-fringes (&rest _) ;> the fringe remap holds a color, so every Org buffer takes the new one after a theme switch
+  "Redo the `fringe' remap of every Org buffer.  Ignore its arguments."
+  (when (display-graphic-p)
+    (dolist (buf (buffer-list))
+      (with-current-buffer buf
+        (when (derived-mode-p 'org-mode)
+          (me/org-reading-remap-fringe (and (me/org-callout-fringe-width) t)))))))
+
+(defun me/org-callout-strip-prefix (prefix) ;> PREFIX without the characters a card put in it (right fringe marker, left pad), so a second pass starts from what `org-indent' made
+  "Return the string PREFIX without the characters that `me/org-callout-tint-prefixes' added.
+Those carry the properties `me/org-callout-fringe' and `me/org-callout-pad'."
+  (apply #'concat
+         (cl-loop for i below (length prefix)
+                  unless (or (get-text-property i 'me/org-callout-fringe prefix)
+                             (get-text-property i 'me/org-callout-pad prefix))
+                  collect (substring prefix i (1+ i)))))
+
+(defun me/org-callout-tint-prefixes (beg end face) ;> [fix]: `org-indent' draws the prefix of every visual line in a face with no background, which left an untinted notch at the left of each wrapped line of a card; also pads every line of the card on both sides, so every card has the same inner inset
   "Pad and tint the line and wrap prefixes of the lines from BEG to before END.
 Each prefix is a string that `org-indent' put on the line as a text
 property, or the empty string when there is none.  It is copied, since
-`org-indent' shares some of them, given `me/org-callout-padding' columns of
-space in front, the background of FACE, and put back on the whole line.  The
-pad character carries the property `me/org-callout-pad', so a second pass
-drops the old pad and the padding never doubles; an older tint on the copy
-is replaced, so a theme switch shows the new one.
-When `org-indent-mode' is on, a prefix that has no pad yet loses the
-indentation of its heading level (the prefix `org-indent' gives plain text of
-that level), so the text of a card is the same distance from the card edge
-under every heading.  A prefix that has the pad was already processed and
-is not stripped again.  The indentation of a list item stays."
-  (let ((bg (face-background face nil t)))
+`org-indent' shares some of them, and put back on the whole line in this
+order: the right fringe marker (when `me/org-callout-fringe-width' is
+non-nil), the indentation of the heading level as `org-indent' made it, with
+no background so the card starts under its heading, then `me/org-callout-padding'
+columns of space and whatever follows (a list indent), all with the
+background of FACE.  The marker is a character whose `display' puts an empty
+bitmap in the right fringe in the face FACE, so the fringe is the right
+padding of the card; it takes no width in the text.  The marker and the pad
+carry the properties `me/org-callout-fringe' and `me/org-callout-pad': a
+second pass removes them first, so neither is ever doubled, and an older tint
+on the copy is replaced, so a theme switch shows the new one.  The
+indentation of the level is the length of the prefix `org-indent' gives plain
+text of the level, or nothing when `org-indent-mode' is off."
+  (let ((bg (face-background face nil t))
+        (fringe (me/org-callout-fringe-width)))
     (when (stringp bg)
       (save-excursion
         (goto-char beg)
@@ -816,27 +875,30 @@ is not stripped again.  The indentation of a list item stays."
         (with-silent-modifications
           (while (< (point) end)
             (let* ((lb (point)) (le (min (1+ (line-end-position)) (point-max)))
-                   (level-prefix (when (bound-and-true-p org-indent-mode) ;. what `org-indent' put in front of plain text of this level
-                                   (aref org-indent--text-line-prefixes (or (org-current-level) 0)))))
+                   (n (if (bound-and-true-p org-indent-mode) ;. what `org-indent' put in front of plain text of this level
+                          (length (aref org-indent--text-line-prefixes (or (org-current-level) 0)))
+                        0)))
               (dolist (prop '(line-prefix wrap-prefix))
                 (let* ((old (get-text-property lb prop))
-                       (base (if (stringp old) old ""))
-                       (seen (and (> (length base) 0) (get-text-property 0 'me/org-callout-pad base)))
-                       (base (cond (seen (substring base 1)) ;. an earlier pass put its pad here, and already took the level indentation away
-                                   ((and (> (length level-prefix) 0) (string-prefix-p level-prefix base))
-                                    (substring base (length level-prefix))) ;. fresh from `org-indent': the level indentation goes, the pad replaces it
-                                   (t base)))
+                       (base (me/org-callout-strip-prefix (if (stringp old) old "")))
+                       (n (min n (length base)))
+                       (head (substring base 0 n))
                        (face0 (and (> (length base) 0) (get-text-property 0 'face base)))
-                       (new (concat (propertize " " 'display (list 'space :width me/org-callout-padding)
-                                                'me/org-callout-pad t)
-                                    base)))
+                       (tail (concat (propertize " " 'display (list 'space :width me/org-callout-padding)
+                                                 'me/org-callout-pad t)
+                                     (substring base n))))
                   (put-text-property
-                   0 (length new) 'face
+                   0 (length tail) 'face
                    (append (seq-remove (lambda (f) (eq (car-safe f) :background)) ;. drop the tint of an earlier pass
                                        (ensure-list face0))
                            (list (list :background bg)))
-                   new)
-                  (put-text-property lb le prop new))))
+                   tail)
+                  (put-text-property
+                   lb le prop
+                   (concat (and fringe
+                                (propertize " " 'display (list 'right-fringe 'me/org-empty-fringe face)
+                                            'me/org-callout-fringe t))
+                           head tail)))))
             (forward-line 1)))))))
 
 (defun me/org-callout-indent-tint (&rest _) ;> [fix]: after `org-indent' sets the prefixes of a line it must tint them when the line is inside a callout card; font-lock may have run before it
@@ -1028,18 +1090,26 @@ case off a graphic display."
 List items get a `line-spacing' value; headings get a spacer row above and
 under them, the property `me/org-gap'.  A later rule wins on a newline that two rules match.")
 
-(defun me/org-reading-apply-margins () ;> side margins for the current Org buffer and for every window that shows it, with the fringe at the window edge
+(defun me/org-reading-apply-margins () ;> side margins for the current Org buffer and for every window that shows it; the fringes sit next to the text and the right one pads the callout cards, or stay at the window edge when `me/org-callout-right-padding' is nil
   "Give the current buffer and its windows the margins of `me/org-reading-margin'.
-The fringe is put at the window edge, outside the margins, so the dark fringe
+With `me/org-callout-right-padding' the layout is margin, fringe, text,
+fringe, margin: the right fringe is `me/org-callout-fringe-width' pixels wide
+and holds the right padding of the callout cards, and the `fringe' face is
+the background of the text, so the fringes show no band.  Without it the
+fringe is put at the window edge, outside the margins, so the dark fringe
 strip stays at the border and the empty margin sits between it and the text.
 The buffer-local variables cover every later display of the buffer
 and a split of its window; the loop covers the windows that show it now."
-  (setq-local left-margin-width me/org-reading-margin ;. display margins, not the fringe (kept for indicators) and not a `line-prefix' (which would clash with the indent prefixes)
-              right-margin-width me/org-reading-margin
-              fringes-outside-margins t) ;. fringe, margin, text; the default order puts the dark fringe strip between the empty margin and the text
-  (dolist (win (get-buffer-window-list nil nil t))
-    (set-window-margins win me/org-reading-margin me/org-reading-margin)
-    (set-window-fringes win nil nil t))) ;. nil widths keep the frame's fringe width; t is OUTSIDE-MARGINS, for a window that shows the buffer already
+  (let ((fringe (me/org-callout-fringe-width)))
+    (setq-local left-margin-width me/org-reading-margin ;. display margins, not the fringe (kept for indicators) and not a `line-prefix' (which would clash with the indent prefixes)
+                right-margin-width me/org-reading-margin
+                left-fringe-width nil ;. the frame's width
+                right-fringe-width fringe ;. nil: the frame's width, with the strip layout
+                fringes-outside-margins (null fringe)) ;. margin, fringe, text with the card padding; fringe, margin, text otherwise, which puts the dark strip at the window edge
+    (me/org-reading-remap-fringe (and fringe t))
+    (dolist (win (get-buffer-window-list nil nil t))
+      (set-window-margins win me/org-reading-margin me/org-reading-margin)
+      (set-window-fringes win nil fringe (null fringe))))) ;. nil widths keep the frame's fringe width; the last argument is OUTSIDE-MARGINS, for a window that shows the buffer already
 
 (defun me/org-reading-retune () ;> tune live: apply the spacing variables to every Org buffer without reloading
   "Apply `me/org-line-spacing' and the gap variables to all Org buffers.
@@ -1098,6 +1168,7 @@ redo the indent so the wrap prefix of list lines is measured again."
   (unless me/org-header--raw
     (me/org-header-draw)) ;. the value column is measured in pixels, so a new glyph width moves it
   (setq me/org-heading-x-cache nil) ;. a new glyph width moves the heading text x too
+  (me/org-reading-apply-margins) ;. the right fringe is as wide as the left pad of a card, which is measured again
   (when (and (derived-mode-p 'org-mode) (bound-and-true-p org-indent-mode))
     (org-indent-indent-buffer)) ;. the wrap prefix of a list line is a measured pixel width (`me/org-indent-decorate-line')
   (when (and (derived-mode-p 'org-mode) (bound-and-true-p org-table-wrap-mode))
