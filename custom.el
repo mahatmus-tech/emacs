@@ -636,13 +636,38 @@ foreign Org file would otherwise run shell code on export."
   "Extra space between the visual lines of an Org buffer.
 Set it with \\[eval-expression] and run `me/org-reading-retune'.")
 
-(defvar me/org-heading-gap 0.9 ;> `line-spacing' of the newline before a heading, which moves the heading down; has to exceed `me/org-line-spacing' to show
-  "Extra room above an Org heading, as a `line-spacing' value.
-Set it with \\[eval-expression] and run `me/org-reading-retune'.")
+(defvar me/org-heading-gap-above '((1 . 1.6) (2 . 1.2) (t . 0.9)) ;> (level . `line-spacing') of the newline before a heading, which moves the heading down; `t' is every deeper level; has to exceed `me/org-line-spacing' to show
+  "Extra room above an Org heading, by heading level, as `line-spacing' values.
+Each entry is (LEVEL . VALUE); the entry keyed `t' is the fallback.  Set it
+with \\[eval-expression] and run `me/org-reading-retune'.")
 
-(defvar me/org-list-item-gap 0.6 ;> `line-spacing' of the newline that ends a list item line; has to exceed `me/org-line-spacing' to show
+(defvar me/org-heading-gap-below '((1 . 0.9) (2 . 0.8) (t . 0.7)) ;> (level . `line-spacing') of the heading's own newline, which is the room between the heading and the text under it; `t' is every deeper level
+  "Extra room under an Org heading, by heading level, as `line-spacing' values.
+Each entry is (LEVEL . VALUE); the entry keyed `t' is the fallback.  Set it
+with \\[eval-expression] and run `me/org-reading-retune'.")
+
+(defvar me/org-list-item-gap 0.6 ;> `line-spacing' of the newline that ends a list item line and of the one above the first item; has to exceed `me/org-line-spacing' to show
   "Extra room below a line of an Org list item, as a `line-spacing' value.
 Set it with \\[eval-expression] and run `me/org-reading-retune'.")
+
+(defvar me/org-list-indent 2 ;> columns of the default font that every line of a list item is moved to the right, so a list stands under its paragraph and not flush with it
+  "Left indent of Org list lines, in columns of the default font.
+Set it with \\[eval-expression] and run `me/org-reading-retune'.")
+
+(defun me/org-heading-gap-at (alist level) ;> the gap of heading LEVEL in ALIST, or its `t' entry
+  "Return the value for LEVEL in ALIST, or the value of its `t' entry."
+  (alist-get level alist (alist-get t alist)))
+
+(defun me/org-match-newline-before-item (limit) ;> font-lock matcher for the newline that ends the line above a list item
+  "Find the next newline before LIMIT that is followed by an Org list item.
+Set the match data to that newline and return t, or return nil.  It gives
+the first item of a list the same room above as the items have between them."
+  (let ((found nil))
+    (while (and (not found) (search-forward "\n" limit t))
+      (when (looking-at-p "[ \t]*\\(?:[-+]\\|[0-9]+[.)]\\) \\|[ \t]+\\* ")
+        (set-match-data (list (1- (point)) (point)))
+        (setq found t)))
+    found))
 
 (defun me/org-match-newline-before-heading (limit) ;> font-lock matcher for the newline that ends the line above a heading
   "Find the next newline before LIMIT that is followed by an Org heading.
@@ -681,6 +706,10 @@ line, and the foreground of COLOR-FACE colors the card.")
 (defvar me/org-callout-tint 0.12 ;> share of the type color in the card background; higher is stronger, 0.12 keeps the body text contrast
   "Share of the callout color mixed into the theme background, 0.0 to 1.0.
 Run `me/org-callout-refresh-faces' after changing it.")
+
+(defvar me/org-callout-padding 2 ;> columns of the default font between the left edge of a callout card and its text; the card background still reaches both window edges
+  "Left padding inside a callout card, in columns of the default font.
+Set it with \\[eval-expression] and run `me/org-reading-retune'.")
 
 (defvar me/org-callout-title-height 1.45 ;> height of the callout title relative to the body; org-modern also shrinks the block name by 0.8, so 1.45 (1.15 / 0.8) draws it larger than the body
   "Height of a callout title, relative to the block body.
@@ -728,12 +757,15 @@ face, and the empty string replaces the whole `#+end_NAME'.  The final
                   me/org-callout-types)
           '((t . t))))
 
-(defun me/org-callout-tint-prefixes (beg end face) ;> [fix]: `org-indent' draws the prefix of every visual line in a face with no background, which left an untinted notch at the left of each wrapped line of a card
-  "Give the line and wrap prefixes of the lines from BEG to before END the background of FACE.
+(defun me/org-callout-tint-prefixes (beg end face) ;> [fix]: `org-indent' draws the prefix of every visual line in a face with no background, which left an untinted notch at the left of each wrapped line of a card; also pads every line of the card on the left
+  "Pad and tint the line and wrap prefixes of the lines from BEG to before END.
 Each prefix is a string that `org-indent' put on the line as a text
-property; it is copied, since `org-indent' shares some of them, and put back
-on the whole line.  An older tint on the copy is replaced, so a theme switch
-shows the new one."
+property, or the empty string when there is none.  It is copied, since
+`org-indent' shares some of them, given `me/org-callout-padding' columns of
+space in front, the background of FACE, and put back on the whole line.  The
+pad character carries the property `me/org-callout-pad', so a second pass
+drops the old pad and the padding never doubles; an older tint on the copy
+is replaced, so a theme switch shows the new one."
   (let ((bg (face-background face nil t)))
     (when (stringp bg)
       (save-excursion
@@ -743,16 +775,22 @@ shows the new one."
           (while (< (point) end)
             (let ((lb (point)) (le (min (1+ (line-end-position)) (point-max))))
               (dolist (prop '(line-prefix wrap-prefix))
-                (let ((prefix (get-text-property lb prop)))
-                  (when (and (stringp prefix) (not (string-empty-p prefix)))
-                    (let ((copy (copy-sequence prefix)))
-                      (put-text-property
-                       0 (length copy) 'face
-                       (append (seq-remove (lambda (f) (eq (car-safe f) :background)) ;. drop the tint of an earlier pass
-                                           (ensure-list (get-text-property 0 'face copy)))
-                               (list (list :background bg)))
-                       copy)
-                      (put-text-property lb le prop copy))))))
+                (let* ((old (get-text-property lb prop))
+                       (base (if (stringp old) old ""))
+                       (base (if (and (> (length base) 0) (get-text-property 0 'me/org-callout-pad base))
+                                 (substring base 1) ;. an earlier pass put its pad here
+                               base))
+                       (face0 (and (> (length base) 0) (get-text-property 0 'face base)))
+                       (new (concat (propertize " " 'display (list 'space :width me/org-callout-padding)
+                                                'me/org-callout-pad t)
+                                    base)))
+                  (put-text-property
+                   0 (length new) 'face
+                   (append (seq-remove (lambda (f) (eq (car-safe f) :background)) ;. drop the tint of an earlier pass
+                                       (ensure-list face0))
+                           (list (list :background bg)))
+                   new)
+                  (put-text-property lb le prop new))))
             (forward-line 1)))))))
 
 (defun me/org-callout-indent-tint (&rest _) ;> [fix]: after `org-indent' sets the prefixes of a line it must tint them when the line is inside a callout card; font-lock may have run before it
@@ -766,6 +804,58 @@ a line outside a card."
                                 (flatten-tree (get-text-property (point) 'face)))))
       (me/org-callout-tint-prefixes (point) (line-beginning-position 2)
                                     (intern (string-remove-suffix "-title" (symbol-name face)))))))
+
+(defvar-local me/org-list-width-cache nil ;> measured pixel widths for `me/org-list-lead-width', per text scale and prose font; the same few strings repeat on every list line
+  "Hash table of strings and their pixel width in this buffer, or nil.")
+
+(defun me/org-list-lead-width (lb indentation) ;> pixel width of the text from the line start LB to the column INDENTATION, as it is drawn
+  "Return the pixel width of the text of the line at LB up to column INDENTATION.
+A list bullet that `org-modern' draws as another string is measured as that
+string, so the result is the same whether font-lock has run or not.  The
+width is cached for the text scale and prose font in use."
+  (let* ((text (buffer-substring-no-properties
+                lb (save-excursion (goto-char lb) (move-to-column indentation) (point))))
+         (bullet (and (bound-and-true-p org-modern-mode)
+                      (string-match "\\`[ \t]*\\([-+*]\\)[ \t]" text)
+                      (alist-get (aref text (match-beginning 1)) org-modern-list)))
+         (key (list text-scale-mode-amount me/prose-font-applied text)))
+    (when bullet
+      (setq text (replace-match bullet t t text 1)))
+    (unless me/org-list-width-cache
+      (setq me/org-list-width-cache (make-hash-table :test #'equal)))
+    (or (gethash key me/org-list-width-cache)
+        (puthash key (string-pixel-width text (current-buffer)) me/org-list-width-cache))))
+
+(defun me/org-indent-decorate-line (_level indentation &optional heading) ;> the one advice on `org-indent-set-line-properties': indent list lines, then pad and tint card lines, in that order
+  "Decorate the line `org-indent-set-line-properties' just set the prefixes of.
+After advice: that function moves point to the next line, so look at the
+previous one.  First step: when the line is a list line, add
+`me/org-list-indent' columns of space to its line prefix, and give its wrap
+prefix the same space plus the measured pixel width of the text before the
+item body (`me/org-list-lead-width'), so a wrapped line starts under the
+text above it and not under the fixed-pitch columns `org-indent' counts.
+Second step: `me/org-callout-indent-tint' pads and tints the line when it is
+inside a callout card, so the list indent is tinted too.  A list line is an
+item line, or an indented line inside an item: a plain \"indentation > 0\"
+test would also shift the code lines of a source block that sit next to
+unindented ones.  HEADING is non-nil for a heading line, which is never a
+list line."
+  (save-excursion
+    (forward-line -1)
+    (when (and (null heading)
+               (or (org-at-item-p) (and (> indentation 0) (org-in-item-p))))
+      (let* ((lb (point)) (le (line-beginning-position 2))
+             (pad (propertize " " 'display (list 'space :width me/org-list-indent)))
+             (line (let ((l (get-text-property lb 'line-prefix))) (if (stringp l) l "")))
+             (wrap (get-text-property lb 'wrap-prefix)))
+        (with-silent-modifications
+          (put-text-property lb le 'line-prefix (concat line pad)) ;. `concat' makes a new string, so the vector `org-indent' shares is never changed
+          (put-text-property
+           lb le 'wrap-prefix
+           (if (display-graphic-p)
+               (concat line pad (propertize " " 'display (list 'space :width (list (me/org-list-lead-width lb indentation)))))
+             (concat (if (stringp wrap) wrap "") pad)))))))
+  (me/org-callout-indent-tint)) ;. second, so the list indent inside a card is tinted
 
 (defun me/org-callout-fontify (limit) ;> font-lock matcher: put the card face on a whole callout block, begin line to end line
   "Face the next callout block that begins before LIMIT; return t when one began.
@@ -793,25 +883,36 @@ case off a graphic display."
           (me/org-callout-tint-prefixes beg end face))) ;. the other half of the tint: `org-indent' may already have set the prefixes
       t)))
 
-(defvar me/org-reading-font-lock-keywords ;> font-lock rules of the reading view: a gap after list item lines and above headings, and the callout cards
+(defvar me/org-reading-font-lock-keywords ;> font-lock rules of the reading view: gaps around list items and headings, and the callout cards
   '(("^\\(?:[ \t]*\\(?:[-+]\\|[0-9]+[.)]\\)\\|[ \t]+\\*\\) .*\\(\n\\)" ;. a list item line, `*' bullets only when indented; match 1 is its newline
      (1 (list 'face nil 'line-spacing me/org-list-item-gap))) ;. evaluated at fontification time, so a changed variable applies after `font-lock-flush'
+    (me/org-match-newline-before-item
+     (0 (list 'face nil 'line-spacing me/org-list-item-gap))) ;. the room above the first item of a list, as large as between items
+    ("^\\(\\*+\\) .*\\(\n\\)" ;. a heading line; match 1 is its stars, match 2 its newline
+     (2 (list 'face nil 'line-spacing (me/org-heading-gap-at me/org-heading-gap-below (- (match-end 1) (match-beginning 1)))))) ;. the room under the heading, by level
     (me/org-match-newline-before-heading
-     (0 (list 'face nil 'line-spacing me/org-heading-gap))) ;. second, so the heading gap wins on a newline that both rules match
-    (me/org-callout-fontify)) ;. third: the callout card face, added after Org's own block faces so its background wins
-  "Font-lock keywords that give Org list items and headings their gaps and callout blocks their card.")
+     (0 (list 'face nil 'line-spacing (me/org-heading-gap-at me/org-heading-gap-above (save-excursion (goto-char (match-end 0)) (skip-chars-forward "*")))))) ;. the room above the heading, by level; after the rules above, so it wins on a newline that two rules match
+    (me/org-callout-fontify)) ;. last: the callout card face, added after Org's own block faces so its background wins
+  "Font-lock keywords that give Org list items and headings their gaps and callout blocks their card.
+A later rule wins on a newline that two rules match.")
 
 (defun me/org-reading-retune () ;> tune live: apply the spacing variables to every Org buffer without reloading
-  "Apply `me/org-line-spacing' and the two gap variables to all Org buffers.
+  "Apply `me/org-line-spacing' and the gap variables to all Org buffers.
+The gap variables are `me/org-heading-gap-above', `me/org-heading-gap-below'
+and `me/org-list-item-gap'; `me/org-list-indent' and `me/org-callout-padding'
+are applied too.
 Set a variable with \\[eval-expression], then run this command.  Each Org
-buffer gets its `line-spacing' back, is refontified so the gaps are
-computed again, and has its header grid redrawn unless the raw header is
-shown."
+buffer gets its `line-spacing' back, is refontified so the gaps and the card
+padding are computed again, has its indent redone when `org-indent-mode' is
+on (the list indent is set there), and has its header grid redrawn unless
+the raw header is shown."
   (interactive)
   (dolist (buf (buffer-list))
     (with-current-buffer buf
       (when (derived-mode-p 'org-mode)
         (setq-local line-spacing me/org-line-spacing)
+        (when (bound-and-true-p org-indent-mode)
+          (org-indent-indent-buffer)) ;. the list indent has no marker to find again, so the prefixes are set from scratch
         (font-lock-flush)
         (unless me/org-header--raw
           (me/org-header-draw))))))
@@ -840,9 +941,12 @@ tables and code keep the editor size.  Run from `org-mode-hook'."
 (defun me/org-reading-refit () ;> [fix]: after a text scale change the table wrap is still the one computed for the old glyph width, so tables overflow and wrap again
   "Redo the wrapped tables of the current Org buffer after a short idle time.
 Run from the buffer-local `text-scale-mode-hook', as the package does for a
-window resize.  Redraw the header grid too, unless its raw text is shown."
+window resize.  Redraw the header grid too, unless its raw text is shown, and
+redo the indent so the wrap prefix of list lines is measured again."
   (unless me/org-header--raw
     (me/org-header-draw)) ;. the value column is measured in pixels, so a new glyph width moves it
+  (when (and (derived-mode-p 'org-mode) (bound-and-true-p org-indent-mode))
+    (org-indent-indent-buffer)) ;. the wrap prefix of a list line is a measured pixel width (`me/org-indent-decorate-line')
   (when (and (derived-mode-p 'org-mode) (bound-and-true-p org-table-wrap-mode))
     (org-table-wrap--window-size-changed nil)))
 

@@ -771,7 +771,7 @@
      (shell . t))) ;. shell blocks run hledger reports in the ledger notes
   (advice-add 'org--create-inline-image :filter-return #'me/org-image-fit-height) ;. [fix]: `org-image-max-width' limits the width only, so a tall diagram ran past the bottom of the window
   (me/org-callout-refresh-faces) ;. org is loaded now, so define the callout faces for the theme that is active at startup
-  (with-eval-after-load 'org-indent (advice-add 'org-indent-set-line-properties :after #'me/org-callout-indent-tint)) ;. [fix]: whichever of font-lock and `org-indent' runs second must leave the wrapped lines of a callout card tinted
+  (with-eval-after-load 'org-indent (advice-add 'org-indent-set-line-properties :after #'me/org-indent-decorate-line)) ;. [fix]: the one advice that indents list lines and, whichever of font-lock and `org-indent' runs second, leaves every line of a callout card padded and tinted
   (keymap-set org-mode-map "C-c C-x C-S-a" #'me/org-archive-done-in-file)) ;. Shift form of C-c C-x C-a (archive subtree): archive every DONE/CANCELED in the file
 
 ;;;; Packages
