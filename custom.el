@@ -5,12 +5,15 @@
 (eval-when-compile (require 'cl-lib)) ;. cl-loop below must expand at compile time
 (defvar auth-sources)
 (defvar dirvish-side-auto-expand)
+(defvar org-ellipsis)
+(defvar org-fold-core-style)
 (defvar org-gcal-client-id)
 (defvar org-gcal-client-secret)
 (defvar org-indent--heading-line-prefixes)
 (defvar org-indent--text-line-prefixes)
 (defvar org-link-bracket-re)
 (defvar org-map-continue-from)
+(defvar org-property-drawer-re)
 (declare-function auth-info-password "auth-source")
 (declare-function auth-source-search "auth-source")
 (declare-function calfw-org--schedule-period-to-calendar "calfw-org")
@@ -33,8 +36,11 @@
 (declare-function magit-status-setup-buffer "magit-status")
 (declare-function make-calfw-event "calfw")
 (declare-function make-calfw-source "calfw")
+(declare-function omarchy--lookup-theme "omarchy")
 (declare-function org-archive-subtree "org-archive")
 (declare-function org-collect-keywords "org")
+(declare-function org-fold-core-folding-spec-p "org-fold-core")
+(declare-function org-fold-core-set-folding-spec-property "org-fold-core")
 (declare-function org-map-entries "org")
 (declare-function org-export-derived-backend-p "ox")
 (declare-function org-link-open-from-string "ol")
@@ -704,14 +710,59 @@ the first item of a list the same room above as the items have between them."
         (setq found t)))
     found))
 
+(defun me/org-drawers-hidden-p () ;> t while the heading property drawers of this buffer are hidden by `me/org-drawer'
+  "Return non-nil when `me/org-drawer' is in the invisibility spec of the buffer."
+  (and (listp buffer-invisibility-spec) (memq 'me/org-drawer buffer-invisibility-spec)))
+
+(defun me/org-heading-drawer-end () ;> position after the newline of `:END:' when the line at point opens a property drawer that belongs to a heading, else nil
+  "Return where the heading property drawer that starts on the line at point ends.
+The drawer must start on the line after a heading, or after the planning line
+under it, so the drawer at the top of the file is not one.  The end is the
+start of the line after `:END:'."
+  (save-excursion
+    (save-match-data
+      (beginning-of-line)
+      (when (and (looking-at org-property-drawer-re)
+                 (save-excursion
+                   (forward-line -1)
+                   (or (looking-at-p "\\*+ ")
+                       (and (looking-at-p "[ \t]*\\(?:SCHEDULED\\|DEADLINE\\|CLOSED\\):")
+                            (progn (forward-line -1) (looking-at-p "\\*+ "))))))
+        (min (1+ (match-end 0)) (point-max))))))
+
+(defun me/org-match-heading-drawer (limit) ;> font-lock matcher for the property drawer of a heading: the whole lines from `:PROPERTIES:' to the newline of `:END:'
+  "Find the next heading property drawer before LIMIT.
+Set the match data to its whole lines, up to the start of the line after
+`:END:', and return t, or return nil."
+  (let ((found nil))
+    (while (and (not found) (re-search-forward "^[ \t]*:PROPERTIES:[ \t]*$" limit t))
+      (let ((beg (match-beginning 0)))
+        (when-let* ((end (save-excursion (goto-char beg) (me/org-heading-drawer-end))))
+          (set-match-data (list beg end))
+          (goto-char end)
+          (setq found t))))
+    found))
+
+(defun me/org-heading-after (pos) ;> position of the heading that starts at POS, or that follows the hidden heading drawer which starts at POS; nil when none
+  "Return the heading that comes next at POS, the start of a line.
+Look over a heading property drawer that is hidden: its lines take no row, so
+the heading behind it is the next thing on screen."
+  (save-excursion
+    (goto-char pos)
+    (when-let* (((me/org-drawers-hidden-p))
+                (end (me/org-heading-drawer-end)))
+      (goto-char end))
+    (and (looking-at-p "\\*+ ") (point))))
+
 (defun me/org-match-newline-before-heading (limit) ;> font-lock matcher for the newline that ends the line above a heading
   "Find the next newline before LIMIT that is followed by an Org heading.
 Set the match data to that newline and return t, or return nil.  The spacer
 row of the gap above goes on the newline above the heading, so it is drawn
-between the two lines."
+between the two lines.  A hidden heading property drawer in between does not
+count: the newline before the drawer is the one that matches."
   (let ((found nil))
     (while (and (not found) (search-forward "\n" limit t))
-      (when (looking-at-p "\\*+ ")
+      (when (me/org-heading-after (point))
         (set-match-data (list (1- (point)) (point)))
         (setq found t)))
     found))
@@ -730,6 +781,9 @@ fontified again, and a line that stops being a heading leaves its gap behind."
     (setq font-lock-beg (save-excursion
                           (goto-char font-lock-beg)
                           (forward-line -1)
+                          (when (and (me/org-drawers-hidden-p) (looking-at-p "[ \t]*:END:[ \t]*$")
+                                     (re-search-backward "^[ \t]*:PROPERTIES:[ \t]*$" nil t))
+                            (forward-line -1)) ;. the gap above a heading that follows a hidden drawer is on the newline before the drawer
                           (point)))
     t))
 
@@ -1116,7 +1170,9 @@ display)."
     ("^\\(\\*+\\) .*\\(\n\\)" ;. a heading line; match 1 is its stars, match 2 its newline
      (2 (list 'face nil 'me/org-gap (me/org-gap-string (me/org-heading-gap-at me/org-heading-gap-below (- (match-end 1) (match-beginning 1))) (match-beginning 2))))) ;. the spacer row under the heading, by level; `me/org-gap' acts as `display' (see `me/org-reading-setup')
     (me/org-match-newline-before-heading
-     (0 (list 'face nil 'me/org-gap (me/org-gap-string (me/org-heading-gap-at me/org-heading-gap-above (save-excursion (goto-char (match-end 0)) (skip-chars-forward "*"))) (match-beginning 0))))) ;. the spacer row above the heading, by level; after the rule above, so it wins on a newline that two rules match
+     (0 (list 'face nil 'me/org-gap (me/org-gap-string (me/org-heading-gap-at me/org-heading-gap-above (save-excursion (goto-char (me/org-heading-after (match-end 0))) (skip-chars-forward "*"))) (match-beginning 0))))) ;. the spacer row above the heading, by level; after the rule above, so it wins on a newline that two rules match
+    (me/org-match-heading-drawer
+     (0 (list 'face nil 'invisible 'me/org-drawer 'font-lock-multiline t))) ;. the heading property drawers take no row; `font-lock-multiline' refontifies the whole drawer after an edit inside it
     (me/org-callout-fontify) ;. the callout card face, added after Org's own block faces so its background wins
     (me/org-special-block-fontify)) ;. last: the block background of the other special blocks, which Org leaves bare
   "Font-lock keywords that give Org list items and headings their gaps, callout blocks their card and other special blocks their background.
@@ -1185,6 +1241,9 @@ tables and code keep the editor size.  Run from `org-mode-hook'."
   (setq-local char-property-alias-alist ;. `me/org-gap' acts as `display' in this buffer, so font-lock can own the spacer rows without touching the `display' property that Org and other packages set
               (cons (cons 'display (append (cdr (assq 'display char-property-alias-alist)) '(me/org-gap)))
                     (assq-delete-all 'display (copy-alist char-property-alias-alist)))) ;. a real `display' property on the same newline wins over the alias; other aliases and an existing `display' entry are kept
+  (add-to-invisibility-spec 'me/org-drawer) ;. the heading property drawers (`me/org-match-heading-drawer') are invisible, with no ellipsis
+  (me/org-reading-drawer-ellipsis t) ;. and Org's own fold of the same drawers draws none either
+  (add-hook 'post-command-hook #'me/org-drawer-post-command nil t) ;. point never rests in a hidden drawer
   (add-hook 'font-lock-extend-region-functions #'me/org-font-lock-extend-to-previous-line nil t) ;. a new heading refontifies the line above it, which holds its gap
   (font-lock-add-keywords nil me/org-reading-font-lock-keywords 'append) ;. the list item and heading gaps; appended, so Org's own rules run first
   (add-hook 'window-size-change-functions #'me/org-image-refit nil t) ;. a resized window changes the width and height limit of its inline images
@@ -1206,6 +1265,43 @@ redo the indent so the wrap prefix of list lines is measured again."
     (org-indent-indent-buffer)) ;. the wrap prefix of a list line is a measured pixel width (`me/org-indent-decorate-line')
   (when (and (derived-mode-p 'org-mode) (bound-and-true-p org-table-wrap-mode))
     (org-table-wrap--window-size-changed nil)))
+
+(defvar-local me/org-drawer--last-point nil ;> point after the previous command, to tell which way point moved into a hidden drawer
+  "Point after the last command in this buffer, or nil before the first one.")
+
+(defun me/org-drawer-post-command () ;> [fix]: a row that begins with hidden text starts at that text, so C-n or C-a on the line under a heading puts point at the start of its hidden drawer, and typing there breaks the drawer
+  "Move point out of a hidden heading property drawer, after each command.
+Go to the end of the drawer when point is at its start or moved forward, and
+to the end of the heading line when it moved backward from the line under it.  Run from `post-command-hook', where
+the buffer-local hook is added by `me/org-reading-setup'."
+  (when (and (me/org-drawers-hidden-p) (eq (get-text-property (point) 'invisible) 'me/org-drawer))
+    (let ((beg (previous-single-property-change (1+ (point)) 'invisible nil (point-min)))
+          (end (next-single-property-change (point) 'invisible nil (point-max))))
+      (goto-char (if (and (> (point) beg) me/org-drawer--last-point (< (point) me/org-drawer--last-point)) (1- beg) end)))) ;. the start of the drawer is where a row under it starts, so it always means the line after the drawer
+  (setq me/org-drawer--last-point (point)))
+
+(defun me/org-reading-drawer-ellipsis (hide) ;> [fix]: Org's own fold of a drawer draws its ellipsis even where the text is also hidden by `me/org-drawer', so a hidden drawer would still leave a mark
+  "Turn the ellipsis of Org's fold of drawers off when HIDE is non-nil, back on otherwise.
+Do it for this buffer only: the folding specs are buffer-local.  The spec is
+the one Org picks for drawers, which depends on `org-fold-core-style'."
+  (let ((spec (if (eq org-fold-core-style 'text-properties) 'org-fold-drawer 'org-hide-drawer)))
+    (when (org-fold-core-folding-spec-p spec)
+      (org-fold-core-set-folding-spec-property
+       spec :ellipsis (unless hide (if (and (stringp org-ellipsis) (not (equal "" org-ellipsis))) org-ellipsis "..."))))))
+
+(defun me/org-reading-toggle-drawers () ;> show or hide the heading property drawers of this buffer, for the moments when a property has to be read
+  "Toggle the display of the property drawers under headings in this buffer.
+Hidden, they take no row.  Shown, Org draws and folds them as it always
+does.  The gaps around the headings are computed again, because they depend
+on it.  The drawer at the top of the file is the header grid's and is not
+affected."
+  (interactive)
+  (if (me/org-drawers-hidden-p)
+      (remove-from-invisibility-spec 'me/org-drawer)
+    (add-to-invisibility-spec 'me/org-drawer))
+  (me/org-reading-drawer-ellipsis (me/org-drawers-hidden-p))
+  (font-lock-flush) ;. the gap above a heading is put on another newline when the drawer is hidden
+  (message "Heading drawers %s" (if (me/org-drawers-hidden-p) "hidden" "shown")))
 
 (defvar me/org-header-hidden-keys '("startup") ;> lower-case keyword names whose line takes no space in the header grid
   "Keywords at the top of an Org file that the header grid hides.")
