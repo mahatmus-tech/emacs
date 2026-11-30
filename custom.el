@@ -220,10 +220,11 @@ overrides an earlier derive left behind."
        (mapc #'disable-theme custom-enabled-themes)
        (load-theme omarchy-default-theme :no-confirm)))))
 
-(defun me/omarchy-user-theme-entries () ;> (slug . thunk) for each user theme with a colors.toml, ready for `omarchy-theme-map'
-  "Return `omarchy-theme-map' entries for themes in ~/.config/omarchy/themes/.
-Only directories (or symlinks to them) holding a readable `colors.toml'."
-  (let ((dir (expand-file-name "~/.config/omarchy/themes/")))
+(defun me/omarchy-user-theme-entries (&optional dir) ;> (slug . thunk) for each theme in DIR with a colors.toml, ready for `omarchy-theme-map'
+  "Return `omarchy-theme-map' entries for themes in DIR.
+DIR defaults to ~/.config/omarchy/themes/.  Only directories (or symlinks
+to them) holding a readable `colors.toml'."
+  (let ((dir (expand-file-name (or dir "~/.config/omarchy/themes/"))))
     (when (file-directory-p dir)
       (delq nil
             (mapcar (lambda (d)
@@ -233,6 +234,13 @@ Only directories (or symlinks to them) holding a readable `colors.toml'."
                                 (lambda () (me/omarchy-derive-theme f))))))
                     (directory-files dir t "\\`[^.]"))))))
 
+(defun me/omarchy-system-theme-entries () ;> same as the user entries, for shipped Omarchy themes omarchy.el has no Emacs theme for (Starship, Jade Horse…)
+  "Return `omarchy-theme-map' entries for system themes missing from the map.
+Scans $OMARCHY_PATH/themes/; a theme `omarchy-theme-map' already knows
+keeps its hand-tuned omarchy.el version."
+  (seq-remove (lambda (entry) (omarchy--lookup-theme (car entry)))
+              (me/omarchy-user-theme-entries
+               (expand-file-name "themes/" (or (getenv "OMARCHY_PATH") "/usr/share/omarchy")))))
 
 (defvar me/editor-font-families ;> preference order; the first one the display has wins
   '("GeistMono Nerd Font Mono" "GeistMono Nerd Font" "JetBrainsMono Nerd Font")

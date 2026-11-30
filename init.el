@@ -164,7 +164,7 @@
         omarchy-font-height   me/editor-font-height) ;. any font apply by the package keeps the pinned size
   :config
   (require 'omarchy-themes) ; register bundled themes
-  (dolist (entry (me/omarchy-user-theme-entries)) ;> user themes in ~/.config/omarchy/themes/ with a colors.toml, derived on the Modus base — added before init so the startup sync finds them; they win over a same-named shipped theme, as in Omarchy
+  (dolist (entry (append (me/omarchy-system-theme-entries) (me/omarchy-user-theme-entries))) ;> shipped themes with no omarchy.el port (Starship…) plus user themes in ~/.config/omarchy/themes/, derived from colors.toml on the Modus base — added before init so the startup sync finds them; user ones come last so they win over a same-named shipped theme, as in Omarchy
     (add-to-list 'omarchy-theme-map entry))
   (omarchy-init)
   (me/set-editor-font) ;> last, so the pinned family beats the font Omarchy just synced from the desktop
