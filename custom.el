@@ -637,15 +637,19 @@ foreign Org file would otherwise run shell code on export."
   "Extra space between the visual lines of an Org buffer.
 Set it with \\[eval-expression] and run `me/org-reading-retune'.")
 
-(defvar me/org-heading-gap-above '((1 . 1.6) (2 . 1.2) (t . 0.9)) ;> (level . `line-spacing') of the newline before a heading, which moves the heading down; `t' is every deeper level; has to exceed `me/org-line-spacing' to show
-  "Extra room above an Org heading, by heading level, as `line-spacing' values.
-Each entry is (LEVEL . VALUE); the entry keyed `t' is the fallback.  Set it
-with \\[eval-expression] and run `me/org-reading-retune'.")
+(defvar me/org-heading-gap-above '((1 . 1.6) (2 . 1.2) (t . 0.9)) ;> (level . height) of the room before a heading, as a fraction of the frame line height, like a `line-spacing' float; `t' is every deeper level
+  "Extra room above an Org heading, by heading level.
+Each entry is (LEVEL . HEIGHT) with HEIGHT a fraction of the frame line
+height, the unit of a `line-spacing' float; the entry keyed `t' is the
+fallback.  The room is a spacer row of its own (`me/org-gap-string'), so a
+label with a background on the heading row keeps its height.
+Set it with \\[eval-expression] and run `me/org-reading-retune'.")
 
-(defvar me/org-heading-gap-below '((1 . 0.9) (2 . 0.8) (t . 0.7)) ;> (level . `line-spacing') of the heading's own newline, which is the room between the heading and the text under it; `t' is every deeper level
-  "Extra room under an Org heading, by heading level, as `line-spacing' values.
-Each entry is (LEVEL . VALUE); the entry keyed `t' is the fallback.  Set it
-with \\[eval-expression] and run `me/org-reading-retune'.")
+(defvar me/org-heading-gap-below '((1 . 0.8) (2 . 0.75) (t . 0.7)) ;> (level . height) of the room under a heading, as a fraction of the frame line height, like a `line-spacing' float; `t' is every deeper level
+  "Extra room under an Org heading, by heading level.
+Same unit and same spacer row as `me/org-heading-gap-above'.  The row is
+drawn only while the newline of the heading is visible, so a folded heading
+keeps one row.  Set it with \\[eval-expression] and run `me/org-reading-retune'.")
 
 (defvar me/org-list-item-gap 0.2 ;> `line-spacing' of the newline that ends a list item line and of the one above the first item; at or below `me/org-line-spacing' it adds no room (items sit as close as wrapped lines)
   "Extra room below a line of an Org list item, as a `line-spacing' value.
@@ -666,6 +670,28 @@ Set it with \\[eval-expression] and run `me/org-reading-retune'.")
   "Return the value for LEVEL in ALIST, or the value of its `t' entry."
   (alist-get level alist (alist-get t alist)))
 
+(defun me/org-gap-string (height pos) ;> the `display' value of the newline at POS that carries a heading gap: the newline, then an empty row that makes the total HEIGHT lines, drawn only while POS is visible
+  "Return a display value for the newline at POS: the newline, then an empty row.
+HEIGHT is a fraction of the frame line height, like a `line-spacing' float.
+The row is HEIGHT minus `line-spacing' high, because the row of the newline
+keeps the buffer `line-spacing' and the total must be HEIGHT.  Return nil
+when nothing is left, so the newline is drawn as it is.  The row has no
+`line-spacing' and no `line-prefix' of its own (`org-indent' puts a prefix
+on the newline, and a prefix makes the row at least a body line high), and
+the cursor stays on the text row.  A `line-spacing' property on the text row
+makes it taller and every glyph background fills it, which deforms the labels
+of `org-modern'; a row of its own does not.
+Org hides the newline of a folded heading, and Emacs draws the display
+string of a hidden newline all the same, so the value is `(when FORM . STRING)'
+with a FORM that tests a marker at POS: the row is there while the heading is
+open and gone while it is folded, with no hook on folding."
+  (let ((rest (and (numberp height) (- height (if (numberp line-spacing) line-spacing 0)))))
+    (when (and rest (> rest 0))
+      (cons 'when
+            (cons (list 'not (list 'invisible-p (copy-marker pos))) ;. a marker follows the newline through edits; the form runs at each redisplay, with `point' not at POS
+                  (concat (propertize "\n" 'cursor t)
+                          (propertize "\n" 'face (list :height rest) 'line-spacing 0 'line-prefix "" 'wrap-prefix "")))))))
+
 (defun me/org-match-newline-before-item (limit) ;> font-lock matcher for the newline that ends the line above a list item
   "Find the next newline before LIMIT that is followed by an Org list item.
 Set the match data to that newline and return t, or return nil.  It gives
@@ -679,9 +705,9 @@ the first item of a list the same room above as the items have between them."
 
 (defun me/org-match-newline-before-heading (limit) ;> font-lock matcher for the newline that ends the line above a heading
   "Find the next newline before LIMIT that is followed by an Org heading.
-Set the match data to that newline and return t, or return nil.  The gap
-goes on the newline above the heading because a `line-spacing' text
-property on the newline of the heading itself does not move it."
+Set the match data to that newline and return t, or return nil.  The spacer
+row of the gap above goes on the newline above the heading, so it is drawn
+between the two lines."
   (let ((found nil))
     (while (and (not found) (search-forward "\n" limit t))
       (when (looking-at-p "\\*+ ")
@@ -689,15 +715,17 @@ property on the newline of the heading itself does not move it."
         (setq found t)))
     found))
 
-(defun me/org-font-lock-extend-to-previous-line () ;> font-lock region extension: a heading refontifies the line above it, which holds its gap
-  "Move `font-lock-beg' to the previous line when it starts at a heading.
+(defun me/org-font-lock-extend-to-previous-line () ;> font-lock region extension: a heading, or a line that stops being one, refontifies the line above it, which holds its gap
+  "Move `font-lock-beg' to the previous line when that line holds a heading gap.
 Return non-nil when it moved.  For `font-lock-extend-region-functions'.
 Without it a new heading gets its gap only when the line above is
-fontified again."
+fontified again, and a line that stops being a heading leaves its gap behind."
   (when (and (> font-lock-beg (point-min))
              (save-excursion
                (goto-char font-lock-beg)
-               (and (bolp) (looking-at-p "\\*+ "))))
+               (and (bolp)
+                    (or (looking-at-p "\\*+ ")
+                        (get-text-property (1- font-lock-beg) 'me/org-gap)))))
     (setq font-lock-beg (save-excursion
                           (goto-char font-lock-beg)
                           (forward-line -1)
@@ -906,12 +934,13 @@ case off a graphic display."
     (me/org-match-newline-before-item
      (0 (list 'face nil 'line-spacing me/org-list-item-gap))) ;. the room above the first item of a list, as large as between items
     ("^\\(\\*+\\) .*\\(\n\\)" ;. a heading line; match 1 is its stars, match 2 its newline
-     (2 (list 'face nil 'line-spacing (me/org-heading-gap-at me/org-heading-gap-below (- (match-end 1) (match-beginning 1)))))) ;. the room under the heading, by level
+     (2 (list 'face nil 'me/org-gap (me/org-gap-string (me/org-heading-gap-at me/org-heading-gap-below (- (match-end 1) (match-beginning 1))) (match-beginning 2))))) ;. the spacer row under the heading, by level; `me/org-gap' acts as `display' (see `me/org-reading-setup')
     (me/org-match-newline-before-heading
-     (0 (list 'face nil 'line-spacing (me/org-heading-gap-at me/org-heading-gap-above (save-excursion (goto-char (match-end 0)) (skip-chars-forward "*")))))) ;. the room above the heading, by level; after the rules above, so it wins on a newline that two rules match
+     (0 (list 'face nil 'me/org-gap (me/org-gap-string (me/org-heading-gap-at me/org-heading-gap-above (save-excursion (goto-char (match-end 0)) (skip-chars-forward "*"))) (match-beginning 0))))) ;. the spacer row above the heading, by level; after the rule above, so it wins on a newline that two rules match
     (me/org-callout-fontify)) ;. last: the callout card face, added after Org's own block faces so its background wins
   "Font-lock keywords that give Org list items and headings their gaps and callout blocks their card.
-A later rule wins on a newline that two rules match.")
+List items get a `line-spacing' value; headings get a spacer row above and
+under them, the property `me/org-gap'.  A later rule wins on a newline that two rules match.")
 
 (defun me/org-reading-apply-margins () ;> side margins for the current Org buffer and for every window that shows it, with the fringe at the window edge
   "Give the current buffer and its windows the margins of `me/org-reading-margin'.
@@ -928,8 +957,8 @@ and a split of its window; the loop covers the windows that show it now."
 
 (defun me/org-reading-retune () ;> tune live: apply the spacing variables to every Org buffer without reloading
   "Apply `me/org-line-spacing' and the gap variables to all Org buffers.
-The gap variables are `me/org-heading-gap-above', `me/org-heading-gap-below'
-and `me/org-list-item-gap'; `me/org-list-indent', `me/org-callout-padding'
+The gap variables are `me/org-heading-gap-above' and `me/org-heading-gap-below'
+(spacer rows) and `me/org-list-item-gap' (a `line-spacing' value); `me/org-list-indent', `me/org-callout-padding'
 and `me/org-reading-margin' are applied too.
 Set a variable with \\[eval-expression], then run this command.  Each Org
 buffer gets its `line-spacing' and its side margins back, is refontified so
@@ -962,6 +991,10 @@ tables and code keep the editor size.  Run from `org-mode-hook'."
     (face-remap-add-relative 'fixed-pitch :height (/ 1.0 me/prose-font-scale))) ;. a relative height multiplies the remapped default (130 x 1.05), so divide it back; buffer-local, other buffers keep fixed-pitch at 1.0
   (add-hook 'text-scale-mode-hook #'me/org-reading-refit nil t) ;. `text-scale-adjust' changes glyph widths without resizing any window, so nothing else would refit the tables
   (add-to-list (make-local-variable 'font-lock-extra-managed-props) 'line-spacing) ;. font-lock then removes the property when it refontifies, so text that stops being a heading or list item loses its gap
+  (add-to-list 'font-lock-extra-managed-props 'me/org-gap) ;. the same for the heading spacer rows; the list is buffer-local since the line above
+  (setq-local char-property-alias-alist ;. `me/org-gap' acts as `display' in this buffer, so font-lock can own the spacer rows without touching the `display' property that Org and other packages set
+              (cons (cons 'display (append (cdr (assq 'display char-property-alias-alist)) '(me/org-gap)))
+                    (assq-delete-all 'display (copy-alist char-property-alias-alist)))) ;. a real `display' property on the same newline wins over the alias; other aliases and an existing `display' entry are kept
   (add-hook 'font-lock-extend-region-functions #'me/org-font-lock-extend-to-previous-line nil t) ;. a new heading refontifies the line above it, which holds its gap
   (font-lock-add-keywords nil me/org-reading-font-lock-keywords 'append) ;. the list item and heading gaps; appended, so Org's own rules run first
   (add-hook 'window-size-change-functions #'me/org-image-refit nil t) ;. a resized window changes the width and height limit of its inline images
