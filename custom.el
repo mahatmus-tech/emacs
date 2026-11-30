@@ -7,6 +7,7 @@
 (defvar dirvish-side-auto-expand)
 (defvar org-gcal-client-id)
 (defvar org-gcal-client-secret)
+(defvar org-indent--text-line-prefixes)
 (defvar org-link-bracket-re)
 (defvar org-map-continue-from)
 (declare-function auth-info-password "auth-source")
@@ -764,7 +765,7 @@ face, and the empty string replaces the whole `#+end_NAME'.  The final
                   me/org-callout-types)
           '((t . t))))
 
-(defun me/org-callout-tint-prefixes (beg end face) ;> [fix]: `org-indent' draws the prefix of every visual line in a face with no background, which left an untinted notch at the left of each wrapped line of a card; also pads every line of the card on the left
+(defun me/org-callout-tint-prefixes (beg end face) ;> [fix]: `org-indent' draws the prefix of every visual line in a face with no background, which left an untinted notch at the left of each wrapped line of a card; also pads every line of the card on the left and drops the heading-level indentation, so every card has the same inner inset
   "Pad and tint the line and wrap prefixes of the lines from BEG to before END.
 Each prefix is a string that `org-indent' put on the line as a text
 property, or the empty string when there is none.  It is copied, since
@@ -772,7 +773,12 @@ property, or the empty string when there is none.  It is copied, since
 space in front, the background of FACE, and put back on the whole line.  The
 pad character carries the property `me/org-callout-pad', so a second pass
 drops the old pad and the padding never doubles; an older tint on the copy
-is replaced, so a theme switch shows the new one."
+is replaced, so a theme switch shows the new one.
+When `org-indent-mode' is on, a prefix that has no pad yet loses the
+indentation of its heading level (the prefix `org-indent' gives plain text of
+that level), so the text of a card is the same distance from the card edge
+under every heading.  A prefix that has the pad was already processed and
+is not stripped again.  The indentation of a list item stays."
   (let ((bg (face-background face nil t)))
     (when (stringp bg)
       (save-excursion
@@ -780,13 +786,17 @@ is replaced, so a theme switch shows the new one."
         (forward-line 0)
         (with-silent-modifications
           (while (< (point) end)
-            (let ((lb (point)) (le (min (1+ (line-end-position)) (point-max))))
+            (let* ((lb (point)) (le (min (1+ (line-end-position)) (point-max)))
+                   (level-prefix (when (bound-and-true-p org-indent-mode) ;. what `org-indent' put in front of plain text of this level
+                                   (aref org-indent--text-line-prefixes (or (org-current-level) 0)))))
               (dolist (prop '(line-prefix wrap-prefix))
                 (let* ((old (get-text-property lb prop))
                        (base (if (stringp old) old ""))
-                       (base (if (and (> (length base) 0) (get-text-property 0 'me/org-callout-pad base))
-                                 (substring base 1) ;. an earlier pass put its pad here
-                               base))
+                       (seen (and (> (length base) 0) (get-text-property 0 'me/org-callout-pad base)))
+                       (base (cond (seen (substring base 1)) ;. an earlier pass put its pad here, and already took the level indentation away
+                                   ((and (> (length level-prefix) 0) (string-prefix-p level-prefix base))
+                                    (substring base (length level-prefix))) ;. fresh from `org-indent': the level indentation goes, the pad replaces it
+                                   (t base)))
                        (face0 (and (> (length base) 0) (get-text-property 0 'face base)))
                        (new (concat (propertize " " 'display (list 'space :width me/org-callout-padding)
                                                 'me/org-callout-pad t)
