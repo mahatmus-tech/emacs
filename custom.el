@@ -7,6 +7,7 @@
 (defvar dirvish-side-auto-expand)
 (defvar org-gcal-client-id)
 (defvar org-gcal-client-secret)
+(defvar org-indent--heading-line-prefixes)
 (defvar org-indent--text-line-prefixes)
 (defvar org-link-bracket-re)
 (defvar org-map-continue-from)
@@ -871,10 +872,94 @@ width is cached for the text scale and prose font in use."
     (or (gethash key me/org-list-width-cache)
         (puthash key (string-pixel-width text (current-buffer)) me/org-list-width-cache))))
 
-(defun me/org-indent-decorate-line (_level indentation &optional heading) ;> the one advice on `org-indent-set-line-properties': indent list lines, then pad and tint card lines, in that order
+(defvar-local me/org-heading-x-cache nil ;> pixel x of the text of a heading and the aligned indent prefixes, per level, text scale and prose font; `me/org-reading-retune' and `me/org-reading-refit' empty it
+  "Hash table for `me/org-heading-text-x' and `me/org-indent-aligned-prefix', or nil.")
+
+(defun me/org-heading-text-x (level) ;> pixel x where the text of a heading of LEVEL starts, from the left edge of the text area, as the heading is drawn; nil when it cannot be measured
+  "Return the pixel x of the text of a heading of LEVEL, or nil.
+Measure the nearest heading of that level at or before point, fontified, so
+the hidden stars and the folding mark of `org-modern' count as they look: the
+width of the `org-indent' prefix of a heading of that level, plus the width of
+the line from its start to the first character after the stars and the
+space.  Cached for the text scale and prose font in use.  Return nil with no
+graphic display, for level 0, and when no heading of that level is found; the
+caller then leaves the prefixes of `org-indent' alone."
+  (when (and (display-graphic-p) (integerp level) (> level 0)
+             (vectorp org-indent--heading-line-prefixes))
+    (unless me/org-heading-x-cache
+      (setq me/org-heading-x-cache (make-hash-table :test #'equal)))
+    (let ((key (list 'x level text-scale-mode-amount me/prose-font-applied)))
+      (or (gethash key me/org-heading-x-cache)
+          (save-excursion
+            (save-restriction
+              (widen)
+              (when (re-search-backward (format "^\\*\\{%d\\} " level) nil t)
+                (let ((beg (point)) (end (match-end 0)))
+                  (font-lock-ensure beg (line-end-position)) ;. org-modern puts the star and the heading face on at fontification
+                  (let ((text (buffer-substring beg end)))
+                    (remove-text-properties 0 (length text) '(line-prefix nil wrap-prefix nil) text) ;. the prefix is counted once, from the vector below, not from the buffer
+                    (puthash key (+ (string-pixel-width (or (aref org-indent--heading-line-prefixes level) "") (current-buffer))
+                                    (string-pixel-width text (current-buffer)))
+                             me/org-heading-x-cache))))))))))
+
+(defun me/org-indent-fit-prefix (prefix pixels) ;> copy of PREFIX with the same characters whose last one is stretched or shrunk so the whole prefix is PIXELS wide
+  "Return a copy of PREFIX that is PIXELS wide as drawn, with the same number of characters.
+The correction is a `(space :width N)' display property on the last
+character, so `org-table-wrap' and `me/org-callout-tint-prefixes', which read
+the prefix as characters, see what `org-indent' made.  N is never negative."
+  (if (zerop (length prefix))
+      prefix
+    (let* ((head (substring prefix 0 -1))
+           (tail (substring prefix -1))
+           (n (max 0 (- pixels (if (zerop (length head)) 0 (string-pixel-width head (current-buffer)))))))
+      (put-text-property 0 1 'display (list 'space :width (list n)) tail)
+      (concat head tail))))
+
+(defun me/org-indent-aligned-prefix (kind level x) ;> the prefix `org-indent' gives KIND (`body' or `wrap') at LEVEL, made X pixels wide; built once per level, text scale and prose font
+  "Return the prefix of KIND at heading LEVEL made X pixels wide, cached.
+KIND `body' is the `line-prefix' of a text line; KIND `wrap' is the
+`wrap-prefix' of a heading line (its prefix, the stars, one space).  The
+string is shared by every line, so callers `concat' it and never change it."
+  (let ((key (list kind level text-scale-mode-amount me/prose-font-applied)))
+    (or (gethash key me/org-heading-x-cache)
+        (puthash key
+                 (me/org-indent-fit-prefix
+                  (if (eq kind 'body)
+                      (aref org-indent--text-line-prefixes level)
+                    (org-add-props (concat (aref org-indent--heading-line-prefixes level)
+                                           (make-string level ?*) " ")
+                        nil 'face 'org-indent))
+                  x)
+                 me/org-heading-x-cache))))
+
+(defun me/org-indent-align-line (level heading) ;> body text starts at the x of its heading's text, and a wrapped heading under its title, by correcting the `org-indent' prefixes of the previous line
+  "Align the prefixes `org-indent-set-line-properties' just set on the line at point.
+Body line of LEVEL 1 or more: both prefixes start with the prefix of that
+level made as wide as the text of its heading (`me/org-heading-text-x').
+Heading line: only the `wrap-prefix' is made that wide, so the later visual
+lines of a long title start under the title.  HEADING is non-nil for a
+heading line.  Do nothing for level 0, an inline task, with no graphic
+display or when the heading width cannot be measured."
+  (when-let* (((and (integerp level) (> level 0) (not (eq heading 'inlinetask))))
+              (x (me/org-heading-text-x level))
+              (lb (line-beginning-position))
+              (le (line-beginning-position 2))
+              (wrap (get-text-property lb 'wrap-prefix)))
+    (with-silent-modifications
+      (if heading
+          (put-text-property lb le 'wrap-prefix (me/org-indent-aligned-prefix 'wrap level x))
+        (let* ((line (get-text-property lb 'line-prefix))
+               (fixed (me/org-indent-aligned-prefix 'body level x))
+               (n (length line)))
+          (put-text-property lb le 'line-prefix fixed)
+          (when (and (stringp wrap) (>= (length wrap) n))
+            (put-text-property lb le 'wrap-prefix (concat fixed (substring wrap n)))))))))
+
+(defun me/org-indent-decorate-line (level indentation &optional heading) ;> the one advice on `org-indent-set-line-properties': align the indent with the heading text, indent list lines, then pad and tint card lines, in that order
   "Decorate the line `org-indent-set-line-properties' just set the prefixes of.
 After advice: that function moves point to the next line, so look at the
-previous one.  First step: when the line is a list line, add
+previous one.  Step zero: `me/org-indent-align-line' lines the body text up
+with the text of its heading.  First step: when the line is a list line, add
 `me/org-list-indent' columns of space to its line prefix, and give its wrap
 prefix the same space plus the measured pixel width of the text before the
 item body (`me/org-list-lead-width'), so a wrapped line starts under the
@@ -887,6 +972,7 @@ unindented ones.  HEADING is non-nil for a heading line, which is never a
 list line."
   (save-excursion
     (forward-line -1)
+    (me/org-indent-align-line level heading) ;. before the list step, which builds on the prefix as aligned
     (when (and (null heading)
                (or (org-at-item-p) (and (> indentation 0) (org-in-item-p))))
       (let* ((lb (point)) (le (line-beginning-position 2))
@@ -970,6 +1056,7 @@ grid redrawn unless the raw header is shown."
     (with-current-buffer buf
       (when (derived-mode-p 'org-mode)
         (setq-local line-spacing me/org-line-spacing)
+        (setq me/org-heading-x-cache nil) ;. the heading text x and the aligned prefixes are measured again
         (me/org-reading-apply-margins) ;. before the refontify and the redraws: they measure the narrower text area
         (when (bound-and-true-p org-indent-mode)
           (org-indent-indent-buffer)) ;. the list indent has no marker to find again, so the prefixes are set from scratch
@@ -1010,6 +1097,7 @@ window resize.  Redraw the header grid too, unless its raw text is shown, and
 redo the indent so the wrap prefix of list lines is measured again."
   (unless me/org-header--raw
     (me/org-header-draw)) ;. the value column is measured in pixels, so a new glyph width moves it
+  (setq me/org-heading-x-cache nil) ;. a new glyph width moves the heading text x too
   (when (and (derived-mode-p 'org-mode) (bound-and-true-p org-indent-mode))
     (org-indent-indent-buffer)) ;. the wrap prefix of a list line is a measured pixel width (`me/org-indent-decorate-line')
   (when (and (derived-mode-p 'org-mode) (bound-and-true-p org-table-wrap-mode))
