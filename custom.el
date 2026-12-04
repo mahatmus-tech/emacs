@@ -5,6 +5,7 @@
 (eval-when-compile (require 'cl-lib)) ;. cl-loop below must expand at compile time
 (defvar auth-sources)
 (defvar dirvish-side-auto-expand)
+(defvar ghostel-color-palette)
 (defvar org-ellipsis)
 (defvar org-fold-core-style)
 (defvar org-gcal-client-id)
@@ -241,6 +242,43 @@ keeps its hand-tuned omarchy.el version."
   (seq-remove (lambda (entry) (omarchy--lookup-theme (car entry)))
               (me/omarchy-user-theme-entries
                (expand-file-name "themes/" (or (getenv "OMARCHY_PATH") "/usr/share/omarchy")))))
+
+(defvar me/omarchy-terminal-palette-file ;> the foot.ini Omarchy renders for the active theme; its regular0-7/bright0-7 are the terminal colors
+  "~/.local/state/omarchy/current/theme/foot.ini"
+  "Terminal config of the active Omarchy theme, read for its ANSI palette.")
+
+(defun me/omarchy-terminal-palette () ;> the 16 ANSI colors foot draws for the active Omarchy theme; nil if any is missing
+  "Return the active Omarchy theme's 16 terminal colors as \"#RRGGBB\".
+The order is foot's regular0-7 then bright0-7, the order of
+`ghostel-color-palette'.  Return nil when the file is unreadable or a
+color is missing."
+  (let ((file (expand-file-name me/omarchy-terminal-palette-file)))
+    (when (file-readable-p file)
+      (with-temp-buffer
+        (insert-file-contents file)
+        (let ((colors
+               (mapcar (lambda (key)
+                         (goto-char (point-min))
+                         (and (re-search-forward
+                               (format "^%s[ \t]*=[ \t]*#?\\([[:xdigit:]]\\{6\\}\\)" key) nil t)
+                              (concat "#" (match-string 1))))
+                       (mapcan (lambda (kind)
+                                 (mapcar (lambda (i) (format "%s%d" kind i)) (number-sequence 0 7)))
+                               '("regular" "bright")))))
+          (unless (memq nil colors) colors))))))
+
+(defun me/ghostel-match-terminal (&rest _) ;> ghostel draws like foot: Omarchy palette, Regular text, Bold bold
+  "Give ghostel buffers the look of the Omarchy terminal.
+Set the 16 `ghostel-color-*' faces to `me/omarchy-terminal-palette',
+terminal text to Regular and bold text to Bold.  The editor keeps its
+own weights.  On `enable-theme-functions' this runs before ghostel's
+own sync, which pushes the faces into live terminals."
+  (when (facep 'ghostel-default)
+    (set-face-attribute 'ghostel-default nil :weight 'regular) ;. the editor is Light; foot draws Regular
+    (set-face-attribute 'ghostel-bold nil :weight 'bold) ;. `bold' is SemiBold editor-wide (`me/editor-bold-weight'); foot draws Bold
+    (when-let* ((colors (me/omarchy-terminal-palette)))
+      (dotimes (i 16)
+        (set-face-attribute (aref ghostel-color-palette i) nil :foreground (nth i colors))))))
 
 (defvar me/editor-font-families ;> preference order; the first one the display has wins
   '("GeistMono Nerd Font Mono" "GeistMono Nerd Font" "JetBrainsMono Nerd Font")

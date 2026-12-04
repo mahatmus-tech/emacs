@@ -448,7 +448,10 @@
   :custom
   (ghostel-module-directory
    (expand-file-name "var/ghostel/" user-emacs-directory)) ;. native module outside straight's tree — a rebuild would delete it while loaded
-  (ghostel-module-auto-install 'download)) ;. prebuilt binary from github releases on first use, no zig toolchain or prompt
+  (ghostel-module-auto-install 'download) ;. prebuilt binary from github releases on first use, no zig toolchain or prompt
+  :config
+  (me/ghostel-match-terminal) ;. Omarchy palette and foot's weights; the faces exist only once ghostel is loaded
+  (add-hook 'enable-theme-functions #'me/ghostel-match-terminal -10)) ;. depth -10: before ghostel's own sync pushes the faces to live terminals
 
 (use-package claude-code-ide    ;> Claude Code with MCP + multi-session support
   :straight
