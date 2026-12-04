@@ -31,11 +31,11 @@
 ;; (setq me/prose-font-families '("Atkinson Hyperlegible" "Inter"))
 ;; (setq me/prose-font-scale 1.05)
 
-;; Editor font weights. The tracked defaults, Light text and SemiBold bold,
-;; suit a 109 PPI grayscale monitor; a denser or lower-contrast display may
-;; want a heavier pair.
-;; (setq me/editor-font-weight 'regular)
-;; (setq me/editor-bold-weight 'bold)
+;; Editor font weights. The tracked defaults, Regular text and Bold bold,
+;; match the terminal (foot); a high-contrast display may want the lighter
+;; pair.
+;; (setq me/editor-font-weight 'light)
+;; (setq me/editor-bold-weight 'semi-bold)
 
 ;; Google Calendar accounts — (calendar-id file label face), one per
 ;; calendar. Drives org-gcal sync, the generated "Event — Google Calendar

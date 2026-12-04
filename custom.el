@@ -5,7 +5,6 @@
 (eval-when-compile (require 'cl-lib)) ;. cl-loop below must expand at compile time
 (defvar auth-sources)
 (defvar dirvish-side-auto-expand)
-(defvar ghostel-color-palette)
 (defvar org-ellipsis)
 (defvar org-fold-core-style)
 (defvar org-gcal-client-id)
@@ -249,9 +248,9 @@ keeps its hand-tuned omarchy.el version."
 
 (defun me/omarchy-terminal-palette () ;> the 16 ANSI colors foot draws for the active Omarchy theme; nil if any is missing
   "Return the active Omarchy theme's 16 terminal colors as \"#RRGGBB\".
-The order is foot's regular0-7 then bright0-7, the order of
-`ghostel-color-palette'.  Return nil when the file is unreadable or a
-color is missing."
+The order is foot's regular0-7 then bright0-7, the order of the
+`ansi-color-*' faces.  Return nil when the file is unreadable or a color
+is missing."
   (let ((file (expand-file-name me/omarchy-terminal-palette-file)))
     (when (file-readable-p file)
       (with-temp-buffer
@@ -267,18 +266,24 @@ color is missing."
                                '("regular" "bright")))))
           (unless (memq nil colors) colors))))))
 
-(defun me/ghostel-match-terminal (&rest _) ;> ghostel draws like foot: Omarchy palette, Regular text, Bold bold
-  "Give ghostel buffers the look of the Omarchy terminal.
-Set the 16 `ghostel-color-*' faces to `me/omarchy-terminal-palette',
-terminal text to Regular and bold text to Bold.  The editor keeps its
-own weights.  On `enable-theme-functions' this runs before ghostel's
-own sync, which pushes the faces into live terminals."
-  (when (facep 'ghostel-default)
-    (set-face-attribute 'ghostel-default nil :weight 'regular) ;. the editor is Light; foot draws Regular
-    (set-face-attribute 'ghostel-bold nil :weight 'bold) ;. `bold' is SemiBold editor-wide (`me/editor-bold-weight'); foot draws Bold
-    (when-let* ((colors (me/omarchy-terminal-palette)))
-      (dotimes (i 16)
-        (set-face-attribute (aref ghostel-color-palette i) nil :foreground (nth i colors))))))
+(defun me/omarchy-apply-ansi-palette (&rest _) ;> ANSI colors everywhere (ghostel, compilation, eshell, shell) are the Omarchy terminal's
+  "Set the 16 `ansi-color-*' faces to `me/omarchy-terminal-palette'.
+Every ANSI consumer inherits them, ghostel's palette faces included.
+Do nothing until `ansi-color' is loaded, or when the palette cannot be
+read, which leaves the theme's colors.  On `enable-theme-functions' it
+runs after the theme set these faces and before ghostel's own sync
+pushes them into live terminals."
+  (when-let* (((featurep 'ansi-color))
+              (colors (me/omarchy-terminal-palette)))
+    (let ((i 0))
+      (dolist (bright '("" "bright-"))
+        (dolist (name '("black" "red" "green" "yellow" "blue" "magenta" "cyan" "white"))
+          (let ((color (nth i colors)))
+            (set-face-attribute (intern (format "ansi-color-%s%s" bright name)) nil
+                                :foreground color :background color)) ;. both, as the themes set them: an ANSI background code reads the face's :background
+          (setq i (1+ i)))))))
+
+(with-eval-after-load 'ansi-color (me/omarchy-apply-ansi-palette)) ;> ansi-color loads on demand (ghostel, compile); a theme switch before that finds no faces to set
 
 (defvar me/editor-font-families ;> preference order; the first one the display has wins
   '("GeistMono Nerd Font Mono" "GeistMono Nerd Font" "JetBrainsMono Nerd Font")
@@ -288,10 +293,10 @@ The last is what Omarchy's base font package installs.")
 (defvar me/editor-font-height 130 ;> fixed size, 1/10 pt (13pt)
   "Height of the `default' face; never taken from the Omarchy desktop.")
 
-(defvar me/editor-font-weight 'light ;> Light stems read thinner on a 109 PPI grayscale display; a family without it gets its closest style
+(defvar me/editor-font-weight 'regular ;> as the terminal (foot) draws it: Light looked washed out next to foot (2026-12-04); a family without it gets its closest style
   "Weight of the `default' face; never taken from the Omarchy desktop.")
 
-(defvar me/editor-bold-weight 'semi-bold ;> Bold over a Light base is too big a jump; a theme may reset `bold', so it is re-applied on every theme load
+(defvar me/editor-bold-weight 'bold ;> as the terminal (foot) draws it; a theme may reset `bold', so it is re-applied on every theme load
   "Weight of the `bold' face.")
 
 (defvar me/editor-symbol-font "CommitMono Nerd Font Mono" ;> draws the characters Geist Mono lacks, with the same 600/1000 advance, so columns stay aligned

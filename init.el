@@ -175,6 +175,7 @@
 (add-hook 'after-init-hook #'me/tab-bar-refresh-focus-highlight) ;. catches whatever theme startup already applied
 (add-hook 'enable-theme-functions #'me/set-prose-font) ;> proportional and fixed-pitch families survive any theme switch (a theme may set these faces after the pin)
 (add-hook 'enable-theme-functions #'me/set-editor-font -10) ;> weight and bold weight survive any theme switch (a theme sets `bold' and may set `default'); depth -10 runs it before me/set-prose-font, which copies the default family
+(add-hook 'enable-theme-functions #'me/omarchy-apply-ansi-palette -10) ;> ANSI colors follow the Omarchy terminal palette on any theme switch; depth -10 runs it before ghostel's sync (depth 0) pushes them to live terminals
 (add-hook 'enable-theme-functions #'me/mermaid-write-config) ;> the Mermaid configuration follows the theme; does nothing until ob-mermaid is loaded, so it costs nothing at startup
 (add-hook 'enable-theme-functions #'me/org-callout-refresh-faces) ;> the callout card colors follow any theme; does nothing until org is loaded
 
@@ -448,10 +449,7 @@
   :custom
   (ghostel-module-directory
    (expand-file-name "var/ghostel/" user-emacs-directory)) ;. native module outside straight's tree — a rebuild would delete it while loaded
-  (ghostel-module-auto-install 'download) ;. prebuilt binary from github releases on first use, no zig toolchain or prompt
-  :config
-  (me/ghostel-match-terminal) ;. Omarchy palette and foot's weights; the faces exist only once ghostel is loaded
-  (add-hook 'enable-theme-functions #'me/ghostel-match-terminal -10)) ;. depth -10: before ghostel's own sync pushes the faces to live terminals
+  (ghostel-module-auto-install 'download)) ;. prebuilt binary from github releases on first use, no zig toolchain or prompt
 
 (use-package claude-code-ide    ;> Claude Code with MCP + multi-session support
   :straight
