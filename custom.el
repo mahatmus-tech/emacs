@@ -1384,6 +1384,7 @@ redo the indent so the wrap prefix of list lines is measured again."
   (when (and (derived-mode-p 'org-mode) (bound-and-true-p org-indent-mode))
     (org-indent-indent-buffer)) ;. the wrap prefix of a list line is a measured pixel width (`me/org-indent-decorate-line')
   (when (and (derived-mode-p 'org-mode) (bound-and-true-p org-table-wrap-mode))
+    (setq me/org-table-wrap--layout nil) ;. a refit is asked for on purpose (text scale, retune), so the next pass must run
     (org-table-wrap--window-size-changed nil)))
 
 (defvar-local me/org-drawer--last-point nil ;> point after the previous command, to tell which way point moved into a hidden drawer
@@ -1669,15 +1670,6 @@ the table text and not of its wrapped drawing."
     (unwind-protect (apply fn args)
       (dolist (s saved) (overlay-put (car s) 'display (cdr s))))))
 
-(defun me/org-archive-done-in-file ();> archive every DONE and CANCELED entry of the buffer at once; Org only offers per-subtree (C-u C-c C-x C-s)
-  "Move every DONE and CANCELED entry of the current Org buffer to its archive location.
-Ask for confirmation first, showing how many entries will move."
-  (interactive)
-  (let ((n (length (org-map-entries #'ignore "/DONE|CANCELED" 'file))))
-    (if (zerop n)
-        (message "No DONE or CANCELED entries")
-      (when (y-or-n-p (format "Archive %d DONE/CANCELED entries? " n))
-        (org-map-entries (lambda ()
 (defun me/org-table-wrap-add-face (str face) ;> [fix]: the wrapped table is drawn over text that already has `org-table', and each further face inheriting `fixed-pitch' cancels the prose scale (`me/org-reading-setup') once more; `=code=' cells carried `org-table' and `org-formula' too, so their glyphs drew 1 to 2 px narrower and the right border of those rows drifted
   "Add FACE to STR, keeping `org-verbatim' and `org-code' text on its own face.
 Override for `org-table-wrap--add-face'.  Drop `org-table' and
@@ -1726,10 +1718,24 @@ are, since each border is one glyph."
       (list (car args)
             (- (floor (* (+ (cadr args) overhead) (me/org-table-glyph-ratio))) overhead)))))
 
-                           (org-archive-subtree)
-                           (setq org-map-continue-from (point))) ;. the subtree is gone; resume the scan where it was
-                         "/DONE|CANCELED" 'file)
-        (message "Archived %d DONE/CANCELED entries" n)))))
+(defvar-local me/org-table-wrap--layout nil ;> what the drawn tables of this buffer were computed for; see `me/org-table-wrap-skip-same-layout'
+  "Layout key of the last full pass of `org-table-wrap' over this buffer, or nil.")
+
+(defun me/org-table-wrap-skip-same-layout (fn &rest args) ;> [fix]: org-table-wrap redraws every table of every Org buffer after any window size event, and a tab switch is one (twice per switch: once when the buffer gets its window back, once 0.2 s later); 0.4 s per switch on a 1500-line file, with nothing to change
+  "Call FN, the full pass of `org-table-wrap', only when its result can differ.
+Around advice for `org-table-wrap--process-buffer'.  The drawing of a table
+depends on the pixel width of the window body, the glyph width (text scale and
+frame font) and the buffer text.  When none of them changed since the last
+pass and the buffer still has its table overlays, the pass is skipped.
+`me/org-reading-refit' clears the key to force a pass."
+  (let* ((win (get-buffer-window (current-buffer)))
+         (key (and win (list (window-body-width win t)
+                             (bound-and-true-p text-scale-mode-amount)
+                             (frame-char-width (window-frame win))
+                             (buffer-chars-modified-tick)))))
+    (unless (and key org-table-wrap--overlays (equal key me/org-table-wrap--layout)) ;. no overlays: nothing drawn yet (mode just turned on) or no tables, and then the pass is cheap
+      (apply fn args)
+      (when key (setq me/org-table-wrap--layout key))))) ;. without a window the package only defers the pass, so there is nothing to remember
 
 (defun me/org-table-wrap-always (_width) ;> org-table-wrap (a13daf6) only draws a table wider than the window; a table width of "infinite" makes it draw every table as a box
   "Return a table width that never fits the window.
@@ -1799,6 +1805,20 @@ changes only the color, so the glyph widths stay as they were."
       (add-face-text-property (match-beginning 0) (match-end 0) 'shadow nil string)
       (setq pos (match-end 0))))
   string)
+
+(defun me/org-archive-done-in-file ();> archive every DONE and CANCELED entry of the buffer at once; Org only offers per-subtree (C-u C-c C-x C-s)
+  "Move every DONE and CANCELED entry of the current Org buffer to its archive location.
+Ask for confirmation first, showing how many entries will move."
+  (interactive)
+  (let ((n (length (org-map-entries #'ignore "/DONE|CANCELED" 'file))))
+    (if (zerop n)
+        (message "No DONE or CANCELED entries")
+      (when (y-or-n-p (format "Archive %d DONE/CANCELED entries? " n))
+        (org-map-entries (lambda ()
+                           (org-archive-subtree)
+                           (setq org-map-continue-from (point))) ;. the subtree is gone; resume the scan where it was
+                         "/DONE|CANCELED" 'file)
+        (message "Archived %d DONE/CANCELED entries" n)))))
 
 (defvar me/mermaid-cli-path (executable-find "mmdc") ;> mmdc for ob-mermaid; nil falls back to ob-mermaid's own PATH lookup; pin one in local.el
   "Path to the mermaid CLI.

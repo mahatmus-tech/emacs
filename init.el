@@ -798,6 +798,7 @@
   (advice-add 'org-table-wrap--rendered-line-pixel-width :override #'me/org-table-wrap-rendered-width) ;. [fix]: measure the drawn table without the window width as its limit, so an overflow is seen and shrunk
   (advice-add 'org-table-wrap--allocate-widths :filter-args #'me/org-table-wrap-scale-allocation) ;. [fix]: budget in table glyphs, not frame columns, so tables fit at any text scale
   (advice-add 'org-table-wrap--post-command :around #'me/org-table-wrap-skip-while-scrolling) ;. [fix]: scrolling must not unwrap or wrap a table, that is what made the page jump
+  (advice-add 'org-table-wrap--process-buffer :around #'me/org-table-wrap-skip-same-layout) ;. [fix]: no full redraw of the tables on a tab switch or any window event that leaves the width, the glyph size and the text as they were
   (advice-add 'org-table-wrap--table-width :filter-return #'me/org-table-wrap-always) ;. a table is never "narrow enough" to stay plain text, so every table gets the box
   (advice-add 'org-table-wrap--allocate-widths :around #'me/org-table-wrap-natural-when-fits '((depth . 100))) ;. innermost, so it sees the budget already converted; a table that fits keeps its natural width
   (advice-add 'org-table-wrap--parse-table :filter-return #'me/org-table-wrap-bold-header) ;. the header rows above the first rule are bold
