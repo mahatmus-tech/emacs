@@ -319,13 +319,16 @@ matched nothing every entry is collapsed."
                                            (_ 'shadow)))
                         "  " (abbreviate-file-name (plist-get agent :dir)) "\n")))))
         (insert "\n"))
-      (when-let* ((deliveries
-                   (seq-filter (lambda (delivery)
-                                 (or (null me/spec-cockpit--sprint-end)
-                                     (and (plist-get delivery :due)
-                                          (not (time-less-p me/spec-cockpit--sprint-end
-                                                            (plist-get delivery :due))))))
-                               (me/spec-org-deliveries))))
+      (when-let* ((all (me/spec-org-deliveries))
+                  (deliveries
+                   (or (seq-filter (lambda (delivery)
+                                     (or (null me/spec-cockpit--sprint-end)
+                                         (and (plist-get delivery :due)
+                                              (not (time-less-p me/spec-cockpit--sprint-end
+                                                                (plist-get delivery :due))))))
+                                   all)
+                       (and me/spec-cockpit--sprint-end :empty))))
+        (when (eq deliveries :empty) (setq deliveries nil))
         (magit-insert-section (deliveries nil nil)
           (magit-insert-heading
             (if me/spec-cockpit--sprint-end
@@ -334,7 +337,9 @@ matched nothing every entry is collapsed."
                         (propertize "  (s: all)" 'face 'shadow))
               "Deliveries"))
           (dolist (delivery deliveries)
-            (me/spec-cockpit--insert-delivery delivery)))
+            (me/spec-cockpit--insert-delivery delivery))
+          (unless deliveries ;. an empty window keeps its heading, so s still shows how to leave it
+            (insert (propertize "    nothing due in this window\n" 'face 'shadow))))
         (insert "\n"))
       (magit-insert-section (features nil nil)
         (magit-insert-heading "Features")

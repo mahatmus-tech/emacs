@@ -237,6 +237,22 @@
               (should-not (string-match-p "^  cz  " text))))
         (kill-buffer (find-buffer-visiting file))))))
 
+(ert-deftest me-spec-org-cockpit-sprint-empty ()
+  "A sprint window with nothing due keeps its heading, so the filter shows."
+  (me-spec-org-tests--with-store store
+    (let* ((file (me-spec-org-tests--agenda-file store))
+           (org-agenda-files (list file)))
+      (unwind-protect
+          (with-temp-buffer
+            (me/spec-cockpit-mode)
+            (setq me/spec-cockpit--sprint-end (date-to-time "2026-12-01 00:00"))
+            (let ((inhibit-read-only t))
+              (me/spec-cockpit--insert store (list :matched nil) nil))
+            (let ((text (buffer-string)))
+              (should (string-match-p "^Deliveries until 2026-12-01" text))
+              (should (string-match-p "^    nothing due in this window$" text))))
+        (kill-buffer (find-buffer-visiting file))))))
+
 (ert-deftest me-spec-org-cockpit-sprint-command ()
   "`s' sets the sprint end N days ahead; `s' again clears it."
   (me-spec-org-tests--with-store store
