@@ -460,12 +460,29 @@ gone from its file."
 (declare-function consult--read "consult" (table &rest options))
 (declare-function consult--lookup-member "consult" (selected candidates &rest _))
 
-(defun me/spec--candidates (items id)
+(defun me/spec--owner-at-point (names)
+  "Return the one of NAMES written on the current line, or nil.
+A name counts only as a whole word: the characters around it are not
+letters, digits or hyphens.  The longest name wins, so a change named
+after its feature plus a suffix is not taken for the feature."
+  (let ((line (buffer-substring-no-properties (line-beginning-position)
+                                              (line-end-position))))
+    (car (sort (seq-filter
+                (lambda (name)
+                  (string-match-p (concat "\\(?:^\\|[^[:alnum:]-]\\)"
+                                          (regexp-quote name)
+                                          "\\(?:$\\|[^[:alnum:]-]\\)")
+                                  line))
+                names)
+               (lambda (a b) (> (length a) (length b)))))))
+
+(defun me/spec--candidates (items id &optional owner)
   "Return completion candidates for ITEMS, those with ID first.
 Each candidate is \"ID  owner  title\" carrying its item as the text
-property `me-spec-item'.  Items keep their order within the two
-groups, so when ITEMS lists features before changes, a feature's item
-comes before a change's one with the same ID.  ID may be nil."
+property `me-spec-item'.  Items keep their order within the groups, so
+when ITEMS lists features before changes, a feature's item comes before
+a change's one with the same ID.  The item with ID whose owner is OWNER
+comes before all.  ID and OWNER may be nil."
   (let* ((candidates
           (mapcar (lambda (item)
                     (propertize (format "%s  %s  %s"
@@ -478,9 +495,17 @@ comes before a change's one with the same ID.  ID may be nil."
                   (equal (plist-get (get-text-property 0 'me-spec-item candidate)
                                     :id)
                          id))))
-    (if id
-        (append (seq-filter match candidates) (seq-remove match candidates))
-      candidates)))
+    (let* ((owned (lambda (candidate)
+                    (and (funcall match candidate)
+                         (equal (plist-get (get-text-property 0 'me-spec-item candidate)
+                                           :owner)
+                                owner))))
+           (first (and owner (seq-filter owned candidates)))
+           (rest (seq-remove owned candidates)))
+      (append first
+              (if id
+                  (append (seq-filter match rest) (seq-remove match rest))
+                rest)))))
 
 (defun me/spec--group (candidate transform)
   "Group function for the lookup: the owner of CANDIDATE's item.
@@ -534,15 +559,28 @@ another lookup."
   "Show an OpenSpec decision, question or task chosen with a live preview.
 The candidates are the items of the feature and changes the current
 worktree and branch belong to, or of every change and feature when none
-matches.  The ID under point, such as D27, is the initial input.  The
-preview appears once the selection rests for 0.25 seconds."
+matches.  The ID under point, such as D27, is the initial input.  When
+the line also names a feature or change of the store (\"D9 of
+emacs-openspec-deliveries\"), that one's items join the candidates and
+its item with the ID comes first.  The preview appears once the
+selection rests for 0.25 seconds."
   (interactive)
-  (me/spec--store)
-  (require 'consult)
-  (let* ((context (me/spec--context))
+  (let* ((store (me/spec--store))
+         (context (me/spec--context))
          (scope (me/spec--scope (car context) (cdr context)))
+         (features (seq-remove (lambda (name) (string-prefix-p "_" name))
+                               (me/spec--subdirs (expand-file-name "features" store))))
+         (changes (seq-remove (lambda (name) (equal name "archive"))
+                              (me/spec--subdirs (expand-file-name "changes" store))))
+         (owner (me/spec--owner-at-point (append features changes)))
+         (key (if (member owner features) :features :changes))
+         (scope (if (or (null owner) (member owner (plist-get scope key)))
+                    scope
+                  (plist-put (copy-sequence scope) key
+                             (cons owner (plist-get scope key)))))
          (id (me/spec--id-at-point))
-         (candidates (me/spec--candidates (me/spec--items scope) id)))
+         (candidates (me/spec--candidates (me/spec--items scope) id owner)))
+    (require 'consult)
     (unless candidates
       (user-error "No OpenSpec items found for this context"))
     (consult--read candidates

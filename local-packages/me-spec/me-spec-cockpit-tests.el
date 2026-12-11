@@ -173,14 +173,27 @@ fb has the state phase=stop with reason cap.  Each change has one open task."
     (with-temp-buffer
       (me-spec-cockpit-tests--insert store)
       (let ((text (buffer-string)))
-        (should (< (string-match "^  fa  " text) (string-match "^  fb  " text)))
-        (should (< (string-match "^  ca  " text) (string-match "^  cb  " text)))
+        (should (< (string-match "^  fa " text) (string-match "^  fb " text)))
+        (should (< (string-match "^  ca " text) (string-match "^  cb " text)))
         (should (string-match-p "running" text))
         (should (string-match-p "stopped: cap" text))
-        (should (string-match-p "G:1 Q:1" text))
-        (should (string-match-p "0/1 tasks" text)))
+        (should (string-match-p "goals 1 · questions 1" text))
+        (should (string-match-p "^  ca .* 0/1" text)))
       (should (oref (me-spec-cockpit-tests--section 'feature "fb") hidden))
+      (should (invisible-p (oref (me-spec-cockpit-tests--section 'change "cb") content)))
+      (should-not (invisible-p (oref (me-spec-cockpit-tests--section 'change "ca") content)))
       (should-not (oref (me-spec-cockpit-tests--section 'feature "fa") hidden)))))
+
+(ert-deftest me-spec-cockpit-insert-unselected-window ()
+  "Drawn in a window that is not selected, the rows keep their order."
+  (me-spec-cockpit-tests--with-store store
+    (me-spec-cockpit-tests--populate store)
+    (with-temp-buffer
+      (save-window-excursion
+        (delete-other-windows)
+        (set-window-buffer (split-window) (current-buffer))
+        (me-spec-cockpit-tests--insert store)
+        (should (string-prefix-p "Cockpit" (buffer-string)))))))
 
 (ert-deftest me-spec-cockpit-review-marker ()
   "A question the supervisor decided is counted and marked for review."
@@ -196,9 +209,9 @@ fb has the state phase=stop with reason cap.  Each change has one open task."
       (let ((inhibit-read-only t))
         (me/spec-cockpit--insert store (list :matched t :features '("fr")) nil))
       (let ((text (buffer-string)))
-        (should (string-match-p "Q:2" text))
-        (should (string-match-p "^    Q2  Decided\\?  (review)$" text))
-        (should (string-match-p "^    Q1  Open\\?$" text))))))
+        (should (string-match-p "questions 2" text))
+        (should (string-match-p "^      Q2    Decided\\?  review$" text))
+        (should (string-match-p "^      Q1    Open\\?$" text))))))
 
 (ert-deftest me-spec-cockpit-visit ()
   "RET shows a question or a task item, or the file of a feature or change."
@@ -235,13 +248,13 @@ fb has the state phase=stop with reason cap.  Each change has one open task."
         (cl-letf (((symbol-function 'me/spec--show-file)
                    (lambda (&rest _) (setq called t))))
           (goto-char (point-min))
-          (re-search-forward "^  fb  ")
+          (re-search-forward "^  fb ")
           (should (string-match-p
                    "No goal.md for fb"
                    (cadr (should-error (me/spec-cockpit-visit)
                                        :type 'user-error))))
           (goto-char (point-min))
-          (re-search-forward "^  cc  ")
+          (re-search-forward "^  cc ")
           (should (string-match-p
                    "No tasks.md for cc"
                    (cadr (should-error (me/spec-cockpit-visit)

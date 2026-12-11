@@ -532,6 +532,24 @@ b2, c1 and c2, and the archived change 2026-01-01-old."
     (should (equal (me/spec--group (car all) nil) "f1"))
     (should (eq (me/spec--group (car all) t) (car all)))))
 
+(ert-deftest me-spec-candidates-owner ()
+  "The item with the ID whose owner the line names comes before all."
+  (let ((items (list (list :id "D9" :owner "f1" :title "One")
+                     (list :id "D9" :owner "f2" :title "Two")
+                     (list :id "D1" :owner "f2" :title "Other"))))
+    (should (equal (mapcar #'substring-no-properties
+                           (me/spec--candidates items "D9" "f2"))
+                   '("D9  f2  Two" "D9  f1  One" "D1  f2  Other")))))
+
+(ert-deftest me-spec-owner-at-point ()
+  "A feature or change named on the line is found as a whole word."
+  (with-temp-buffer
+    (insert "A D9 da feature emacs-openspec-deliveries decidiu que")
+    (should (equal (me/spec--owner-at-point
+                    '("emacs-openspec" "emacs-openspec-deliveries" "other"))
+                   "emacs-openspec-deliveries"))
+    (should-not (me/spec--owner-at-point '("openspec-deliv" "other")))))
+
 (ert-deftest me-spec-lookup-needs-store ()
   "The lookup stops with the setting's name when the store is unset."
   (let ((me/spec-store nil))

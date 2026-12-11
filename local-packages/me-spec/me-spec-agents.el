@@ -63,7 +63,8 @@
 Each is a plist (:buffer BUFFER :name NAME :kind KIND :dir DIR :state
 STATE).  KIND is `claude' (a claude-code-ide terminal) or `shell' (an
 agent-shell buffer); DIR is the buffer's `default-directory'.  STATE is
-`waiting' or `finished' from `me/claude-attention-buffers', `busy' while
+`waiting' or `finished' from `me/claude-attention-buffers' (`waiting' too
+when an agent-shell turn waits for a permission), `busy' while
 an agent-shell turn runs, else `idle'."
   (let ((agents
          (append
@@ -79,11 +80,11 @@ an agent-shell turn runs, else `idle'."
           (mapcar (lambda (buffer)
                     (list :buffer buffer :name (buffer-name buffer) :kind 'shell
                           :dir (buffer-local-value 'default-directory buffer)
-                          :state (if (eq (with-current-buffer buffer
-                                           (ignore-errors (agent-shell-status)))
-                                         'busy)
-                                     'busy
-                                   'idle)))
+                          :state (pcase (with-current-buffer buffer
+                                          (ignore-errors (agent-shell-status)))
+                                   ('busy 'busy)
+                                   ('blocked 'waiting) ;. a permission or a question waits for the user
+                                   (_ 'idle))))
                   (me/spec-agents--shell-buffers)))))
     (seq-sort-by (lambda (agent) (me/spec-agents--rank (plist-get agent :state)))
                  #'< agents)))

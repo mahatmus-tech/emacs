@@ -12,13 +12,17 @@
 ;;; Commentary:
 
 ;; The second view of the me-spec package: a read-only buffer that shows
-;; where the OpenSpec work stands.  The "Features" section has one entry
-;; per feature with its supervisor status (running, or stopped and why),
-;; its round, and its open goal items, pending questions and deferred
-;; candidates.  The "Changes" section has one entry per active change with
+;; where the OpenSpec work stands, drawn like the dashboard and the board
+;; of me-dashboard (totals line, coloured headings, SVG progress bars).
+;; "Agents" lists the Claude sessions of this Emacs with their state
+;; (see me-spec-agents.el); "Deliveries" the changes with open Org tasks,
+;; nearest deadline first; "Features" one entry per feature with its
+;; supervisor status, round, open goal items, pending questions and folded
+;; deferred candidates; "Changes" one entry per change with open tasks,
 ;; its task progress, open tasks and the Org tasks whose OPENSPEC property
-;; names it (see me-spec-org.el).  The feature and changes of the
-;; current worktree and branch come first and expanded.
+;; names it (see me-spec-org.el); "Complete" the changes whose tasks are
+;; all done, folded.  The feature and changes of the current worktree and
+;; branch come first and expanded.
 ;;
 ;; `RET' on an entry shows its rendered source with the me-spec view.  The
 ;; package only reads the store; `g' reads it again.
@@ -200,162 +204,355 @@ The order inside each group is kept."
   (append (seq-filter (lambda (name) (member name all)) first)
           (seq-remove (lambda (name) (member name first)) all)))
 
-(defun me/spec-cockpit--insert-feature (name dir running hide)
-  "Insert the section of feature NAME, whose directory is DIR.
-RUNNING is the list of the features whose supervisor unit is active.
+;;; Drawing
+
+;; The look follows the dashboard and the board of me-dashboard: a bold
+;; title over a line of totals and a line of keys, section headings in the
+;; theme's function-name colour with their count, names in the keyword
+;; colour, IDs in the constant colour, and progress drawn as SVG bars that
+;; start at one column whatever the name's width.
+
+(defface me/spec-cockpit-heading
+  '((t :inherit font-lock-function-name-face :weight bold))
+  "Face of the section headings of the cockpit."
+  :group 'me-spec)
+
+(defface me/spec-cockpit-name
+  '((t :inherit font-lock-keyword-face :weight bold))
+  "Face of feature names and agent names in the cockpit."
+  :group 'me-spec)
+
+(defconst me/spec-cockpit-colors
+  '((done . "#6ac4a0") (ok . "#7cb8e8") (risk . "#f0b35a") (late . "#ef7a7a"))
+  "Bar colours by state: readable on light and dark themes.")
+
+(defconst me/spec-cockpit-bar-column 62
+  "Text column where every progress bar starts in a wide window.")
+
+(defvar-local me/spec-cockpit--column nil
+  "Bar column the cockpit buffer was last drawn with.")
+
+(defvar me/spec-cockpit--draw-width nil
+  "Width of the cockpit window during a redraw, measured once.")
+
+(defun me/spec-cockpit--width ()
+  "Return the characters per line of the cockpit's window, or 120.
+`window-max-chars-per-line' selects the window, which sets point to the
+window's point; `save-excursion' keeps the insertion point where it was,
+otherwise a redraw in a window that is not selected inserted every row
+at the top."
+  (or me/spec-cockpit--draw-width
+      (let ((window (get-buffer-window)))
+        (if window (save-excursion (window-max-chars-per-line window)) 120))))
+
+(defun me/spec-cockpit--bar-column ()
+  "Return the column of the bars: `me/spec-cockpit-bar-column', less if narrow.
+The bar and its count need 22 columns at the right."
+  (max 30 (min me/spec-cockpit-bar-column (- (me/spec-cockpit--width) 22))))
+
+(declare-function svg-create "svg" (width height &rest args))
+(declare-function svg-rectangle "svg" (svg x y width height &rest args))
+(declare-function svg-image "svg" (svg &rest props))
+(declare-function org-get-todo-face "org" (kwd))
+
+(defun me/spec-cockpit--face (text face)
+  "Return TEXT in FACE; `font-lock-face' too, for the section buffer."
+  (propertize text 'face face 'font-lock-face face))
+
+(defun me/spec-cockpit--align (column)
+  "Return a space displayed up to COLUMN."
+  (propertize " " 'display `(space :align-to ,column)))
+
+(defun me/spec-cockpit--bar (done total color)
+  "Return a 120 px bar of DONE out of TOTAL filled in COLOR.
+Without SVG support the bar is drawn with block characters."
+  (let ((fraction (if (> total 0) (/ (float done) total) 0.0)))
+    (if (not (image-type-available-p 'svg))
+        (let ((n (round (* 10 fraction))))
+          (concat (make-string n ?▰) (make-string (- 10 n) ?▱)))
+      (require 'svg)
+      (let ((svg (svg-create 120 10))
+            (track (if (eq (frame-parameter nil 'background-mode) 'dark) "#2a2a2a" "#e0e0e0")))
+        (svg-rectangle svg 0 0 120 10 :rx 5 :fill track)
+        (when (> fraction 0)
+          (svg-rectangle svg 0 0 (max (* fraction 120) 10) 10 :rx 5 :fill color))
+        (propertize " " 'display (svg-image svg :ascent 'center))))))
+
+(defun me/spec-cockpit--row (indent title face done total color &optional tail)
+  "Return a row: TITLE in FACE after INDENT spaces, then a bar and DONE/TOTAL.
+The bar of COLOR starts at `me/spec-cockpit-bar-column'; TAIL follows."
+  (concat (make-string indent ?\s)
+          (me/spec-cockpit--face
+           (truncate-string-to-width title (- (me/spec-cockpit--bar-column) indent 2) nil nil "…")
+           face)
+          (me/spec-cockpit--align (me/spec-cockpit--bar-column))
+          (me/spec-cockpit--bar done total color)
+          (format " %3d/%-3d" done total)
+          (if tail (concat "  " tail) "")))
+
+(defun me/spec-cockpit--fit (text indent)
+  "Return TEXT cut with an ellipsis to fit the window after INDENT columns."
+  (truncate-string-to-width text (- (me/spec-cockpit--width) indent 1) nil nil "…"))
+
+(defun me/spec-cockpit--heading (title count &optional note)
+  "Insert the heading of a section: TITLE, then COUNT and NOTE in shadow."
+  (magit-insert-heading
+    (concat (me/spec-cockpit--face title 'me/spec-cockpit-heading)
+            (me/spec-cockpit--face (format "  %d" count) 'shadow)
+            (if note (me/spec-cockpit--face (concat "  " note) 'shadow) ""))))
+
+(defun me/spec-cockpit--id (id)
+  "Return the item ID in the constant face, padded to five columns."
+  (me/spec-cockpit--face (format "%-5s" id) 'font-lock-constant-face))
+
+(defun me/spec-cockpit--org-title (title)
+  "Return the Org heading TITLE with its keyword in the keyword's face."
+  (if (and (string-match "\\`\\([A-Z]+\\) \\(.*\\)\\'" title)
+           (fboundp 'org-get-todo-face))
+      (concat (me/spec-cockpit--face (match-string 1 title)
+                                     (or (org-get-todo-face (match-string 1 title)) 'org-todo))
+              " " (match-string 2 title))
+    title))
+
+(defun me/spec-cockpit--days (time)
+  "Return \"MM-DD · Nd left\" or \"MM-DD · Nd late\" for TIME, and its face."
+  (let ((days (- (time-to-days time) (time-to-days nil))))
+    (cons (format "%s · %s" (format-time-string "%m-%d" time)
+                  (cond ((< days 0) (format "%dd late" (- days)))
+                        ((= days 0) "today")
+                        (t (format "%dd left" days))))
+          (cond ((< days 0) 'error) ((<= days 3) 'warning) (t 'shadow)))))
+
+;;; Sections
+
+(defun me/spec-cockpit--feature-data (name dir running)
+  "Return the plist of feature NAME read from DIR.
+RUNNING is the list of the features whose supervisor unit is active."
+  (let ((state (me/spec-cockpit--state dir)))
+    (list :name name
+          :goal (me/spec-cockpit--goal dir)
+          :pending (me/spec-cockpit--pending dir name)
+          :status (me/spec-cockpit--status state (member name running))
+          :round (cdr (assoc "round" state)))))
+
+(defun me/spec-cockpit--insert-feature (feature hide)
+  "Insert the section of FEATURE, a plist from `me/spec-cockpit--feature-data'.
 The section starts collapsed when HIDE is non-nil."
-  (let* ((state (me/spec-cockpit--state dir))
-         (goal (me/spec-cockpit--goal dir))
-         (pending (me/spec-cockpit--pending dir name))
-         (status (me/spec-cockpit--status state (member name running)))
-         (round (cdr (assoc "round" state))))
+  (let* ((name (plist-get feature :name))
+         (goal (plist-get feature :goal))
+         (pending (plist-get feature :pending))
+         (status (plist-get feature :status))
+         (round (plist-get feature :round)))
     (magit-insert-section (feature name hide)
       (magit-insert-heading
-        (concat "  " (propertize name 'face 'bold)
-                "  " (propertize status 'face
-                                 (cond ((equal status "running") 'success)
-                                       ((string-prefix-p "stopped" status) 'warning)
-                                       (t 'shadow)))
-                (format "  round %s  G:%d Q:%d"
-                        (if (member round '(nil "")) "-" round)
-                        (length (plist-get goal :open))
-                        (length pending))))
+        (concat "  " (me/spec-cockpit--face name 'me/spec-cockpit-name)
+                (me/spec-cockpit--align (me/spec-cockpit--bar-column))
+                (cond ((equal status "running")
+                       (me/spec-cockpit--face "▶ running" 'success))
+                      ((string-prefix-p "stopped" status)
+                       (me/spec-cockpit--face (concat "■ " status) 'warning))
+                      (t (me/spec-cockpit--face status 'shadow)))
+                (me/spec-cockpit--face
+                 (format "  round %s · goals %d · questions %d"
+                         (if (member round '(nil "")) "-" round)
+                         (length (plist-get goal :open))
+                         (length pending))
+                 'shadow)))
       (dolist (item (plist-get goal :open))
         (magit-insert-section (goal (cons name (plist-get item :id)))
-          (insert (format "    %s  %s\n"
-                          (plist-get item :id) (plist-get item :title)))))
+          (insert "      " (me/spec-cockpit--id (plist-get item :id)) " "
+                  (me/spec-cockpit--fit (plist-get item :title) 12) "\n")))
       (dolist (item pending)
         (magit-insert-section (question item)
-          (insert (format "    %s  %s" (plist-get item :id) (plist-get item :title))
+          (insert "      " (me/spec-cockpit--id (plist-get item :id)) " "
+                  (me/spec-cockpit--fit (plist-get item :title) 20)
                   (if (plist-get item :review) ;. decided by the supervisor, not yet reviewed by the user
-                      (propertize "  (review)" 'face 'warning)
+                      (me/spec-cockpit--face "  review" 'warning)
                     "")
                   "\n")))
-      (dolist (item (plist-get goal :deferred))
-        (magit-insert-section (deferred (cons name (plist-get item :id)))
-          (insert (propertize (format "    %s  %s\n"
-                                      (plist-get item :id)
-                                      (plist-get item :title))
-                              'face 'shadow)))))))
+      (when-let* ((deferred (plist-get goal :deferred)))
+        (magit-insert-section (deferred-list name t) ;. folded: candidates wait for a propose text, not for today
+          (magit-insert-heading
+            (me/spec-cockpit--face (format "      deferred  %d" (length deferred)) 'shadow))
+          (dolist (item deferred)
+            (magit-insert-section (deferred (cons name (plist-get item :id)))
+              (insert "        " (me/spec-cockpit--face
+                                  (me/spec-cockpit--fit
+                                   (format "%-5s %s" (plist-get item :id) (plist-get item :title))
+                                   8)
+                                  'shadow)
+                      "\n"))))))))
 
-(defun me/spec-cockpit--insert-change (name dir hide &optional org-tasks)
-  "Insert the section of change NAME, whose directory is DIR.
+(defun me/spec-cockpit--insert-change (name tasks hide &optional org-tasks)
+  "Insert the section of change NAME with TASKS from `me/spec-cockpit--tasks'.
 The section starts collapsed when HIDE is non-nil.  ORG-TASKS is the
 list of (TITLE . MARKER) of the Org headings linked to the change."
-  (let ((tasks (me/spec-cockpit--tasks dir name)))
+  (let* ((done (plist-get tasks :done))
+         (total (plist-get tasks :total))
+         (complete (and (> total 0) (= done total))))
     (magit-insert-section (change name hide)
       (magit-insert-heading
-        (format "  %s  %d/%d tasks" (propertize name 'face 'bold)
-                (plist-get tasks :done) (plist-get tasks :total)))
+        (me/spec-cockpit--row 2 name (if complete 'shadow 'default) done total
+                              (alist-get (if complete 'done 'ok) me/spec-cockpit-colors)))
       (dolist (item (plist-get tasks :open))
-        (magit-insert-section (task item)
-          (insert (format "    %s  %s\n" (plist-get item :id)
-                          (string-remove-prefix "[ ] "
-                                                (plist-get item :title))))))
+        (let ((title (me/spec-cockpit--fit (string-remove-prefix "[ ] " (plist-get item :title)) 12)))
+          (magit-insert-section (task item)
+            (insert "      " (me/spec-cockpit--id (plist-get item :id)) " "
+                    (if (string-prefix-p "(user) " title) ;. waits for the user, not for an agent
+                        (concat (me/spec-cockpit--face "you" 'warning) " "
+                                (substring title 7))
+                      title)
+                    "\n"))))
       (dolist (task org-tasks)
         (magit-insert-section (orgtask (cdr task))
-          (insert (propertize "    org  " 'face 'shadow) (car task) "\n"))))))
+          (insert "      " (me/spec-cockpit--face "org  " 'shadow) " "
+                  (me/spec-cockpit--org-title (car task)) "\n"))))))
 
 (defun me/spec-cockpit--insert-delivery (delivery)
   "Insert the section of DELIVERY, a plist from `me/spec-org-deliveries'.
 The heading shows the change, its task progress and its nearest due
-date, in the warning face when that date has passed; the body lists the
+date, in the error face when that date has passed; the body lists the
 open linked Org tasks with their dates."
-  (let* ((progress (plist-get delivery :progress))
+  (let* ((progress (or (plist-get delivery :progress) '(0 . 0)))
          (due (plist-get delivery :due))
-         (late (and due (time-less-p due (current-time)))))
+         (days (and due (me/spec-cockpit--days due))))
     (magit-insert-section (delivery (plist-get delivery :change))
       (magit-insert-heading
-        (format "  %s  %s  %s" (propertize (plist-get delivery :change) 'face 'bold)
-                (if progress (format "%d/%d tasks" (car progress) (cdr progress))
-                  "no tasks")
-                (if due
-                    (propertize (format-time-string "due %F" due)
-                                'face (if late 'warning 'shadow))
-                  (propertize "no date" 'face 'shadow))))
+        (me/spec-cockpit--row 2 (plist-get delivery :change) 'default
+                              (car progress) (cdr progress)
+                              (alist-get (cond ((and (> (cdr progress) 0) (= (car progress) (cdr progress))) 'done)
+                                               ((eq (cdr days) 'error) 'late)
+                                               ((eq (cdr days) 'warning) 'risk)
+                                               (t 'ok))
+                                         me/spec-cockpit-colors)
+                              (if days (me/spec-cockpit--face (car days) (cdr days))
+                                (me/spec-cockpit--face "no date" 'shadow))))
       (dolist (task (plist-get delivery :tasks))
         (magit-insert-section (orgtask (plist-get task :marker))
-          (insert "    " (plist-get task :title)
+          (insert "      " (me/spec-cockpit--org-title (plist-get task :title))
                   (if-let* ((d (plist-get task :due)))
-                      (propertize (format-time-string "  %F" d) 'face 'shadow)
+                      (concat (me/spec-cockpit--align (me/spec-cockpit--bar-column))
+                              (me/spec-cockpit--face (format-time-string "%m-%d" d) 'shadow))
                     "")
                   "\n"))))))
+
+(defun me/spec-cockpit--insert-agent (agent)
+  "Insert the row of AGENT, a plist from `me/spec-agents'."
+  (let ((state (plist-get agent :state)))
+    (magit-insert-section (agent (plist-get agent :buffer))
+      (insert "  "
+              (pcase state
+                ('waiting (me/spec-cockpit--face "● waiting " 'warning))
+                ('finished (me/spec-cockpit--face "✓ finished" 'success))
+                ('busy (me/spec-cockpit--face "◐ busy    " 'font-lock-keyword-face))
+                (_ (me/spec-cockpit--face "○ idle    " 'shadow)))
+              "  " (me/spec-cockpit--face
+                    (truncate-string-to-width (plist-get agent :name) (- (me/spec-cockpit--bar-column) 16) nil nil "…")
+                    'bold)
+              (me/spec-cockpit--align (me/spec-cockpit--bar-column))
+              (me/spec-cockpit--face (abbreviate-file-name (plist-get agent :dir)) 'shadow)
+              "\n"))))
 
 (defun me/spec-cockpit--insert (store scope running)
   "Insert the cockpit of the OpenSpec STORE in the current buffer.
 SCOPE is the plist `me/spec--scope' returns and RUNNING the list of the
 features whose supervisor unit is active.  The features and changes of
 SCOPE come first and expanded, the others follow collapsed; when SCOPE
-matched nothing every entry is collapsed."
-  (let* ((features-dir (expand-file-name "features" store))
+matched nothing every entry is collapsed.  A complete change outside
+SCOPE goes to the Complete section, folded."
+  (setq me/spec-cockpit--column (me/spec-cockpit--bar-column))
+  (let* ((me/spec-cockpit--draw-width (me/spec-cockpit--width))
+         (features-dir (expand-file-name "features" store))
          (changes-dir (expand-file-name "changes" store))
          (matched (plist-get scope :matched))
          (hot-features (and matched (plist-get scope :features)))
          (hot-changes (and matched (plist-get scope :changes)))
-         (features (me/spec-cockpit--order
-                    hot-features
-                    (seq-remove (lambda (name) (string-prefix-p "_" name))
-                                (me/spec--subdirs features-dir))))
-         (changes (me/spec-cockpit--order
-                   hot-changes
-                   (seq-remove (lambda (name) (equal name "archive"))
-                               (me/spec--subdirs changes-dir))))
-         (linked (me/spec-org-linked)))
+         (features (mapcar (lambda (name)
+                             (me/spec-cockpit--feature-data
+                              name (expand-file-name name features-dir) running))
+                           (me/spec-cockpit--order
+                            hot-features
+                            (seq-remove (lambda (name) (string-prefix-p "_" name))
+                                        (me/spec--subdirs features-dir)))))
+         (changes (mapcar (lambda (name)
+                            (cons name (me/spec-cockpit--tasks
+                                        (expand-file-name name changes-dir) name)))
+                          (me/spec-cockpit--order
+                           hot-changes
+                           (seq-remove (lambda (name) (equal name "archive"))
+                                       (me/spec--subdirs changes-dir)))))
+         (complete-p (lambda (change)
+                       (let ((tasks (cdr change)))
+                         (and (not (member (car change) hot-changes))
+                              (> (plist-get tasks :total) 0)
+                              (= (plist-get tasks :done) (plist-get tasks :total))))))
+         (open (seq-remove complete-p changes))
+         (complete (seq-filter complete-p changes))
+         (linked (me/spec-org-linked))
+         (agents (me/spec-agents))
+         (all (me/spec-org-deliveries))
+         (deliveries (seq-filter (lambda (delivery)
+                                   (or (null me/spec-cockpit--sprint-end)
+                                       (and (plist-get delivery :due)
+                                            (not (time-less-p me/spec-cockpit--sprint-end
+                                                              (plist-get delivery :due))))))
+                                 all))
+         (late (seq-count (lambda (delivery)
+                            (and (plist-get delivery :due)
+                                 (time-less-p (plist-get delivery :due) nil)))
+                          deliveries))
+         (questions (apply #'+ (mapcar (lambda (f) (length (plist-get f :pending))) features))))
     (magit-insert-section (cockpit)
-      (insert (propertize "OpenSpec cockpit" 'face 'bold) "\n"
-              (propertize
-               (format "%s  %s  RET open · g refresh · s sprint · t task · a apply · w worktree · TAB fold · q quit\n"
-                       store (format-time-string "%H:%M"))
-               'face 'shadow)
+      (insert (me/spec-cockpit--face "Cockpit" 'bold) "  "
+              (me/spec-cockpit--face (format-time-string "%Y-%m-%d %H:%M") 'shadow)
+              "   " (me/spec-cockpit--face (abbreviate-file-name store) 'shadow) "\n"
+              (me/spec-cockpit--face
+               (format "agents %d · waiting %d · deliveries %d · late %d · questions %d · changes open %d · complete %d\n"
+                       (length agents)
+                       (seq-count (lambda (agent) (eq (plist-get agent :state) 'waiting)) agents)
+                       (length deliveries) late questions (length open) (length complete))
+               'shadow)
+              (me/spec-cockpit--face
+               "RET open · g refresh · s sprint · t task · a apply · w worktree · TAB fold · q quit\n"
+               'shadow)
               "\n")
-      (when-let* ((agents (me/spec-agents)))
+      (when agents
         (magit-insert-section (agents nil nil)
-          (magit-insert-heading "Agents")
-          (dolist (agent agents)
-            (let ((state (plist-get agent :state)))
-              (magit-insert-section (agent (plist-get agent :buffer))
-                (insert "  " (propertize (plist-get agent :name) 'face 'bold) "  "
-                        (propertize (symbol-name state) 'face
-                                    (pcase state ('waiting 'warning) ('finished 'success)
-                                           (_ 'shadow)))
-                        "  " (abbreviate-file-name (plist-get agent :dir)) "\n")))))
+          (me/spec-cockpit--heading "Agents" (length agents))
+          (mapc #'me/spec-cockpit--insert-agent agents))
         (insert "\n"))
-      (when-let* ((all (me/spec-org-deliveries))
-                  (deliveries
-                   (or (seq-filter (lambda (delivery)
-                                     (or (null me/spec-cockpit--sprint-end)
-                                         (and (plist-get delivery :due)
-                                              (not (time-less-p me/spec-cockpit--sprint-end
-                                                                (plist-get delivery :due))))))
-                                   all)
-                       (and me/spec-cockpit--sprint-end :empty))))
-        (when (eq deliveries :empty) (setq deliveries nil))
+      (when (or deliveries (and all me/spec-cockpit--sprint-end))
         (magit-insert-section (deliveries nil nil)
-          (magit-insert-heading
-            (if me/spec-cockpit--sprint-end
-                (concat "Deliveries until "
-                        (format-time-string "%F" me/spec-cockpit--sprint-end)
-                        (propertize "  (s: all)" 'face 'shadow))
-              "Deliveries"))
-          (dolist (delivery deliveries)
-            (me/spec-cockpit--insert-delivery delivery))
+          (me/spec-cockpit--heading
+           (if me/spec-cockpit--sprint-end
+               (concat "Deliveries until " (format-time-string "%F" me/spec-cockpit--sprint-end))
+             "Deliveries")
+           (length deliveries)
+           (and me/spec-cockpit--sprint-end "s: all"))
+          (mapc #'me/spec-cockpit--insert-delivery deliveries)
           (unless deliveries ;. an empty window keeps its heading, so s still shows how to leave it
-            (insert (propertize "    nothing due in this window\n" 'face 'shadow))))
+            (insert (me/spec-cockpit--face "    nothing due in this window\n" 'shadow))))
         (insert "\n"))
       (magit-insert-section (features nil nil)
-        (magit-insert-heading "Features")
-        (dolist (name features)
+        (me/spec-cockpit--heading "Features" (length features)
+                                  (and (> questions 0) (format "%d questions" questions)))
+        (dolist (feature features)
           (me/spec-cockpit--insert-feature
-           name (expand-file-name name features-dir) running
-           (not (member name hot-features)))))
+           feature (not (member (plist-get feature :name) hot-features)))))
       (insert "\n")
       (magit-insert-section (changes nil nil)
-        (magit-insert-heading "Changes")
-        (dolist (name changes)
-          (me/spec-cockpit--insert-change
-           name (expand-file-name name changes-dir)
-           (not (member name hot-changes))
-           (cdr (assoc name linked))))))))
+        (me/spec-cockpit--heading "Changes" (length open))
+        (pcase-dolist (`(,name . ,tasks) open)
+          (me/spec-cockpit--insert-change name tasks (not (member name hot-changes))
+                                          (cdr (assoc name linked)))))
+      (when complete
+        (insert "\n")
+        (magit-insert-section (complete nil t)
+          (me/spec-cockpit--heading "Complete" (length complete) "ready to archive")
+          (pcase-dolist (`(,name . ,tasks) complete)
+            (me/spec-cockpit--insert-change name tasks t (cdr (assoc name linked))))))))
+  (let ((magit-section-cache-visibility nil)) ;. [fix]: magit-section only records HIDE; the folds are drawn by a show pass from the root, which magit-mode runs after its own refresh
+    (magit-section-show magit-root-section)))
 
 (defun me/spec-cockpit-refresh ()
   "Read the OpenSpec store again and redraw the cockpit.
@@ -392,7 +589,7 @@ whose tasks all moved to tasks.done.md) signal a `user-error'."
        (me/spec-org-goto value))
       ('agent
        (pop-to-buffer value))
-      ((or 'feature 'goal 'deferred)
+      ((or 'feature 'goal 'deferred 'deferred-list)
        (let* ((name (if (consp value) (car value) value))
               (file (expand-file-name (format "features/%s/goal.md" name)
                                       store)))
@@ -523,7 +720,21 @@ t creates the Org task of the change at point, a types
 session (`me/spec-cockpit-apply'), w opens the change in its own git
 worktree, tab and Claude session (`me/spec-cockpit-worktree') and q
 quits the window.
-The buffer never writes to the store; t writes only the Org task file.")
+The buffer never writes to the store; t writes only the Org task file.
+It is drawn again when its window gets wider or narrower, so the bars
+keep fitting (`me/spec-cockpit--refit')."
+  (add-hook 'window-size-change-functions #'me/spec-cockpit--refit nil t))
+
+(defun me/spec-cockpit--refit (window)
+  "Draw the cockpit in WINDOW again when its bar column changed.
+The redraw runs from a timer, outside the redisplay that runs this hook."
+  (run-at-time 0 nil
+               (lambda ()
+                 (when (window-live-p window)
+                   (with-selected-window window ;. so point, and the line kept, is the window's
+                     (when (and (derived-mode-p 'me/spec-cockpit-mode)
+                                (not (eql me/spec-cockpit--column (me/spec-cockpit--bar-column))))
+                       (me/spec-cockpit-refresh)))))))
 
 ;;;###autoload
 (defun me/spec-cockpit ()
