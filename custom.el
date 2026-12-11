@@ -696,6 +696,29 @@ the caller is a hook that must not disturb the Claude session."
     (error (message "me/claude-attention: %S" err)))
   nil)
 
+(defvar-local me/agent-shell-mcp-session-id nil ;> the claude-code-ide MCP session this agent-shell buffer registered, unregistered when the buffer dies
+  "Id under which this agent-shell buffer is registered in the emacs-tools server.")
+
+(defun me/agent-shell-emacs-tools-url () ;> URL of claude-code-ide's emacs-tools MCP server for the agent-shell buffer at hand; called by agent-shell when a session starts
+  "Register the current agent-shell buffer with the emacs-tools MCP server.
+Return the server URL for that registration, or nil when the server
+cannot run.  The tools (xref, imenu, tree-sitter, project info) answer
+for the project of the buffer's `default-directory'.  The registration
+is reused while the buffer lives and dropped when it is killed."
+  (require 'claude-code-ide) ;. its :config starts the emacs-tools setup that enables the server
+  (when-let* ((port (claude-code-ide-mcp-server-ensure-server)))
+    (unless me/agent-shell-mcp-session-id
+      (setq me/agent-shell-mcp-session-id
+            (format "agent-shell-%x" (random most-positive-fixnum)))
+      (claude-code-ide-mcp-server-register-session
+       me/agent-shell-mcp-session-id
+       (claude-code-ide--get-working-directory) (current-buffer))
+      (add-hook 'kill-buffer-hook
+                (lambda () (claude-code-ide-mcp-server-unregister-session
+                            me/agent-shell-mcp-session-id))
+                nil t))
+    (format "http://localhost:%d/mcp/%s" port me/agent-shell-mcp-session-id)))
+
 (defun me/claude-attention-tab-name (name _tab i) ;> `tab-bar-tab-name-format-functions' entry: a mark before the name of a tab that holds a waiting or finished Claude session
   "Return NAME of tab number I with the mark of a Claude session that needs you.
 The mark is a dot for a waiting session and a check for a finished one;
