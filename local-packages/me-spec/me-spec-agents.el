@@ -44,7 +44,8 @@
 (declare-function agent-shell-status "agent-shell" ())
 (declare-function agent-shell-insert "agent-shell" (&rest args)) ;. keyword arguments
 (declare-function agent-shell--state "agent-shell" ())
-(declare-function agent-shell-resume-session "agent-shell" (session-id))
+(declare-function agent-shell--start "agent-shell" (&rest args)) ;. keyword arguments
+(declare-function agent-shell-anthropic-make-claude-code-config "agent-shell-anthropic" ())
 
 (defun me/spec-agents--context ()
   "Return (USED . SIZE) context tokens of the agent-shell buffer at hand, or nil.
@@ -260,9 +261,14 @@ with their date and title or first prompt."
                         '(metadata (display-sort-function . identity))
                       (complete-with-action action alist string predicate)))
                   nil t)))
-    (require 'agent-shell)
+    (require 'agent-shell-anthropic)
     (let ((default-directory (file-name-as-directory (expand-file-name dir))))
-      (agent-shell-resume-session (cdr (assoc choice alist))))))
+      ;; What `agent-shell-resume-session' does, with the Claude config of
+      ;; C-c K: that command asks which agent when none is preferred.
+      (agent-shell--start :config (agent-shell-anthropic-make-claude-code-config)
+                          :session-id (cdr (assoc choice alist))
+                          :new-session t
+                          :cwd default-directory))))
 
 ;;; Embark: actions on an ID in any buffer
 
