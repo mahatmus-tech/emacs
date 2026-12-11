@@ -881,7 +881,7 @@
          ("C-c n S" . me/spec-org-link-change) ;. add a change to the task's OPENSPEC property
          ("C-c n p" . me/spec-org-propose)) ;. start a change from the task: types /openspec-propose into a Claude session you pick, not submitted
   :config
-  (add-hook 'org-agenda-finalize-hook #'me/spec-org-agenda-annotate)) ;. linked tasks end with "[spec DONE/TOTAL]" in every agenda view
+  (add-hook 'org-agenda-finalize-hook #'me/spec-org-agenda-annotate 90)) ;. linked tasks end with "[spec DONE/TOTAL]" in every agenda view; depth 90 runs it after org-modern-agenda, which styles tags only at the end of a line
 
 (use-package org-super-agenda ;> grouped agenda: section headers from category, tag and outline path
   :after org
