@@ -303,7 +303,7 @@ matched nothing every entry is collapsed."
     (magit-insert-section (cockpit)
       (insert (propertize "OpenSpec cockpit" 'face 'bold) "\n"
               (propertize
-               (format "%s  %s  RET open · g refresh · s sprint · t task · TAB fold · q quit\n"
+               (format "%s  %s  RET open · g refresh · s sprint · t task · a apply · TAB fold · q quit\n"
                        store (format-time-string "%H:%M"))
                'face 'shadow)
               "\n")
@@ -439,15 +439,38 @@ it instead.  Elsewhere signal a `user-error'."
     (define-key map "g" #'me/spec-cockpit-refresh)
     (define-key map "s" #'me/spec-cockpit-sprint)
     (define-key map "t" #'me/spec-cockpit-create-task)
+    (define-key map "a" #'me/spec-cockpit-apply)
     (define-key map "q" #'quit-window)
     map)
   "Keymap of `me/spec-cockpit-mode'.")
+
+(defun me/spec-cockpit-apply ()
+  "Type /openspec-apply-change for the change or task at point into a session.
+On a task, the text names that task alone.  The session is read with
+`me/spec-agents--choose'; nothing is submitted."
+  (interactive)
+  (let* ((section (magit-current-section))
+         (task (and (eq (oref section type) 'task) (oref section value)))
+         (change-section (if task (oref section parent) section))
+         (change (and (memq (oref change-section type) '(change delivery))
+                      (oref change-section value))))
+    (unless change
+      (user-error "Not on a change or one of its tasks"))
+    (me/spec-agents-send
+     (me/spec-agents--choose "Apply in session: ")
+     (if task
+         (format "/openspec-apply-change %s (só a task %s: %s)" change
+                 (plist-get task :id)
+                 (string-remove-prefix "[ ] " (plist-get task :title)))
+       (format "/openspec-apply-change %s" change)))))
 
 (define-derived-mode me/spec-cockpit-mode magit-section-mode "Cockpit"
   "Major mode of the OpenSpec cockpit buffer.
 TAB folds the section at point, RET shows its source, g reads the store
 again, s limits Deliveries to a sprint window (`me/spec-cockpit-sprint'),
-t creates the Org task of the change at point and q quits the window.
+t creates the Org task of the change at point, a types
+/openspec-apply-change for the change or task at point into a Claude
+session (`me/spec-cockpit-apply') and q quits the window.
 The buffer never writes to the store; t writes only the Org task file.")
 
 ;;;###autoload

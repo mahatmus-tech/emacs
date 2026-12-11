@@ -867,6 +867,11 @@
   :load-path "local-packages/me-spec" ;. the package directory, not the file
   :bind ("C-c O" . me/spec-cockpit)) ;. C-c o is the project workspace; O is free
 
+(use-package me-spec-agents ;> Claude sessions of this Emacs: the cockpit's Agents list, and a comment on the line, region or diff hunk at point sent to one (C-c m)
+  :straight nil ;. fourth file of the local package me-spec
+  :load-path "local-packages/me-spec" ;. the package directory, not the file
+  :bind ("C-c m" . me/spec-agents-comment)) ;. m for message; typed into the session you pick, not submitted, so you add context and press RET
+
 (use-package me-spec-org ;> Org tasks tied to OpenSpec changes: openspec: links, the OPENSPEC property (C-c n s / C-c n S), tasks listed in the cockpit
   :straight nil ;. third file of the local package me-spec
   :load-path "local-packages/me-spec" ;. the package directory, not the file

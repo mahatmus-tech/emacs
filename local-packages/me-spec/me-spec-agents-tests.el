@@ -118,5 +118,81 @@ it is what `agent-shell-status' returns there."
               (should (equal (buffer-name shown) "claude: d")))))
       (delete-directory me/spec-store t))))
 
+;;; Comment to an agent
+
+(ert-deftest me-spec-agents-choose-prefers-project ()
+  "A session whose directory holds the file comes first."
+  (me-spec-agents-tests--with-agents
+      '(("claude: x" claude "/tmp/x/" waiting)
+        ("claude: y" claude "/tmp/y/" nil))
+    (let (offered)
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (_prompt table &rest _)
+                   (setq offered (all-completions "" table))
+                   (car offered))))
+        (should (equal (plist-get (me/spec-agents--choose "P: " "/tmp/y/src/a.el") :name)
+                       "claude: y"))
+        (should (string-prefix-p "claude: y" (car offered)))))))
+
+(ert-deftest me-spec-agents-comment-file ()
+  "In a file buffer the comment carries the file and line, or the region's lines."
+  (let ((file (make-temp-file "me-spec-agents" nil ".el")) sent)
+    (unwind-protect
+        (with-current-buffer (find-file-noselect file)
+          (insert "one\ntwo\nthree\n")
+          (cl-letf (((symbol-function 'me/spec-agents--choose)
+                     (lambda (_prompt &optional hint) (list :hint hint)))
+                    ((symbol-function 'me/spec-agents-send)
+                     (lambda (agent text) (setq sent (cons agent text)))))
+            (goto-char (point-min)) (forward-line 1)
+            (me/spec-agents-comment "rename this")
+            (should (equal (cdr sent) (format "Em %s:2: rename this" file)))
+            (should (equal (plist-get (car sent) :hint) file))
+            (transient-mark-mode 1)
+            (set-mark (point-min)) (goto-char (point-max)) (forward-line -1)
+            (activate-mark)
+            (me/spec-agents-comment "all of it")
+            (should (equal (cdr sent) (format "Em %s:1-3: all of it" file))))
+          (set-buffer-modified-p nil)
+          (kill-buffer))
+      (delete-file file))))
+
+(ert-deftest me-spec-agents-comment-no-place ()
+  "Without a file or a diff hunk at point the command refuses."
+  (with-temp-buffer
+    (should-error (me/spec-agents-comment "x") :type 'user-error)))
+
+;;; Apply from the cockpit
+
+(ert-deftest me-spec-agents-cockpit-apply ()
+  "a on a change or one of its tasks types /openspec-apply-change."
+  (let ((me/spec-store (make-temp-file "me-spec-agents" t)) sent)
+    (unwind-protect
+        (progn
+          (make-directory (expand-file-name "changes/ca" me/spec-store) t)
+          (with-temp-file (expand-file-name "changes/ca/tasks.md" me/spec-store)
+            (insert "## 1. Todo\n\n- [ ] 1.1 Do it\n- [ ] 1.2 Then that\n"))
+          (cl-letf (((symbol-function 'me/spec-agents) (lambda () nil))
+                    ((symbol-function 'me/spec-org-deliveries) (lambda () nil))
+                    ((symbol-function 'me/spec-org-linked) (lambda () nil))
+                    ((symbol-function 'me/spec-agents--choose)
+                     (lambda (&rest _) (list :name "s")))
+                    ((symbol-function 'me/spec-agents-send)
+                     (lambda (_agent text) (setq sent text))))
+            (with-temp-buffer
+              (me/spec-cockpit-mode)
+              (let ((inhibit-read-only t))
+                (me/spec-cockpit--insert me/spec-store (list :matched nil) nil))
+              (goto-char (point-min))
+              (re-search-forward "^  ca ")
+              (me/spec-cockpit-apply)
+              (should (equal sent "/openspec-apply-change ca"))
+              (re-search-forward "^    1.2")
+              (me/spec-cockpit-apply)
+              (should (equal sent "/openspec-apply-change ca (só a task 1.2: Then that)"))
+              (goto-char (point-min))
+              (should-error (me/spec-cockpit-apply) :type 'user-error))))
+      (delete-directory me/spec-store t))))
+
 (provide 'me-spec-agents-tests)
 ;;; me-spec-agents-tests.el ends here
