@@ -45,11 +45,17 @@ afterwards."
              "### G1. One\n- Status: open\n\n"
              "### G2. Two\n- Status: met\n\n"
              "## Deferred\n\n"
-             "- DF1. Later thing. Source: Q2. Status: candidate\n"))
+             "- DF1. Later thing. Source: Q2. Status: candidate\n"
+             "- DF2. Drafted. Source: Q3. Status: propose drafted\n"
+             "- DF3. Queued. Source: Q4. Status: queued as 03-x.md\n"
+             "- DF4. Done. Source: Q5. Status: done 2026-12-11\n"
+             "- DF5. No status. Source: Q6\n"))
     (let ((goal (me/spec-cockpit--goal (expand-file-name "features/f1" store))))
       (should (equal (plist-get goal :open) '((:id "G1" :title "One"))))
       (should (equal (plist-get goal :deferred)
-                     '((:id "DF1" :title "Later thing")))))
+                     '((:id "DF1" :title "Later thing")
+                       (:id "DF2" :title "Drafted")
+                       (:id "DF5" :title "No status")))))
     (let ((goal (me/spec-cockpit--goal (expand-file-name "features/none" store))))
       (should-not (plist-get goal :open))
       (should-not (plist-get goal :deferred)))))
@@ -61,11 +67,15 @@ afterwards."
      store "features/f1/decisions.md"
      (concat "# Decisions\n\n"
              "## Q1. A?\n\n- Answer: yes\n\n"
-             "## Q2. B?\n\n- Answer: pending\n"))
+             "## Q2. B?\n\n- Answer: pending\n\n"
+             "## Q3. C?\n\n- Answer: decided by the supervisor, pending the user's review\n"
+             "- Decision: D3 (2026-12-11, supervisor): do C.\n"))
     (let ((items (me/spec-cockpit--pending
                   (expand-file-name "features/f1" store) "f1")))
       (should (equal (mapcar (lambda (item) (plist-get item :id)) items)
-                     '("Q2"))))
+                     '("Q2" "Q3")))
+      (should-not (plist-get (car items) :review))
+      (should (plist-get (cadr items) :review)))
     (should-not (me/spec-cockpit--pending
                  (expand-file-name "features/none" store) "none"))))
 
@@ -169,6 +179,24 @@ fb has the state phase=stop with reason cap.  Each change has one open task."
         (should (string-match-p "0/1 tasks" text)))
       (should (oref (me-spec-cockpit-tests--section 'feature "fb") hidden))
       (should-not (oref (me-spec-cockpit-tests--section 'feature "fa") hidden)))))
+
+(ert-deftest me-spec-cockpit-review-marker ()
+  "A question the supervisor decided is counted and marked for review."
+  (me-spec-cockpit-tests--with-store store
+    (me-spec-cockpit-tests--write
+     store "features/fr/decisions.md"
+     (concat "# Decisions\n\n"
+             "## Q1. Open?\n\n- Answer: pending\n\n"
+             "## Q2. Decided?\n\n- Answer: decided by the supervisor, pending the user's review\n"))
+    (me-spec-cockpit-tests--write store "features/fr/state" "phase=stop\nround=01\n")
+    (with-temp-buffer
+      (me/spec-cockpit-mode)
+      (let ((inhibit-read-only t))
+        (me/spec-cockpit--insert store (list :matched t :features '("fr")) nil))
+      (let ((text (buffer-string)))
+        (should (string-match-p "Q:2" text))
+        (should (string-match-p "^    Q2  Decided\\?  (review)$" text))
+        (should (string-match-p "^    Q1  Open\\?$" text))))))
 
 (ert-deftest me-spec-cockpit-visit ()
   "RET shows a question or a task item, or the file of a feature or change."

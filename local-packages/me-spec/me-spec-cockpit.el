@@ -56,8 +56,10 @@ without an equals sign are skipped.  Return nil when the file is missing."
   "Return (:open ITEMS :deferred ITEMS) read from goal.md of FEATURE-DIR.
 An open item is a \"### Gn. title\" block whose first \"- Status:\" line
 says open; a deferred item is a \"- DFn. text\" line, its title cut at
-\". Source:\".  Each item is a plist (:id ID :title TITLE).  A missing
-file gives nil for both."
+\". Source:\".  A deferred line is kept only while it waits for the
+user: its Status is candidate or propose drafted, or it has no Status.
+Each item is a plist (:id ID :title TITLE).  A missing file gives nil
+for both."
   (let ((file (expand-file-name "goal.md" feature-dir))
         open deferred)
     (when (file-readable-p file)
@@ -80,24 +82,36 @@ file gives nil for both."
         (while (me/spec--search-outside-fence "^- \\(DF[0-9]+\\)\\. \\(.*\\)$")
           (let* ((id (match-string-no-properties 1))
                  (text (string-trim (match-string-no-properties 2)))
-                 (cut (string-match "\\. Source:" text)))
-            (push (list :id id :title (if cut (substring text 0 cut) text))
-                  deferred)))))
+                 (cut (string-match "\\. Source:" text))
+                 (status (and (string-match "Status: *\\(.*\\)\\'" text)
+                              (match-string 1 text))))
+            (when (or (null status)
+                      (string-prefix-p "candidate" status)
+                      (string-prefix-p "propose drafted" status))
+              (push (list :id id :title (if cut (substring text 0 cut) text))
+                    deferred))))))
     (list :open (nreverse open) :deferred (nreverse deferred))))
 
 (defun me/spec-cockpit--pending (feature-dir feature)
-  "Return the pending question items of FEATURE, read from FEATURE-DIR.
-A question is pending when its block in decisions.md has the line
-\"- Answer: pending\".  Each item is a plist as described in the \"Parsing\"
-section of `me-spec'.  A missing file gives nil."
+  "Return the question items of FEATURE that wait for the user.
+They are read from decisions.md in FEATURE-DIR.  A question waits when
+its block has the line \"- Answer: pending\", or when the supervisor
+decided it and the user has not reviewed it (\"- Answer: decided by the
+supervisor\"); such an item carries :review t.  Each item is a plist as
+described in the \"Parsing\" section of `me-spec'.  A missing file gives
+nil."
   (let ((file (expand-file-name "decisions.md" feature-dir)))
     (when (file-readable-p file)
-      (seq-filter
-       (lambda (item)
-         (and (eq (plist-get item :kind) 'question)
-              (string-match-p "^- Answer: pending"
-                              (me/spec--item-markdown item))))
-       (me/spec--parse-decisions file feature)))))
+      (delq nil
+            (mapcar
+             (lambda (item)
+               (when (eq (plist-get item :kind) 'question)
+                 (let ((text (me/spec--item-markdown item)))
+                   (cond ((string-match-p "^- Answer: pending" text) item)
+                         ((string-match-p "^- Answer: decided by the supervisor"
+                                          text)
+                          (append item (list :review t)))))))
+             (me/spec--parse-decisions file feature))))))
 
 (defun me/spec-cockpit--tasks (change-dir change)
   "Return (:done N :total N :open ITEMS) for CHANGE, read from CHANGE-DIR.
@@ -202,8 +216,11 @@ The section starts collapsed when HIDE is non-nil."
                           (plist-get item :id) (plist-get item :title)))))
       (dolist (item pending)
         (magit-insert-section (question item)
-          (insert (format "    %s  %s\n"
-                          (plist-get item :id) (plist-get item :title)))))
+          (insert (format "    %s  %s" (plist-get item :id) (plist-get item :title))
+                  (if (plist-get item :review) ;. decided by the supervisor, not yet reviewed by the user
+                      (propertize "  (review)" 'face 'warning)
+                    "")
+                  "\n")))
       (dolist (item (plist-get goal :deferred))
         (magit-insert-section (deferred (cons name (plist-get item :id)))
           (insert (propertize (format "    %s  %s\n"
