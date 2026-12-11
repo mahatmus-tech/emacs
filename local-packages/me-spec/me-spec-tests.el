@@ -412,6 +412,51 @@ b2, c1 and c2, and the archived change 2026-01-01-old."
           (kill-buffer me/spec-buffer-name))
         (mapc #'kill-buffer (list main scratch))))))
 
+(ert-deftest me-spec-lookup-state-deletes-created-window ()
+  "Consult's reset deletes a window the preview created, and only that."
+  (let ((cand (propertize "D1  f  T" 'me-spec-item (list :id "D1")))
+        (main (generate-new-buffer " me-spec-main"))
+        (scratch (generate-new-buffer " me-spec-scratch"))
+        (view (get-buffer-create me/spec-buffer-name)))
+    (unwind-protect
+        (save-window-excursion
+          (delete-other-windows)
+          (switch-to-buffer main)
+          (should (= (length (window-list)) 1))
+          ;; The preview splits a window: the reset deletes it.
+          (let ((state (me/spec--lookup-state))
+                (shown nil))
+            (cl-letf (((symbol-function 'me/spec--show-item)
+                       (lambda (_item)
+                         (or shown
+                             (setq shown (let ((w (split-window)))
+                                           (set-window-buffer w view)
+                                           w))))))
+              (funcall state 'preview cand)
+              (should (= (length (window-list)) 2))
+              (funcall state 'preview cand) ; a later preview reuses it
+              (should (= (length (window-list)) 2))
+              (funcall state 'preview nil)
+              (should-not (window-live-p shown))
+              (should (= (length (window-list)) 1))
+              (should (eq (window-buffer (selected-window)) main))))
+          ;; The preview reuses an existing window: the reset keeps it.
+          (let* ((other (split-window))
+                 (state (me/spec--lookup-state)))
+            (set-window-buffer other scratch)
+            (cl-letf (((symbol-function 'me/spec--show-item)
+                       (lambda (_item)
+                         (set-window-buffer other view)
+                         other)))
+              (funcall state 'preview cand)
+              (should (eq (window-buffer other) view))
+              (funcall state 'preview nil)
+              (should (window-live-p other))
+              (should (= (length (window-list)) 2))
+              (should (eq (window-buffer other) scratch)))))
+      (mapc (lambda (b) (when (buffer-live-p b) (kill-buffer b)))
+            (list main scratch view)))))
+
 (ert-deftest me-spec-item-refresh ()
   "The shown text and link line follow the file when it changed after parsing."
   (me-spec-tests--with-file f
@@ -477,6 +522,28 @@ b2, c1 and c2, and the archived change 2026-01-01-old."
     (should (string-match-p "me/spec-store"
                             (cadr (should-error (me/spec-lookup)
                                                 :type 'user-error))))))
+
+(ert-deftest me-spec-lookup-debounce ()
+  "The lookup asks consult to wait 0.25 s before it renders a preview."
+  (let ((recorded nil)
+        (item (with-temp-buffer
+                (insert "x\n")
+                (me/spec--item "D1" 'decision "/tmp/x.md" "f" "T" 1 1))))
+    (cl-letf (((symbol-function 'me/spec--store) (lambda () "/tmp"))
+              ((symbol-function 'me/spec--context)
+               (lambda () (cons "/tmp/" "b")))
+              ((symbol-function 'me/spec--scope)
+               (lambda (&rest _) (list :features nil :changes nil :matched nil)))
+              ((symbol-function 'me/spec--items) (lambda (_scope) (list item)))
+              ((symbol-function 'consult--read)
+               (lambda (&rest args) (setq recorded args) nil)))
+      ;; `features' is not special in a lexical-binding file, so a plain
+      ;; `let' would not reach `require'; bind it dynamically.
+      (cl-progv '(features) (list (cons 'consult features))
+        (me/spec-lookup)))
+    (should recorded)
+    (should (equal (plist-get (cdr recorded) :preview-key)
+                   '(:debounce 0.25 any)))))
 
 (ert-deftest me-spec-artifact-owners ()
   "Owners come in-scope changes, in-scope features, other active, archived."

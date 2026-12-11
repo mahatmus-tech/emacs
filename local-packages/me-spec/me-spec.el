@@ -495,12 +495,14 @@ The function takes ACTION and CANDIDATE.  ACTION `preview' with a
 candidate shows that item; the first time it does, the function
 remembers the window the view took and the buffer that window showed
 before (unless it was already the view); an item gone from its file
-shows no window and records nothing.  ACTION `preview' with a nil
-candidate is consult's reset, sent before exit and on abort: it puts
-the remembered buffer back and forgets the record.  ACTION `return'
-with a candidate shows the chosen item, after the reset.  The record
-lives in the closure, so it never leaks into another lookup."
-  (let (window buffer)
+shows no window and records nothing.  A window the view had to create
+is remembered too.  ACTION `preview' with a nil candidate is consult's
+reset, sent before exit and on abort: it puts the remembered buffer
+back, deletes the window the preview created and forgets the record.
+ACTION `return' with a candidate shows the chosen item, after the
+reset.  The record lives in the closure, so it never leaks into
+another lookup."
+  (let (window buffer created)
     (lambda (action candidate)
       (cond
        ((and (eq action 'preview) candidate)
@@ -509,6 +511,9 @@ lives in the closure, so it never leaks into another lookup."
                (shown (me/spec--show-item
                        (get-text-property 0 'me-spec-item candidate)))
                (old (cdr (assq shown before))))
+          (when (and (window-live-p shown) (null created)
+                     (null (assq shown before)))
+            (setq created shown))
           (unless (or window (null old)
                       (equal (buffer-name old) me/spec-buffer-name))
             (setq window shown
@@ -516,8 +521,11 @@ lives in the closure, so it never leaks into another lookup."
        ((eq action 'preview)
         (when (and (window-live-p window) (buffer-live-p buffer))
           (set-window-buffer window buffer))
+        (when (and (window-live-p created) (window-deletable-p created))
+          (delete-window created))
         (setq window nil
-              buffer nil))
+              buffer nil
+              created nil))
        ((and (eq action 'return) candidate)
         (me/spec--show-item (get-text-property 0 'me-spec-item candidate)))))))
 
@@ -526,7 +534,8 @@ lives in the closure, so it never leaks into another lookup."
   "Show an OpenSpec decision, question or task chosen with a live preview.
 The candidates are the items of the feature and changes the current
 worktree and branch belong to, or of every change and feature when none
-matches.  The ID under point, such as D27, is the initial input."
+matches.  The ID under point, such as D27, is the initial input.  The
+preview appears once the selection rests for 0.25 seconds."
   (interactive)
   (me/spec--store)
   (require 'consult)
@@ -541,6 +550,7 @@ matches.  The ID under point, such as D27, is the initial input."
                    :initial id
                    :group #'me/spec--group
                    :state (me/spec--lookup-state)
+                   :preview-key '(:debounce 0.25 any)
                    :lookup #'consult--lookup-member
                    :require-match t
                    :sort nil)
