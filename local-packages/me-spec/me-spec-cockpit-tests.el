@@ -273,6 +273,35 @@ fb has the state phase=stop with reason cap.  Each change has one open task."
         (with-current-buffer buffer (set-buffer-modified-p nil))
         (kill-buffer buffer)))))
 
+(ert-deftest me-spec-cockpit-finished-and-supervisor ()
+  "A feature whose goal was met moves to Finished; r, h work on its lines."
+  (me-spec-cockpit-tests--with-store store
+    (me-spec-cockpit-tests--populate store)
+    (me-spec-cockpit-tests--write store "features/fd/state" "phase=stop\nround=01\nreason=goal-met\n")
+    (me-spec-cockpit-tests--write store "features/fd/handback.md" "# Hand-back\n")
+    (let (sent shown)
+      (cl-letf (((symbol-function 'me/spec-agents) (lambda () nil))
+                ((symbol-function 'me/spec-org-deliveries) (lambda () nil))
+                ((symbol-function 'me/spec-org-linked) (lambda () nil))
+                ((symbol-function 'me/spec-agents--choose) (lambda (&rest _) (list :name "s")))
+                ((symbol-function 'me/spec-agents-send) (lambda (_agent text) (setq sent text)))
+                ((symbol-function 'me/spec--show-file) (lambda (title _file) (setq shown title))))
+        (with-temp-buffer
+          (me-spec-cockpit-tests--insert store)
+          (let ((text (buffer-string)))
+            (should (string-match-p "^Features  2" text))
+            (should (string-match-p "^Finished  1  goal met" text)))
+          (goto-char (point-min))
+          (re-search-forward "^  fd ")
+          (me/spec-cockpit-supervise (me/spec-cockpit--feature-at-point))
+          (should (equal sent "/opsx-supervisor fd"))
+          (me/spec-cockpit-handback "fd")
+          (should (equal shown "fd/handback.md"))
+          (should-error (me/spec-cockpit-handback "fa") :type 'user-error)
+          (should-error (me/spec-cockpit-stop-supervisor "fd") :type 'user-error)
+          (goto-char (point-min))
+          (should-error (me/spec-cockpit--feature-at-point) :type 'user-error))))))
+
 (ert-deftest me-spec-cockpit-review-marker ()
   "A question the supervisor decided is counted and marked for review."
   (me-spec-cockpit-tests--with-store store

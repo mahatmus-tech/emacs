@@ -870,7 +870,12 @@
 (use-package me-spec-agents ;> Claude sessions of this Emacs: the cockpit's Agents list, and a comment on the line, region or diff hunk at point sent to one (C-c m)
   :straight nil ;. fourth file of the local package me-spec
   :load-path "local-packages/me-spec" ;. the package directory, not the file
-  :bind ("C-c m" . me/spec-agents-comment)) ;. m for message; typed into the session you pick, not submitted, so you add context and press RET
+  :commands (me/spec-embark-target me/spec-agents-resume) ;. autoload: Embark asks for the target before any me-spec key was pressed
+  :bind ("C-c m" . me/spec-agents-comment) ;. m for message; typed into the session you pick, not submitted, so you add context and press RET
+  :init
+  (with-eval-after-load 'embark ;. on D27, Q3 or 2.1 in any buffer, embark-act offers s show, e visit the source, m send to a session
+    (add-to-list 'embark-target-finders #'me/spec-embark-target) ;. first: an identifier finder would take "D27" as a plain symbol
+    (add-to-list 'embark-keymap-alist '(openspec-id . me/spec-embark-id-map))))
 
 (use-package me-spec-org ;> Org tasks tied to OpenSpec changes: openspec: links, the OPENSPEC property (C-c n s / C-c n S), tasks listed in the cockpit
   :straight nil ;. third file of the local package me-spec

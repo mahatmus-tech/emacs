@@ -24,11 +24,17 @@
 ;; `me/spec-agents-comment' sends a comment on the line or region at point,
 ;; in a file or in a Magit diff hunk, the way a review comment goes back to
 ;; the agent that wrote the code.
+;; `me/spec-agents-resume' reopens a past session of a directory in
+;; agent-shell, read from Claude Code's session store.  On an OpenSpec ID
+;; in any buffer, Embark offers to show, visit or send it to a session
+;; (`me/spec-embark-target', `me/spec-embark-id-map').
 ;; Both front ends are optional: without one, its sessions are not listed.
 
 ;;; Code:
 
 (require 'seq)
+(require 'map)
+(require 'me-spec)
 
 (defvar me/claude-attention-buffers)
 (defvar claude-code-ide-mcp--sessions)
@@ -37,6 +43,18 @@
 (declare-function agent-shell-buffers "agent-shell" ())
 (declare-function agent-shell-status "agent-shell" ())
 (declare-function agent-shell-insert "agent-shell" (&rest args)) ;. keyword arguments
+(declare-function agent-shell--state "agent-shell" ())
+(declare-function agent-shell-resume-session "agent-shell" (session-id))
+
+(defun me/spec-agents--context ()
+  "Return (USED . SIZE) context tokens of the agent-shell buffer at hand, or nil.
+agent-shell keeps them in the :usage of its state after each turn; that
+state has no public reader, so a change there yields nil, not an error."
+  (ignore-errors
+    (let* ((usage (map-elt (agent-shell--state) :usage))
+           (used (map-elt usage :context-used))
+           (size (map-elt usage :context-size)))
+      (and (natnump used) (natnump size) (> size 0) (cons used size)))))
 
 (defun me/spec-agents--claude-buffers ()
   "Return the live terminal buffers of the claude-code-ide sessions."
@@ -65,7 +83,8 @@ STATE).  KIND is `claude' (a claude-code-ide terminal) or `shell' (an
 agent-shell buffer); DIR is the buffer's `default-directory'.  STATE is
 `waiting' or `finished' from `me/claude-attention-buffers' (`waiting' too
 when an agent-shell turn waits for a permission), `busy' while
-an agent-shell turn runs, else `idle'."
+an agent-shell turn runs, else `idle'.  An agent-shell session also has
+:context (USED . SIZE), its context tokens, once a turn reported them."
   (let ((agents
          (append
           (mapcar (lambda (buffer)
@@ -80,6 +99,7 @@ an agent-shell turn runs, else `idle'."
           (mapcar (lambda (buffer)
                     (list :buffer buffer :name (buffer-name buffer) :kind 'shell
                           :dir (buffer-local-value 'default-directory buffer)
+                          :context (with-current-buffer buffer (me/spec-agents--context))
                           :state (pcase (with-current-buffer buffer
                                           (ignore-errors (agent-shell-status)))
                                    ('busy 'busy)
@@ -167,6 +187,112 @@ directory first, and show it; nothing is submitted."
      (me/spec-agents--choose "Comment to session: " (car place))
      (format "Em %s:%s: %s" (car place) (cdr place)
              (replace-regexp-in-string "\n" " " comment)))))
+
+;;; Past sessions
+
+(defun me/spec-agents--sessions-dir (dir)
+  "Return the directory where Claude Code keeps the sessions of DIR.
+Claude Code names it after DIR with every character that is not a letter
+or a digit turned into a hyphen."
+  (expand-file-name
+   (replace-regexp-in-string "[^[:alnum:]]" "-" (directory-file-name (expand-file-name dir)))
+   "~/.claude/projects/"))
+
+(defun me/spec-agents--session-title (file)
+  "Return the title of the session FILE: its AI title, else its first prompt.
+The AI title is the last one in the file; the first prompt is read from
+its first 256 KB."
+  (let ((title (with-temp-buffer
+                 (call-process "sh" nil t nil "-c" ;. grep reads a session of many MB fast; only the newest title counts
+                               "grep -h '^{\"type\":\"ai-title\"' \"$1\" | tail -n 1" "sh" file)
+                 (alist-get 'aiTitle (ignore-errors (json-parse-string (string-trim (buffer-string))
+                                                                       :object-type 'alist)))))
+        prompt)
+    (unless title
+      (with-temp-buffer
+        (insert-file-contents file nil 0 262144)
+        (goto-char (point-min))
+        (while (and (not prompt) (not (eobp)))
+          (let ((entry (ignore-errors
+                         (json-parse-string (buffer-substring (point) (line-end-position))
+                                            :object-type 'alist))))
+            (when (equal (alist-get 'type entry) "user")
+              (let ((content (alist-get 'content (alist-get 'message entry))))
+                (when (and (stringp content) (not (string-prefix-p "<" content))) ;. command and caveat blocks, not a prompt
+                  (setq prompt content)))))
+          (forward-line 1))))
+    (string-trim (replace-regexp-in-string "[\n\t ]+" " " (or title prompt "(no prompt)")))))
+
+(defun me/spec-agents--sessions (dir &optional limit)
+  "Return the past Claude sessions of DIR, newest first, at most LIMIT (30).
+Each is (ID TITLE TIME)."
+  (let* ((files (ignore-errors
+                  (directory-files (me/spec-agents--sessions-dir dir) t "\\.jsonl\\'")))
+         (files (seq-take (seq-sort-by (lambda (f) (file-attribute-modification-time
+                                                    (file-attributes f)))
+                                       (lambda (a b) (time-less-p b a))
+                                       files)
+                          (or limit 30))))
+    (mapcar (lambda (file)
+              (list (file-name-base file) (me/spec-agents--session-title file)
+                    (file-attribute-modification-time (file-attributes file))))
+            files)))
+
+(declare-function project-prompt-project-dir "project" (&optional prompt))
+
+;;;###autoload
+(defun me/spec-agents-resume (dir)
+  "Resume a past Claude session of DIR in a new agent-shell buffer.
+The sessions are read from Claude Code's own store, newest first, shown
+with their date and title or first prompt."
+  (interactive (list (project-prompt-project-dir)))
+  (let* ((sessions (or (me/spec-agents--sessions dir)
+                       (user-error "No past Claude session in %s" (abbreviate-file-name dir))))
+         (alist (mapcar (lambda (session)
+                          (cons (format "%s  %s" (format-time-string "%m-%d %H:%M" (nth 2 session))
+                                        (truncate-string-to-width (nth 1 session) 100 nil nil "…"))
+                                (car session)))
+                        sessions))
+         (choice (completing-read
+                  "Resume session: "
+                  (lambda (string predicate action)
+                    (if (eq action 'metadata)
+                        '(metadata (display-sort-function . identity))
+                      (complete-with-action action alist string predicate)))
+                  nil t)))
+    (require 'agent-shell)
+    (let ((default-directory (file-name-as-directory (expand-file-name dir))))
+      (agent-shell-resume-session (cdr (assoc choice alist))))))
+
+;;; Embark: actions on an ID in any buffer
+
+;;;###autoload
+(defun me/spec-send-id (id)
+  "Type a reference to the OpenSpec item with ID into a session you pick.
+The text names the item, its owner and its source line, ready for your
+question; nothing is submitted."
+  (interactive (list (or (me/spec--id-at-point) (read-string "OpenSpec ID: "))))
+  (let ((item (me/spec--read-item id)))
+    (me/spec-agents-send
+     (me/spec-agents--choose "Send to session: " (plist-get item :source))
+     (format "Sobre a %s de %s (%s:%d): " (plist-get item :id) (plist-get item :owner)
+             (abbreviate-file-name (plist-get item :source)) (plist-get item :line)))))
+
+(defvar-keymap me/spec-embark-id-map
+  :doc "Embark actions on an OpenSpec ID such as D27, Q3 or 2.1."
+  "RET" #'me/spec-show-id
+  "s" #'me/spec-show-id
+  "e" #'me/spec-visit-id
+  "m" #'me/spec-send-id)
+
+;;;###autoload
+(defun me/spec-embark-target ()
+  "Return (openspec-id . ID) for the OpenSpec ID at point, for Embark.
+In a programming mode only a Qn or Dn ID counts: N.M there is more often
+a number than a task."
+  (when-let* ((id (me/spec--id-at-point)))
+    (unless (and (derived-mode-p 'prog-mode) (not (string-match-p "\\`[QD]" id)))
+      (cons 'openspec-id id))))
 
 (provide 'me-spec-agents)
 ;;; me-spec-agents.el ends here

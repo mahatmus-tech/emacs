@@ -108,8 +108,8 @@ it is what `agent-shell-status' returns there."
               (me/spec-cockpit--insert me/spec-store (list :matched nil) nil))
             (let ((text (buffer-string)))
               (should (string-match "^Agents" text))
-              (should (string-match-p "^  ● waiting   claude: d /tmp/d/$" text))
-              (should (string-match-p "^  ◐ busy      Claude @ c /tmp/c/$" text)))
+              (should (string-match-p "^  ● waiting   claude: d +/tmp/d/$" text))
+              (should (string-match-p "^  ◐ busy      Claude @ c +/tmp/c/$" text)))
             (goto-char (point-min))
             (re-search-forward "claude: d")
             (let (shown)
@@ -287,6 +287,77 @@ it is what `agent-shell-status' returns there."
               (should (equal diffed (cons wt base)))
               (should-error (me/spec-cockpit-diff "cz") :type 'user-error))))
       (delete-directory root t))))
+
+;;; Past sessions
+
+(ert-deftest me-spec-agents-sessions ()
+  "Past sessions come newest first, titled by their newest AI title or first prompt."
+  (let* ((home (make-temp-file "me-spec-home" t))
+         (process-environment (cons (concat "HOME=" home) process-environment))
+         (default-directory (file-name-as-directory home))
+         (dir (me/spec-agents--sessions-dir "/tmp/wt.a/")))
+    (unwind-protect
+        (progn
+          (should (equal (file-name-nondirectory dir) "-tmp-wt-a"))
+          (make-directory dir t)
+          (with-temp-file (expand-file-name "old.jsonl" dir)
+            (insert "{\"type\":\"user\",\"message\":{\"content\":\"<command>x</command>\"}}\n"
+                    "{\"type\":\"user\",\"message\":{\"content\":\"Faz o\\nteste\"}}\n"))
+          (set-file-times (expand-file-name "old.jsonl" dir) (time-subtract nil 3600))
+          (with-temp-file (expand-file-name "new.jsonl" dir)
+            (insert "{\"type\":\"ai-title\",\"aiTitle\":\"Primeiro\"}\n"
+                    "{\"type\":\"user\",\"message\":{\"content\":\"oi\"}}\n"
+                    "{\"type\":\"ai-title\",\"aiTitle\":\"Título \\\"novo\\\"\"}\n"))
+          (should (equal (mapcar (lambda (s) (list (nth 0 s) (nth 1 s)))
+                                 (me/spec-agents--sessions "/tmp/wt.a/"))
+                         '(("new" "Título \"novo\"") ("old" "Faz o teste")))))
+      (delete-directory home t))))
+
+(ert-deftest me-spec-agents-embark-target ()
+  "An ID at point is an Embark target; in code only Qn and Dn are."
+  (with-temp-buffer
+    (insert "veja a D27 e a 2.1")
+    (goto-char 9)
+    (should (equal (me/spec-embark-target) '(openspec-id . "D27")))
+    (goto-char (point-max))
+    (should (equal (me/spec-embark-target) '(openspec-id . "2.1")))
+    (emacs-lisp-mode)
+    (should-not (me/spec-embark-target))))
+
+(ert-deftest me-spec-agents-cockpit-archive-marked ()
+  "m marks changes; A then types one request for all of them and clears the marks."
+  (let ((me/spec-store (make-temp-file "me-spec-agents" t)) sent)
+    (unwind-protect
+        (progn
+          (dolist (change '("ca" "cb" "cc"))
+            (make-directory (expand-file-name (concat "changes/" change) me/spec-store) t)
+            (with-temp-file (expand-file-name (format "changes/%s/tasks.md" change) me/spec-store)
+              (insert "## 1. Todo\n\n- [ ] 1.1 Do it\n")))
+          (cl-letf (((symbol-function 'me/spec-agents) (lambda () nil))
+                    ((symbol-function 'me/spec-org-deliveries) (lambda () nil))
+                    ((symbol-function 'me/spec-org-linked) (lambda () nil))
+                    ((symbol-function 'me/spec-cockpit--running) (lambda () nil))
+                    ((symbol-function 'me/spec-agents--choose)
+                     (lambda (&rest _) (list :name "s")))
+                    ((symbol-function 'me/spec-agents-send)
+                     (lambda (_agent text) (setq sent text))))
+            (with-temp-buffer
+              (me/spec-cockpit-mode)
+              (setq me/spec-cockpit--scope (list :matched nil))
+              (me/spec-cockpit-refresh)
+              (goto-char (point-min))
+              (re-search-forward "^  ca ")
+              (me/spec-cockpit-mark)
+              (goto-char (point-min))
+              (re-search-forward "^  cc ")
+              (me/spec-cockpit-mark)
+              (should (string-match-p "^\\* ca " (buffer-string)))
+              (should (string-match-p "^\\* cc " (buffer-string)))
+              (me/spec-cockpit-archive)
+              (should (equal sent "/openspec-archive-change ca (depois, um de cada vez, também: cc)"))
+              (should-not me/spec-cockpit--marked)
+              (should-not (string-match-p "^\\* " (buffer-string))))))
+      (delete-directory me/spec-store t))))
 
 (provide 'me-spec-agents-tests)
 ;;; me-spec-agents-tests.el ends here

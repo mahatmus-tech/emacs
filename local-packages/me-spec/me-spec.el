@@ -565,21 +565,9 @@ emacs-openspec-deliveries\"), that one's items join the candidates and
 its item with the ID comes first.  The preview appears once the
 selection rests for 0.25 seconds."
   (interactive)
-  (let* ((store (me/spec--store))
-         (context (me/spec--context))
-         (scope (me/spec--scope (car context) (cdr context)))
-         (features (seq-remove (lambda (name) (string-prefix-p "_" name))
-                               (me/spec--subdirs (expand-file-name "features" store))))
-         (changes (seq-remove (lambda (name) (equal name "archive"))
-                              (me/spec--subdirs (expand-file-name "changes" store))))
-         (owner (me/spec--owner-at-point (append features changes)))
-         (key (if (member owner features) :features :changes))
-         (scope (if (or (null owner) (member owner (plist-get scope key)))
-                    scope
-                  (plist-put (copy-sequence scope) key
-                             (cons owner (plist-get scope key)))))
-         (id (me/spec--id-at-point))
-         (candidates (me/spec--candidates (me/spec--items scope) id owner)))
+  (let* ((found (me/spec--lookup-candidates))
+         (id (car found))
+         (candidates (cdr found)))
     (require 'consult)
     (unless candidates
       (user-error "No OpenSpec items found for this context"))
@@ -593,6 +581,81 @@ selection rests for 0.25 seconds."
                    :require-match t
                    :sort nil)
     nil))
+
+(defun me/spec--lookup-candidates (&optional id)
+  "Return (ID . CANDIDATES) for a lookup from the current line.
+ID defaults to the one under point.  The candidates come from the scope
+of the current worktree and branch, plus the feature or change named on
+the line; see `me/spec-lookup'."
+  (let* ((store (me/spec--store))
+         (context (me/spec--context))
+         (scope (me/spec--scope (car context) (cdr context)))
+         (features (seq-remove (lambda (name) (string-prefix-p "_" name))
+                               (me/spec--subdirs (expand-file-name "features" store))))
+         (changes (seq-remove (lambda (name) (equal name "archive"))
+                              (me/spec--subdirs (expand-file-name "changes" store))))
+         (owner (me/spec--owner-at-point (append features changes)))
+         (key (if (member owner features) :features :changes))
+         (scope (if (or (null owner) (member owner (plist-get scope key)))
+                    scope
+                  (plist-put (copy-sequence scope) key
+                             (cons owner (plist-get scope key)))))
+         (id (or id (me/spec--id-at-point))))
+    (cons id (me/spec--candidates (me/spec--items scope) id owner))))
+
+(defun me/spec--read-item (id)
+  "Return the item with ID for the current line, asking only when needed.
+The first candidate is taken without a question when it is the only one
+with ID, or when its owner is named on the line; otherwise the
+candidates are offered with ID as the initial input."
+  (let* ((candidates (cdr (me/spec--lookup-candidates id)))
+         (item-of (lambda (c) (get-text-property 0 'me-spec-item c)))
+         (exact (seq-filter (lambda (c) (equal (plist-get (funcall item-of c) :id) id))
+                            candidates))
+         (owner (me/spec--owner-at-point
+                 (delete-dups (mapcar (lambda (c) (plist-get (funcall item-of c) :owner))
+                                      exact)))))
+    (cond ((null candidates) (user-error "No OpenSpec items found for this context"))
+          ((or (= (length exact) 1)
+               (and owner (equal (plist-get (funcall item-of (car exact)) :owner) owner)))
+           (funcall item-of (car exact)))
+          (t (require 'consult)
+             (funcall item-of
+                      (consult--read candidates
+                                     :prompt "OpenSpec item: "
+                                     :initial id
+                                     :group #'me/spec--group
+                                     :lookup #'consult--lookup-member
+                                     :require-match t
+                                     :sort nil))))))
+
+(defun me/spec--visit-item (item)
+  "Visit the source file of ITEM in another window, ready to write.
+A question lands after the label of its \"- Answer:\" line; any other
+item on its first line.  Signal a `user-error' when ITEM is gone."
+  (let ((fresh (or (me/spec--current-item item)
+                   (user-error "%s is gone from %s" (plist-get item :id)
+                               (plist-get item :source)))))
+    (find-file-other-window (plist-get fresh :source))
+    (widen)
+    (goto-char (point-min))
+    (forward-line (1- (plist-get fresh :line)))
+    (when (eq (plist-get fresh :kind) 'question)
+      (let ((end (save-excursion (forward-line 1)
+                                 (if (re-search-forward "^## " nil t) (match-beginning 0) (point-max)))))
+        (re-search-forward "^- Answer: *" end t)))))
+
+;;;###autoload
+(defun me/spec-show-id (id)
+  "Show the OpenSpec item with ID, read for the current line."
+  (interactive (list (or (me/spec--id-at-point) (read-string "OpenSpec ID: "))))
+  (me/spec--show-item (me/spec--read-item id)))
+
+;;;###autoload
+(defun me/spec-visit-id (id)
+  "Visit the source of the OpenSpec item with ID, ready to write."
+  (interactive (list (or (me/spec--id-at-point) (read-string "OpenSpec ID: "))))
+  (me/spec--visit-item (me/spec--read-item id)))
 
 ;;; Artifacts
 
