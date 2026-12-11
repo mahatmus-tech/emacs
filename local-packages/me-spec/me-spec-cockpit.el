@@ -515,7 +515,7 @@ SCOPE goes to the Complete section, folded."
                        (length deliveries) late questions (length open) (length complete))
                'shadow)
               (me/spec-cockpit--face
-               "RET open · g refresh · s sprint · t task · a apply · w worktree · d diff · A archive · TAB fold · q quit\n"
+               "RET open · g refresh · s sprint · t task · a apply · w worktree · d diff · A archive · e edit · D deadline · TAB fold · q quit\n"
                'shadow)
               "\n")
       (when agents
@@ -683,6 +683,8 @@ it instead.  Elsewhere signal a `user-error'."
     (define-key map "w" #'me/spec-cockpit-worktree)
     (define-key map "d" #'me/spec-cockpit-diff)
     (define-key map "A" #'me/spec-cockpit-archive)
+    (define-key map "e" #'me/spec-cockpit-edit)
+    (define-key map "D" #'me/spec-cockpit-deadline)
     (define-key map "q" #'quit-window)
     map)
   "Keymap of `me/spec-cockpit-mode'.")
@@ -706,6 +708,53 @@ On a task, the text names that task alone.  The session is read with
                  (plist-get task :id)
                  (string-remove-prefix "[ ] " (plist-get task :title)))
        (format "/openspec-apply-change %s" change)))))
+
+(defun me/spec-cockpit-edit ()
+  "Visit the source of the question or task at point, ready to write.
+A question lands after the label of its \"- Answer:\" line, so you type
+the answer there; a task lands on its line.  Saving the file redraws the
+cockpit (`me/spec-cockpit--watch').  Elsewhere signal a `user-error'."
+  (interactive)
+  (let* ((section (magit-current-section))
+         (type (and section (oref section type)))
+         (item (if (memq type '(question task))
+                   (oref section value)
+                 (user-error "Not on a question or a task")))
+         (fresh (or (me/spec--current-item item)
+                    (user-error "%s is gone from %s" (plist-get item :id)
+                                (plist-get item :source)))))
+    (find-file-other-window (plist-get fresh :source))
+    (widen)
+    (goto-char (point-min))
+    (forward-line (1- (plist-get fresh :line)))
+    (when (eq type 'question)
+      (let ((end (save-excursion (forward-line 1)
+                                 (if (re-search-forward "^## " nil t) (match-beginning 0) (point-max)))))
+        (re-search-forward "^- Answer: *" end t)))))
+
+(defun me/spec-cockpit-deadline ()
+  "Set the deadline of the Org task at point, or of one task of the delivery.
+On a delivery with several open tasks, ask which one.  Then redraw, so the
+delivery shows its new date and enters the sprint window."
+  (interactive)
+  (let* ((section (magit-current-section))
+         (marker
+          (pcase (and section (oref section type))
+            ('orgtask (oref section value))
+            ('delivery
+             (let ((tasks (mapcar (lambda (child)
+                                    (cons (org-with-point-at (oref child value)
+                                            (org-get-heading t t t t))
+                                          (oref child value)))
+                                  (oref section children))))
+               (if (cdr tasks)
+                   (cdr (assoc (completing-read "Deadline of task: " tasks nil t) tasks))
+                 (cdar tasks))))
+            (_ (user-error "Not on a delivery or an Org task")))))
+    (org-with-point-at marker
+      (call-interactively #'org-deadline))
+    (when (derived-mode-p 'me/spec-cockpit-mode)
+      (me/spec-cockpit-refresh))))
 
 (defun me/spec-cockpit-archive ()
   "Type /openspec-archive-change for the change at point into a session.
@@ -807,7 +856,9 @@ session (`me/spec-cockpit-apply'), w opens the change in its own git
 worktree, tab and Claude session (`me/spec-cockpit-worktree'), d shows
 the diff of that worktree (`me/spec-cockpit-diff'), A types
 /openspec-archive-change for the change at point (`me/spec-cockpit-archive')
-and q quits the window.
+e visits the question or task at point to answer it (`me/spec-cockpit-edit'),
+D sets the deadline of an Org task (`me/spec-cockpit-deadline') and q
+quits the window.
 The buffer never writes to the store; t writes only the Org task file.
 It is drawn again when its window gets wider or narrower, so the bars
 keep fitting (`me/spec-cockpit--refit'), and when a session changes

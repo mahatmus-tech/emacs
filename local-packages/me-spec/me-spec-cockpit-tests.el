@@ -225,6 +225,54 @@ fb has the state phase=stop with reason cap.  Each change has one open task."
                   (should (= draws 1))))
             (kill-buffer me/spec-cockpit-buffer-name)))))))
 
+(ert-deftest me-spec-cockpit-edit ()
+  "e on a question lands after its Answer label; elsewhere it refuses."
+  (me-spec-cockpit-tests--with-store store
+    (me-spec-cockpit-tests--populate store)
+    (cl-letf (((symbol-function 'me/spec-agents) (lambda () nil))
+              ((symbol-function 'me/spec-org-deliveries) (lambda () nil))
+              ((symbol-function 'me/spec-org-linked) (lambda () nil)))
+      (save-window-excursion
+        (with-temp-buffer
+          (me-spec-cockpit-tests--insert store)
+          (goto-char (point-min))
+          (should-error (me/spec-cockpit-edit) :type 'user-error)
+          (re-search-forward "Q1 ")
+          (me/spec-cockpit-edit)
+          (unwind-protect
+              (progn
+                (should (equal (file-name-nondirectory buffer-file-name) "decisions.md"))
+                (should (looking-at "pending$")))
+            (kill-buffer)))))))
+
+(ert-deftest me-spec-cockpit-deadline ()
+  "D on a delivery with one task sets that task's deadline."
+  (me-spec-cockpit-tests--with-store store
+    (let* ((org (me-spec-cockpit-tests--write store "inbox.org" "* TODO One\n"))
+           (buffer (find-file-noselect org)))
+      (unwind-protect
+          (let ((marker (with-current-buffer buffer (point-min-marker))))
+            (cl-letf (((symbol-function 'me/spec-agents) (lambda () nil))
+                      ((symbol-function 'me/spec-org-linked) (lambda () nil))
+                      ((symbol-function 'me/spec-org-deliveries)
+                       (lambda () (list (list :change "ca" :progress '(0 . 1)
+                                              :tasks (list (list :title "TODO One" :marker marker))))))
+                      ((symbol-function 'org-deadline)
+                       (lambda (&rest _) (interactive) (org-add-planning-info 'deadline "2026-12-20"))))
+              (with-temp-buffer
+                (me/spec-cockpit-mode)
+                (setq me/spec-cockpit--scope (list :matched nil))
+                (let ((inhibit-read-only t))
+                  (me/spec-cockpit--insert store (list :matched nil) nil))
+                (goto-char (point-min))
+                (re-search-forward "^Deliveries")
+                (forward-line 1)
+                (me/spec-cockpit-deadline)
+                (should (string-match-p "DEADLINE: <2026-12-20"
+                                        (with-current-buffer buffer (buffer-string)))))))
+        (with-current-buffer buffer (set-buffer-modified-p nil))
+        (kill-buffer buffer)))))
+
 (ert-deftest me-spec-cockpit-review-marker ()
   "A question the supervisor decided is counted and marked for review."
   (me-spec-cockpit-tests--with-store store

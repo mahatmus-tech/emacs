@@ -772,8 +772,37 @@ arguments that are not needed."
 (add-hook 'window-selection-change-functions #'me/claude-attention-clear) ;> the mark goes when the user selects the Claude window
 (add-hook 'window-buffer-change-functions #'me/claude-attention-clear) ;. or when that window gets the Claude buffer, and a killed buffer's entry goes with the next change
 (add-function :after after-focus-change-function #'me/claude-attention-clear) ;. back to Emacs with the Claude window already selected: no window change happens, only the focus changes
+(defun me/claude-attention-tab-bar-count () ;> `tab-bar-format' entry at the right end: how many Claude sessions wait for you or finished, any tab; a click opens the cockpit
+  "Return the tab bar item that counts the Claude sessions needing the user.
+Waiting sessions are those marked `waiting' in `me/claude-attention-buffers'
+and the agent-shell buffers whose turn waits for a permission; finished ones
+are those marked `finished'.  With none, return nil and draw nothing.
+Clicking the item opens the OpenSpec cockpit, which lists them first."
+  (let ((waiting (+ (seq-count (lambda (entry) (eq (cdr entry) 'waiting))
+                               me/claude-attention-buffers)
+                    (if (fboundp 'agent-shell-buffers)
+                        (seq-count (lambda (buffer)
+                                     (and (buffer-live-p buffer)
+                                          (eq (with-current-buffer buffer
+                                                (ignore-errors (agent-shell-status)))
+                                              'blocked)))
+                                   (agent-shell-buffers))
+                      0)))
+        (finished (seq-count (lambda (entry) (eq (cdr entry) 'finished))
+                             me/claude-attention-buffers)))
+    (when (> (+ waiting finished) 0)
+      `((claude-attention
+         menu-item
+         ,(concat (if (> waiting 0) (propertize (format " ● %d" waiting) 'face 'warning) "")
+                  (if (> finished 0) (propertize (format " ✓ %d" finished) 'face 'success) "")
+                  " ")
+         me/spec-cockpit
+         :help "Claude sessions that need you: open the cockpit")))))
+
 (with-eval-after-load 'tab-bar ;. tab-bar.el defines the defaults of the list below; an add-hook before it loads would replace them
-  (add-hook 'tab-bar-tab-name-format-functions #'me/claude-attention-tab-name -50)) ;. depth -50: before the face function, so the mark is drawn in the tab's face
+  (add-hook 'tab-bar-tab-name-format-functions #'me/claude-attention-tab-name -50) ;. depth -50: before the face function, so the mark is drawn in the tab's face
+  (add-to-list 'tab-bar-format #'tab-bar-format-align-right t) ;. the count sits at the right end, away from the tabs
+  (add-to-list 'tab-bar-format #'me/claude-attention-tab-bar-count t))
 
 (defun me/org-roam-capture-finalize () ;> :finalize for org-roam-capture-templates, see init.el
   "Switch to the captured note and refresh `dirvish-side' to track it.
