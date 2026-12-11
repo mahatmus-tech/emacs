@@ -28,6 +28,7 @@
 (require 'me-spec)
 (require 'me-spec-org)
 (require 'me-spec-agents)
+(require 'project)
 (require 'magit-section)
 
 ;;; Readers
@@ -303,7 +304,7 @@ matched nothing every entry is collapsed."
     (magit-insert-section (cockpit)
       (insert (propertize "OpenSpec cockpit" 'face 'bold) "\n"
               (propertize
-               (format "%s  %s  RET open · g refresh · s sprint · t task · a apply · TAB fold · q quit\n"
+               (format "%s  %s  RET open · g refresh · s sprint · t task · a apply · w worktree · TAB fold · q quit\n"
                        store (format-time-string "%H:%M"))
                'face 'shadow)
               "\n")
@@ -440,6 +441,7 @@ it instead.  Elsewhere signal a `user-error'."
     (define-key map "s" #'me/spec-cockpit-sprint)
     (define-key map "t" #'me/spec-cockpit-create-task)
     (define-key map "a" #'me/spec-cockpit-apply)
+    (define-key map "w" #'me/spec-cockpit-worktree)
     (define-key map "q" #'quit-window)
     map)
   "Keymap of `me/spec-cockpit-mode'.")
@@ -464,13 +466,63 @@ On a task, the text names that task alone.  The session is read with
                  (string-remove-prefix "[ ] " (plist-get task :title)))
        (format "/openspec-apply-change %s" change)))))
 
+(declare-function project-prompt-project-dir "project" (&optional prompt))
+(declare-function project-remember-project "project" (pr &optional no-write))
+(declare-function tabspaces-switch-or-create-workspace "tabspaces" (&optional workspace))
+(declare-function magit-status-setup-buffer "magit-status" (&optional directory))
+(declare-function claude-code-ide "claude-code-ide" ())
+
+(defun me/spec-cockpit--change-at-point ()
+  "Return the name of the change at point: its section, a task or delivery of it."
+  (let* ((section (magit-current-section))
+         (section (if (eq (oref section type) 'task) (oref section parent) section)))
+    (or (and (memq (oref section type) '(change delivery)) (oref section value))
+        (user-error "Not on a change or one of its tasks"))))
+
+(defun me/spec-cockpit--open-worktree (dir)
+  "Open DIR in a tab named after it, with Magit and a Claude session.
+The tab comes from `tabspaces-switch-or-create-workspace', which asks
+nothing; `tabspaces-open-or-create-project-and-workspace' would run the
+project switch commands, and the first of them prompts for a file."
+  (when-let* ((project (project-current nil dir)))
+    (project-remember-project project))
+  (tabspaces-switch-or-create-workspace
+   (file-name-nondirectory (directory-file-name dir)))
+  (let ((default-directory dir))
+    (magit-status-setup-buffer dir)
+    (claude-code-ide)))
+
+(defun me/spec-cockpit-worktree (change repo)
+  "Work on CHANGE in its own git worktree of REPO, with a tab and a Claude session.
+The worktree is REPO's sibling directory named CHANGE, on branch CHANGE,
+made from REPO's current commit (or from the branch when it exists).  An
+existing worktree there is reused."
+  (interactive (list (me/spec-cockpit--change-at-point)
+                     (project-prompt-project-dir)))
+  (let* ((repo (file-name-as-directory (expand-file-name repo)))
+         (dir (file-name-as-directory
+               (expand-file-name change (file-name-directory (directory-file-name repo))))))
+    (unless (file-directory-p dir)
+      (let* ((default-directory repo)
+             (branch-p (zerop (call-process "git" nil nil nil "show-ref" "--verify" "--quiet"
+                                            (concat "refs/heads/" change))))
+             (args (if branch-p
+                       (list "worktree" "add" dir change)
+                     (list "worktree" "add" "-b" change dir))))
+        (with-temp-buffer
+          (unless (zerop (apply #'call-process "git" nil t nil args))
+            (user-error "Git worktree add failed: %s" (string-trim (buffer-string)))))))
+    (me/spec-cockpit--open-worktree dir)))
+
 (define-derived-mode me/spec-cockpit-mode magit-section-mode "Cockpit"
   "Major mode of the OpenSpec cockpit buffer.
 TAB folds the section at point, RET shows its source, g reads the store
 again, s limits Deliveries to a sprint window (`me/spec-cockpit-sprint'),
 t creates the Org task of the change at point, a types
 /openspec-apply-change for the change or task at point into a Claude
-session (`me/spec-cockpit-apply') and q quits the window.
+session (`me/spec-cockpit-apply'), w opens the change in its own git
+worktree, tab and Claude session (`me/spec-cockpit-worktree') and q
+quits the window.
 The buffer never writes to the store; t writes only the Org task file.")
 
 ;;;###autoload

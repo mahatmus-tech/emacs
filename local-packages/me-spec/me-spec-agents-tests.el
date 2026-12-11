@@ -194,5 +194,36 @@ it is what `agent-shell-status' returns there."
               (should-error (me/spec-cockpit-apply) :type 'user-error))))
       (delete-directory me/spec-store t))))
 
+;;; Worktree per change
+
+(ert-deftest me-spec-agents-worktree ()
+  "w makes a sibling worktree on a branch named after the change, then opens it."
+  (let* ((root (make-temp-file "me-spec-wt" t))
+         (repo (expand-file-name "app" root))
+         opened)
+    (unwind-protect
+        (progn
+          (make-directory repo)
+          (let ((default-directory (file-name-as-directory repo)))
+            (dolist (args '(("init" "-q" "-b" "master")
+                            ("-c" "user.name=t" "-c" "user.email=t@t" "commit" "-q"
+                             "--allow-empty" "-m" "init")))
+              (should (zerop (apply #'call-process "git" nil nil nil args)))))
+          (cl-letf (((symbol-function 'me/spec-cockpit--open-worktree)
+                     (lambda (dir) (push dir opened))))
+            (me/spec-cockpit-worktree "ca" repo)
+            (let ((wt (expand-file-name "ca" root)))
+              (should (file-directory-p wt))
+              (should (equal (string-trim
+                              (shell-command-to-string
+                               (format "git -C %s branch --show-current" (shell-quote-argument wt))))
+                             "ca"))
+              (should (equal (car opened) (file-name-as-directory wt)))
+              ;; A second w reuses the worktree.
+              (me/spec-cockpit-worktree "ca" repo)
+              (should (= (length opened) 2))
+              (should (equal (car opened) (file-name-as-directory wt))))))
+      (delete-directory root t))))
+
 (provide 'me-spec-agents-tests)
 ;;; me-spec-agents-tests.el ends here
