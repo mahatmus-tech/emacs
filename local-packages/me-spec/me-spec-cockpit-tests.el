@@ -69,11 +69,13 @@ afterwards."
              "## Q1. A?\n\n- Answer: yes\n\n"
              "## Q2. B?\n\n- Answer: pending\n\n"
              "## Q3. C?\n\n- Answer: decided by the supervisor, pending the user's review\n"
-             "- Decision: D3 (2026-12-11, supervisor): do C.\n"))
+             "- Decision: D3 (2026-12-11, supervisor): do C.\n\n"
+             "## Q4. D?\n\n- Answer: decided by Claude, pending the user's review\n"))
     (let ((items (me/spec-cockpit--pending
                   (expand-file-name "features/f1" store) "f1")))
       (should (equal (mapcar (lambda (item) (plist-get item :id)) items)
-                     '("Q2" "Q3")))
+                     '("Q2" "Q3" "Q4")))
+      (should (plist-get (nth 2 items) :review))
       (should-not (plist-get (car items) :review))
       (should (plist-get (cadr items) :review)))
     (should-not (me/spec-cockpit--pending

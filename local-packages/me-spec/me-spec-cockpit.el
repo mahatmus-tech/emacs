@@ -95,11 +95,11 @@ for both."
 (defun me/spec-cockpit--pending (feature-dir feature)
   "Return the question items of FEATURE that wait for the user.
 They are read from decisions.md in FEATURE-DIR.  A question waits when
-its block has the line \"- Answer: pending\", or when the supervisor
-decided it and the user has not reviewed it (\"- Answer: decided by the
-supervisor\"); such an item carries :review t.  Each item is a plist as
-described in the \"Parsing\" section of `me-spec'.  A missing file gives
-nil."
+its block has the line \"- Answer: pending\", or when the supervisor or
+Claude decided it and the user has not reviewed it (\"- Answer: decided
+by ..., pending the user's review\"); such an item carries :review t.
+Each item is a plist as described in the \"Parsing\" section of
+`me-spec'.  A missing file gives nil."
   (let ((file (expand-file-name "decisions.md" feature-dir)))
     (when (file-readable-p file)
       (delq nil
@@ -108,8 +108,9 @@ nil."
                (when (eq (plist-get item :kind) 'question)
                  (let ((text (me/spec--item-markdown item)))
                    (cond ((string-match-p "^- Answer: pending" text) item)
-                         ((string-match-p "^- Answer: decided by the supervisor"
-                                          text)
+                         ((string-match-p ;. the supervisor, or Claude in a session, decided it
+                           "^- Answer: decided by .*pending the user's review"
+                           text)
                           (append item (list :review t)))))))
              (me/spec--parse-decisions file feature))))))
 
