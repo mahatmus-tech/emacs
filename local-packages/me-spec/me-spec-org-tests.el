@@ -220,5 +220,37 @@
               (kill-buffer)))
         (kill-buffer (find-buffer-visiting file))))))
 
+(ert-deftest me-spec-org-cockpit-sprint ()
+  "With a sprint end, Deliveries keeps only the changes due by then."
+  (me-spec-org-tests--with-store store
+    (let* ((file (me-spec-org-tests--agenda-file store))
+           (org-agenda-files (list file)))
+      (unwind-protect
+          (with-temp-buffer
+            (me/spec-cockpit-mode)
+            (setq me/spec-cockpit--sprint-end (date-to-time "2026-12-16 23:59"))
+            (let ((inhibit-read-only t))
+              (me/spec-cockpit--insert store (list :matched nil) nil))
+            (let ((text (buffer-string)))
+              (should (string-match-p "^Deliveries until 2026-12-16" text))
+              (should (string-match-p "^  ca  " text))
+              (should-not (string-match-p "^  cz  " text))))
+        (kill-buffer (find-buffer-visiting file))))))
+
+(ert-deftest me-spec-org-cockpit-sprint-command ()
+  "`s' sets the sprint end N days ahead; `s' again clears it."
+  (me-spec-org-tests--with-store store
+    (with-temp-buffer
+      (me/spec-cockpit-mode)
+      (setq me/spec-cockpit--scope (list :matched nil))
+      (let ((org-agenda-files nil))
+        (me/spec-cockpit-sprint 14)
+        (should (equal (format-time-string "%F" me/spec-cockpit--sprint-end)
+                       (format-time-string "%F" (time-add nil (days-to-time 14)))))
+        (me/spec-cockpit-sprint)
+        (should-not me/spec-cockpit--sprint-end)
+        (me/spec-cockpit-sprint)
+        (should me/spec-cockpit--sprint-end)))))
+
 (provide 'me-spec-org-tests)
 ;;; me-spec-org-tests.el ends here

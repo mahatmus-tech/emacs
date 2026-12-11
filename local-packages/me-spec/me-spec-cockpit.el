@@ -180,6 +180,13 @@ phase is stop (REASON is ? when empty), else \"phase PHASE\", else
 (defconst me/spec-cockpit-buffer-name "*OpenSpec Cockpit*"
   "Name of the cockpit buffer.")
 
+(defvar me/spec-cockpit-sprint-days 14 ;> length of the sprint window `s' opens when given no number
+  "Days ahead that `me/spec-cockpit-sprint' shows when called without a number.")
+
+(defvar-local me/spec-cockpit--sprint-end nil
+  "Time up to which Deliveries are shown, or nil to show them all.
+Set by `me/spec-cockpit-sprint'; kept across `g'.")
+
 (defvar-local me/spec-cockpit--scope nil
   "Scope of the buffer the cockpit was opened from.
 It is the plist `me/spec--scope' returns; every refresh uses it to put
@@ -295,13 +302,24 @@ matched nothing every entry is collapsed."
     (magit-insert-section (cockpit)
       (insert (propertize "OpenSpec cockpit" 'face 'bold) "\n"
               (propertize
-               (format "%s  %s  RET open · g refresh · TAB fold · q quit\n"
+               (format "%s  %s  RET open · g refresh · s sprint · TAB fold · q quit\n"
                        store (format-time-string "%H:%M"))
                'face 'shadow)
               "\n")
-      (when-let* ((deliveries (me/spec-org-deliveries)))
+      (when-let* ((deliveries
+                   (seq-filter (lambda (delivery)
+                                 (or (null me/spec-cockpit--sprint-end)
+                                     (and (plist-get delivery :due)
+                                          (not (time-less-p me/spec-cockpit--sprint-end
+                                                            (plist-get delivery :due))))))
+                               (me/spec-org-deliveries))))
         (magit-insert-section (deliveries nil nil)
-          (magit-insert-heading "Deliveries")
+          (magit-insert-heading
+            (if me/spec-cockpit--sprint-end
+                (concat "Deliveries until "
+                        (format-time-string "%F" me/spec-cockpit--sprint-end)
+                        (propertize "  (s: all)" 'face 'shadow))
+              "Deliveries"))
           (dolist (delivery deliveries)
             (me/spec-cockpit--insert-delivery delivery)))
         (insert "\n"))
@@ -369,10 +387,24 @@ whose tasks all moved to tasks.done.md) signal a `user-error'."
          (me/spec--show-file (format "%s/tasks.md" value) file)))
       (_ (user-error "Nothing to open here")))))
 
+(defun me/spec-cockpit-sprint (&optional days)
+  "Show only the Deliveries due within DAYS from today, or all of them again.
+With a numeric prefix argument, DAYS is that number.  Without one, a
+window of `me/spec-cockpit-sprint-days' is opened, or, when a window is
+already set, it is cleared.  A delivery without a date is left out of
+the window."
+  (interactive "P")
+  (setq me/spec-cockpit--sprint-end
+        (cond (days (time-add nil (days-to-time (prefix-numeric-value days))))
+              (me/spec-cockpit--sprint-end nil)
+              (t (time-add nil (days-to-time me/spec-cockpit-sprint-days)))))
+  (me/spec-cockpit-refresh))
+
 (defvar me/spec-cockpit-mode-map
   (let ((map (make-sparse-keymap)))
     (define-key map (kbd "RET") #'me/spec-cockpit-visit)
     (define-key map "g" #'me/spec-cockpit-refresh)
+    (define-key map "s" #'me/spec-cockpit-sprint)
     (define-key map "q" #'quit-window)
     map)
   "Keymap of `me/spec-cockpit-mode'.")
@@ -380,7 +412,8 @@ whose tasks all moved to tasks.done.md) signal a `user-error'."
 (define-derived-mode me/spec-cockpit-mode magit-section-mode "Cockpit"
   "Major mode of the OpenSpec cockpit buffer.
 TAB folds the section at point, RET shows its source, g reads the store
-again and q quits the window.  The buffer never writes to the store.")
+again, s limits Deliveries to a sprint window (`me/spec-cockpit-sprint')
+and q quits the window.  The buffer never writes to the store.")
 
 ;;;###autoload
 (defun me/spec-cockpit ()
