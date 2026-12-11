@@ -857,6 +857,14 @@
   :load-path "local-packages/me-spec" ;. the package directory, not the file
   :bind ("C-c O" . me/spec-cockpit)) ;. C-c o is the project workspace; O is free
 
+(use-package me-spec-org ;> Org tasks tied to OpenSpec changes: openspec: links, the OPENSPEC property (C-c n s / C-c n S), tasks listed in the cockpit
+  :straight nil ;. third file of the local package me-spec
+  :load-path "local-packages/me-spec" ;. the package directory, not the file
+  :after org
+  :demand t ;. registers the openspec: link type, so a link in a task file works before any me-spec key was pressed; small file, loads with org
+  :bind (("C-c n s" . me/spec-org-open-change) ;. next to C-c n t: open the change of the task on the heading or agenda line
+         ("C-c n S" . me/spec-org-link-change))) ;. add a change to the task's OPENSPEC property
+
 (use-package org-super-agenda ;> grouped agenda: section headers from category, tag and outline path
   :after org
   :hook ((org-agenda-mode . org-super-agenda-mode) ;. global mode; first agenda buffer is the right moment to load it

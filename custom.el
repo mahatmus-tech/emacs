@@ -655,9 +655,24 @@ Errors, such as no D-Bus session, are ignored."
                    (when (and message (not (string-empty-p message)))
                      (concat "\n" (xml-escape-string message))))))) ;. markup servers read the body as markup, so & < > are escaped
 
-(defun me/claude-attention (dir kind &optional message) ;> called by the claude-attention hook through emacsclient: mark the tab of DIR's Claude session
+(defun me/claude-attention--port-buffer (port) ;> the terminal buffer of the claude-code-ide instance whose MCP server listens on PORT
+  "Return the live buffer of the claude-code-ide session on PORT, or nil.
+Each instance exports its own CLAUDE_CODE_SSE_PORT to the CLI, so the port
+tells two instances of one project apart where the buffer name cannot."
+  (when (and (integerp port) (boundp 'claude-code-ide-mcp--sessions))
+    (catch 'found
+      (maphash (lambda (_id session)
+                 (when (eql (claude-code-ide-mcp-session-port session) port)
+                   (let ((buffer (claude-code-ide-mcp-session-buffer session)))
+                     (when (buffer-live-p buffer) (throw 'found buffer)))))
+               claude-code-ide-mcp--sessions)
+      nil)))
+
+(defun me/claude-attention (dir kind &optional message port) ;> called by the claude-attention hook through emacsclient: mark the tab of DIR's Claude session
   "Flag the Claude Code session of the project holding DIR as needing the user.
 KIND is `waiting' or `finished'; MESSAGE is the session's own text, if any.
+PORT is the instance's CLAUDE_CODE_SSE_PORT: when it names a live session,
+that session's buffer is the one marked, else the project's first instance.
 Do nothing when the session has no buffer here, or when its buffer is shown
 in the selected window of a focused frame.  Otherwise record the session in
 `me/claude-attention-buffers', so its tab gets a mark, and, when no frame has
@@ -668,7 +683,8 @@ the caller is a hook that must not disturb the Claude session."
         (let* ((root (let ((default-directory (file-name-as-directory
                                                (expand-file-name dir))))
                        (claude-code-ide--get-working-directory))) ;. the project root, as claude-code-ide names its buffers
-               (buffer (get-buffer (claude-code-ide--get-buffer-name root))))
+               (buffer (or (me/claude-attention--port-buffer port) ;. the exact instance when two share the project
+                           (get-buffer (claude-code-ide--get-buffer-name root)))))
           (when (and buffer
                      (not (and (eq buffer (window-buffer (selected-window)))
                                (frame-focus-state)))) ;. already looking at it

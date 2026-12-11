@@ -287,11 +287,15 @@ When Claude or the supervisor cites =D27=, =Q14= or a task such as =3.2=, put po
 *** OpenSpec cockpit (=C-c O=)
 =C-c O= (~me/spec-cockpit~) opens =*OpenSpec Cockpit*=, a read-only overview of the store with two sections. Features has one line per feature: its supervisor status (=running= while its =opsx-supervise-<feature>= systemd unit is active, else =stopped: <reason>= or the phase from its =state= file), the round, and the number of open goal items (=G:=) and pending questions (=Q:=); expanded, it lists them and the deferred candidates. Changes has one line per active change with =done/total= tasks and, expanded, its open tasks, =(user)= tasks included. The feature and changes of the current worktree and branch (the scope of =C-c s=) come first and expanded; the others are collapsed. =RET= shows the entry rendered beside the current window (a question or task like =C-c s=; a feature, goal item or deferred line shows its =goal.md=, a change its =tasks.md=), =g= reads the store again, =TAB= folds and =q= quits. The buffer only reads the store.
 
+*** OpenSpec changes in Org tasks (=C-c n s=, =C-c n S=)
+A task heading lists the changes it delivers in its =OPENSPEC= property, separated by spaces. =C-c n S= (~me/spec-org-link-change~) adds one, chosen among the active changes, those of the current worktree first; =C-c n s= (~me/spec-org-open-change~) opens it, asking which when there are several. Both work on the heading and on its agenda line. In any Org text, =[[openspec:CHANGE]]= asks for one of the change's files and shows it rendered, and =[[openspec:CHANGE#D27]]= shows that item like =C-c s=; an archived change is found by its bare name, and =C-c C-l= completes the change. The cockpit lists, under each change, the agenda headings linked to it (=org  TODO ...=), and =RET= goes to the heading.
+
 *** Claude tab mark (waiting, finished)
 A Claude session in a tab you are not looking at shows up in the tab bar: =●= (warning face) before the tab name when the session asks for input or permission, =✓= (success face) when it finished its turn. The mark goes away when the session's buffer is shown in the selected window, or when you come back to Emacs with that window already selected. With no Emacs frame focused, a desktop notification names the project and says what happened (~notifications-notify~, over D-Bus).
 
 - It works through the Emacs server, which starts at init (not in batch, and not when another Emacs already runs it). The Claude Code hook =~/.claude/hooks/claude-attention=, registered under =Notification= and =Stop= in =~/.claude/settings.json=, calls ~me/claude-attention~ (=custom.el=) with =emacsclient=. It does nothing in unattended sessions (=CLAUDE_UNATTENDED=) and when no server answers.
 - No mark is set when the session's buffer is already in the selected window of a focused frame.
+- Two Claude instances of one project are told apart: the hook sends the instance's =CLAUDE_CODE_SSE_PORT=, and the mark goes to the buffer of the session on that port.
 
 * Keybinding cheat sheet
 
@@ -306,6 +310,8 @@ A Claude session in a tab you are not looking at shows up in the tab bar: =●= 
 | =C-c s=           | ~me/spec-lookup~              | OpenSpec decision, question or task by ID (point on it), with live preview |
 | =C-c S=           | ~me/spec-open-artifact~       | Whole proposal, design, spec or tasks of a change, rendered   |
 | =C-c O=           | ~me/spec-cockpit~             | OpenSpec cockpit: features, supervisor runs and task progress |
+| =C-c n s=         | ~me/spec-org-open-change~     | Open the OpenSpec change of the task (heading or agenda line) |
+| =C-c n S=         | ~me/spec-org-link-change~     | Link the task to an OpenSpec change (=OPENSPEC= property) |
 | =C-c f=           | ~dirvish~                    | Open Dirvish here                                             |
 | =C-c F=           | ~dirvish-side~                | Focus the side panel from any window / toggle it from inside  |
 | =C-x t 2=         | ~me/new-scratch-tab~          | New tab showing =*scratch*=                                     |

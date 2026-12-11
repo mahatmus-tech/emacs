@@ -1,0 +1,177 @@
+;;; me-spec-org.el --- Org tasks linked to OpenSpec changes -*- lexical-binding: t -*-
+
+;; Author: Mahatmus
+;; Version: 0.1.0
+;; Package-Requires: ((emacs "30.1") (org "9.6"))
+;; Keywords: outlines, tools
+;; URL: https://github.com/mahatmus-tech/emacs
+
+;; This file is not part of GNU Emacs.
+;; It is licensed like the rest of this configuration (MIT), see LICENSE.
+
+;;; Commentary:
+
+;; The third part of the me-spec package: it ties Org to the OpenSpec store.
+;;
+;; - An `openspec:' link.  "openspec:CHANGE" asks for one of the change's
+;;   files and shows it rendered; "openspec:CHANGE#ID" shows one item, such
+;;   as a decision or task, like `me/spec-lookup'.  An archived change is
+;;   found by its bare name.  `C-c C-l' completes the change name.
+;; - The OPENSPEC property of a task heading lists the changes the task
+;;   delivers, separated by spaces.  `me/spec-org-link-change' adds one;
+;;   `me/spec-org-open-change' opens it, on the heading or on its agenda line.
+;; - `me/spec-org-linked' groups the agenda headings by the changes they
+;;   name; the cockpit lists them under each change, and RET goes there.
+
+;;; Code:
+
+(require 'me-spec)
+(require 'org)
+
+(declare-function org-agenda-with-point-at-orig-entry "org-agenda"
+                  (string &rest body))
+
+(defconst me/spec-org-property "OPENSPEC"
+  "Property of an Org heading that lists the OpenSpec changes of the task.")
+
+(defun me/spec-org--change-dir (change)
+  "Return the directory of CHANGE in the store, or nil.
+An active change is preferred; otherwise the archived directory whose
+name is the date prefix followed by CHANGE."
+  (let* ((store (me/spec--store))
+         (active (expand-file-name (concat "changes/" change) store))
+         (archive (expand-file-name "changes/archive" store)))
+    (cond ((and (not (string-empty-p change))
+                (not (equal change "archive"))
+                (file-directory-p active))
+           active)
+          ((file-directory-p archive)
+           (let ((name (seq-find
+                        (lambda (name)
+                          (string-match-p
+                           (concat "\\`[0-9]\\{4\\}-[0-9]\\{2\\}-[0-9]\\{2\\}-"
+                                   (regexp-quote change) "\\'")
+                           name))
+                        (reverse (me/spec--subdirs archive)))))
+             (and name (expand-file-name name archive)))))))
+
+(defun me/spec-org--open (change &optional id)
+  "Show item ID of CHANGE, or, without ID, a file of CHANGE chosen by the user.
+Signal a `user-error' when the change or the item does not exist."
+  (let ((dir (or (me/spec-org--change-dir change)
+                 (user-error "No OpenSpec change %s" change))))
+    (if id
+        (let* ((owner (file-relative-name
+                       dir (expand-file-name "changes" (me/spec--store))))
+               (item (seq-find (lambda (item) (equal (plist-get item :id) id))
+                               (me/spec--items (list :changes (list owner))))))
+          (unless item
+            (user-error "No item %s in %s" id change))
+          (me/spec--show-item (plist-put (copy-sequence item) :owner change)))
+      (let ((files (me/spec--artifact-files dir 'change)))
+        (unless files
+          (user-error "No artifacts in %s" change))
+        (let ((rel (me/spec--read-ordered
+                    (format "%s file: " change)
+                    (mapcar (lambda (file) (cons file file)) files))))
+          (me/spec--show-file (format "%s/%s" change rel)
+                              (expand-file-name rel dir)))))))
+
+(defun me/spec-org--follow (path _arg)
+  "Follow the `openspec:' link PATH, either CHANGE or CHANGE#ID."
+  (let ((parts (split-string path "#")))
+    (me/spec-org--open (car parts) (cadr parts))))
+
+(defun me/spec-org--read-change (prompt)
+  "Read the name of an active change with PROMPT.
+The changes of the current worktree and branch come first."
+  (let* ((context (me/spec--context))
+         (scope (me/spec--scope (car context) (cdr context)))
+         (owners (seq-filter (lambda (entry) (eq (plist-get entry :kind) 'change))
+                             (me/spec--artifact-owners scope))))
+    (unless owners
+      (user-error "No active OpenSpec change"))
+    (me/spec--read-ordered prompt
+                           (mapcar (lambda (entry)
+                                     (cons (plist-get entry :name)
+                                           (plist-get entry :name)))
+                                   owners))))
+
+(defun me/spec-org--complete (&optional _arg)
+  "Return an `openspec:' link to a change read from the user."
+  (concat "openspec:" (me/spec-org--read-change "OpenSpec change: ")))
+
+(org-link-set-parameters "openspec"
+                         :follow #'me/spec-org--follow
+                         :complete #'me/spec-org--complete)
+
+(defmacro me/spec-org--at-entry (&rest body)
+  "Run BODY on the Org heading at point, or on the entry of the agenda line."
+  (declare (indent 0) (debug t))
+  `(if (derived-mode-p 'org-agenda-mode)
+       (org-agenda-with-point-at-orig-entry nil ,@body)
+     (save-excursion
+       (org-back-to-heading t)
+       ,@body)))
+
+;;;###autoload
+(defun me/spec-org-link-change ()
+  "Add an OpenSpec change to the OPENSPEC property of the task at point.
+Works on an Org heading and on an agenda line."
+  (interactive)
+  (let ((change (me/spec-org--read-change "Link the task to change: ")))
+    (me/spec-org--at-entry
+      (org-entry-add-to-multivalued-property nil me/spec-org-property change))
+    (message "Linked to %s" change)))
+
+;;;###autoload
+(defun me/spec-org-open-change ()
+  "Open the OpenSpec change of the task at point.
+With several changes in its OPENSPEC property, ask which.  Works on an Org
+heading and on an agenda line."
+  (interactive)
+  (let ((changes (me/spec-org--at-entry
+                   (org-entry-get-multivalued-property nil me/spec-org-property))))
+    (unless changes
+      (user-error "This task has no %s property" me/spec-org-property))
+    (me/spec-org--open
+     (if (cdr changes)
+         (me/spec--read-ordered "Change: "
+                                (mapcar (lambda (c) (cons c c)) changes))
+       (car changes)))))
+
+(defun me/spec-org-linked ()
+  "Return the agenda headings that name OpenSpec changes, grouped by change.
+The result is ((CHANGE (TITLE . MARKER)...)...).  TITLE is the heading
+with its keyword.  The headings keep their file
+order.  An agenda file that cannot be read gives no heading."
+  (let (result)
+    (dolist (file (ignore-errors (org-agenda-files t)))
+      (ignore-errors
+        (with-current-buffer (find-file-noselect file)
+          (org-with-wide-buffer
+           (goto-char (point-min))
+           (let ((re (org-re-property me/spec-org-property)))
+             (while (re-search-forward re nil t)
+               (save-excursion
+                 (org-back-to-heading t)
+                 (let ((title (org-get-heading t t t t))
+                       (keyword (org-get-todo-state))
+                       (marker (point-marker)))
+                   (dolist (change (org-entry-get-multivalued-property
+                                    nil me/spec-org-property))
+                     (push (cons (if keyword (concat keyword " " title) title)
+                                 marker)
+                           (alist-get change result nil nil #'equal)))))))))))
+    (mapcar (lambda (entry) (cons (car entry) (nreverse (cdr entry))))
+            (nreverse result))))
+
+(defun me/spec-org-goto (marker)
+  "Show the Org heading at MARKER, unfolded."
+  (pop-to-buffer (marker-buffer marker))
+  (with-current-buffer (marker-buffer marker) ;. the selected window shows it, so its point follows
+    (goto-char marker)
+    (org-fold-show-context)))
+
+(provide 'me-spec-org)
+;;; me-spec-org.el ends here

@@ -16,7 +16,8 @@
 ;; per feature with its supervisor status (running, or stopped and why),
 ;; its round, and its open goal items, pending questions and deferred
 ;; candidates.  The "Changes" section has one entry per active change with
-;; its task progress and open tasks.  The feature and changes of the
+;; its task progress, open tasks and the Org tasks whose OPENSPEC property
+;; names it (see me-spec-org.el).  The feature and changes of the
 ;; current worktree and branch come first and expanded.
 ;;
 ;; `RET' on an entry shows its rendered source with the me-spec view.  The
@@ -25,6 +26,7 @@
 ;;; Code:
 
 (require 'me-spec)
+(require 'me-spec-org)
 (require 'magit-section)
 
 ;;; Readers
@@ -209,9 +211,10 @@ The section starts collapsed when HIDE is non-nil."
                                       (plist-get item :title))
                               'face 'shadow)))))))
 
-(defun me/spec-cockpit--insert-change (name dir hide)
+(defun me/spec-cockpit--insert-change (name dir hide &optional org-tasks)
   "Insert the section of change NAME, whose directory is DIR.
-The section starts collapsed when HIDE is non-nil."
+The section starts collapsed when HIDE is non-nil.  ORG-TASKS is the
+list of (TITLE . MARKER) of the Org headings linked to the change."
   (let ((tasks (me/spec-cockpit--tasks dir name)))
     (magit-insert-section (change name hide)
       (magit-insert-heading
@@ -221,7 +224,10 @@ The section starts collapsed when HIDE is non-nil."
         (magit-insert-section (task item)
           (insert (format "    %s  %s\n" (plist-get item :id)
                           (string-remove-prefix "[ ] "
-                                                (plist-get item :title)))))))))
+                                                (plist-get item :title))))))
+      (dolist (task org-tasks)
+        (magit-insert-section (orgtask (cdr task))
+          (insert (propertize "    org  " 'face 'shadow) (car task) "\n"))))))
 
 (defun me/spec-cockpit--insert (store scope running)
   "Insert the cockpit of the OpenSpec STORE in the current buffer.
@@ -241,7 +247,8 @@ matched nothing every entry is collapsed."
          (changes (me/spec-cockpit--order
                    hot-changes
                    (seq-remove (lambda (name) (equal name "archive"))
-                               (me/spec--subdirs changes-dir)))))
+                               (me/spec--subdirs changes-dir))))
+         (linked (me/spec-org-linked)))
     (magit-insert-section (cockpit)
       (insert (propertize "OpenSpec cockpit" 'face 'bold) "\n"
               (propertize
@@ -261,7 +268,8 @@ matched nothing every entry is collapsed."
         (dolist (name changes)
           (me/spec-cockpit--insert-change
            name (expand-file-name name changes-dir)
-           (not (member name hot-changes))))))))
+           (not (member name hot-changes))
+           (cdr (assoc name linked))))))))
 
 (defun me/spec-cockpit-refresh ()
   "Read the OpenSpec store again and redraw the cockpit.
@@ -281,7 +289,8 @@ the cockpit buffer signal a `user-error' and leave the buffer alone."
 (defun me/spec-cockpit-visit ()
   "Show the rendered source of the entry at point.
 A question or a task opens its own block; a feature, goal item or
-deferred line opens the feature's goal.md; a change opens its tasks.md.
+deferred line opens the feature's goal.md; a change opens its tasks.md;
+an Org task goes to its heading.
 When that file does not exist (a feature with only a state file, a change
 whose tasks all moved to tasks.done.md) signal a `user-error'."
   (interactive)
@@ -292,6 +301,8 @@ whose tasks all moved to tasks.done.md) signal a `user-error'."
     (pcase type
       ((or 'question 'task)
        (me/spec--show-item value))
+      ('orgtask
+       (me/spec-org-goto value))
       ((or 'feature 'goal 'deferred)
        (let* ((name (if (consp value) (car value) value))
               (file (expand-file-name (format "features/%s/goal.md" name)
