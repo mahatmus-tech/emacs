@@ -65,6 +65,7 @@ See =local.el.example= for the full list of overridable variables and their expe
 | =local-packages/me-dashboard= | The project dashboard (buffer, HTML export, agenda view) and the task board (buffer, HTML page, HTML page of a task); GPL-3.0-or-later, own tests |
 | =local-packages/me-task= | Task files for agenda headings: open or create, summary table (own tests) |
 | =local-packages/me-meeting= | Meeting notes for calendar events, their actions to the Inbox, the daily summary (own tests) |
+| =local-packages/me-spec= | OpenSpec lookup: a decision, question or task by ID with live preview, and whole change files, rendered as Org (own tests) |
 | =local-packages/ob-json.el=, =omarchy.el= | Small local packages: jq-backed JSON babel blocks, Omarchy theme sync              |
 | =ox-html-themes/<name>/=    | One folder per HTML export theme: =style.css= plus =assets/=                              |
 
@@ -105,7 +106,7 @@ The rendering is done by [[https://github.com/mahatmus-tech/init-panel][init-pan
   make check-packages   # byte-compile (warnings are errors) and ERT suites only
 #+end_src
 
-=make check= reads =early-init.el=, =custom.el= and =init.el= form by form, starts Emacs in batch mode with the whole configuration and expects it to finish, then byte-compiles and tests =me-dashboard=, =me-task= and =me-meeting=. The package suites also run on GitHub Actions against Emacs 29.4 and 30.1 (=.github/workflows/check.yml=).
+=make check= reads =early-init.el=, =custom.el= and =init.el= form by form, starts Emacs in batch mode with the whole configuration and expects it to finish, then byte-compiles and tests =me-dashboard=, =me-task=, =me-meeting= and =me-spec=. The package suites also run on GitHub Actions against Emacs 29.4 and 30.1 (=.github/workflows/check.yml=).
 
 * Performance
 
@@ -275,6 +276,20 @@ Two special blocks are drawn as callout cards: =#+begin_resumo= … =#+end_resum
 
 Multiple projects each get their own session; =M-x claude-code-ide-list-sessions= lists and switches between them.
 
+*** OpenSpec lookup (=C-c s=, =C-c S=)
+When Claude or the supervisor cites =D27=, =Q14= or a task such as =3.2=, put point on it (in the ghostel Claude buffer too, =C-c= goes through to Emacs) and press =C-c s= (~me/spec-lookup~). The ID under point is the initial input; the candidates show the ID, the owner (feature or change) and the title, and the item under the cursor is previewed while you move. Confirming leaves it shown.
+
+- The candidates come from the feature whose =goal.md= names this worktree as =Worktree:= and this Git branch as =Branch:= (its =decisions.md=, plus the =design.md= decisions and =tasks.md= tasks of the changes it lists under =Changes:=) and from an active change named like the branch. With no match, every change and feature of the store is offered, grouped by owner. When the same ID exists in several places, the feature's comes first.
+- =C-c S= (~me/spec-open-artifact~) picks a change or feature (the ones in scope first, then the other active changes, then archived ones) and then one of its files: proposal, design, specs and tasks of a change; goal, decisions, report and the latest round of a feature. The whole file is shown.
+- The text is converted from Markdown to Org with =pandoc= (it must be on =PATH=; without it the raw Markdown is shown and a message says so) and opens read-only in =*OpenSpec*=, with the reading view of every Org buffer and a link to the source file at the item's line. The window opens beside the Claude window; =q= closes it.
+- The store is not searched for: set ~me/spec-store~ in =local.el= to its =openspec= directory (see =local.el.example=).
+
+*** Claude tab mark (waiting, finished)
+A Claude session in a tab you are not looking at shows up in the tab bar: =●= (warning face) before the tab name when the session asks for input or permission, =✓= (success face) when it finished its turn. The mark goes away when the session's buffer is shown in the selected window, or when you come back to Emacs with that window already selected. With no Emacs frame focused, a desktop notification names the project and says what happened (~notifications-notify~, over D-Bus).
+
+- It works through the Emacs server, which starts at init (not in batch, and not when another Emacs already runs it). The Claude Code hook =~/.claude/hooks/claude-attention=, registered under =Notification= and =Stop= in =~/.claude/settings.json=, calls ~me/claude-attention~ (=custom.el=) with =emacsclient=. It does nothing in unattended sessions (=CLAUDE_UNATTENDED=) and when no server answers.
+- No mark is set when the session's buffer is already in the selected window of a focused frame.
+
 * Keybinding cheat sheet
 
 | Key             | Command                     | Does                                                          |
@@ -285,7 +300,9 @@ Multiple projects each get their own session; =M-x claude-code-ide-list-sessions
 | =C-c t=           | ~me/open-terminal~            | Terminal for the current project; a prefix argument starts a new one |
 | =C-c k=           | ~claude-code-ide-menu~        | Claude Code for the current project                           |
 | =C-c r=           | ~me/claude-review-branch~     | Claude =/code-review= on the current branch                     |
-| =C-c f=           | ~dirvish~                     | Open Dirvish here                                             |
+| =C-c s=           | ~me/spec-lookup~              | OpenSpec decision, question or task by ID (point on it), with live preview |
+| =C-c S=           | ~me/spec-open-artifact~       | Whole proposal, design, spec or tasks of a change, rendered   |
+| =C-c f=           | ~dirvish~                    | Open Dirvish here                                             |
 | =C-c F=           | ~dirvish-side~                | Focus the side panel from any window / toggle it from inside  |
 | =C-x t 2=         | ~me/new-scratch-tab~          | New tab showing =*scratch*=                                     |
 | =C-x t 0=         | ~tabspaces-kill-buffers-close-workspace~ | Close the tab and kill its exclusive buffers       |

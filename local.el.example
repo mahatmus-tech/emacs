@@ -37,6 +37,12 @@
 ;; (setq me/editor-font-weight 'light)
 ;; (setq me/editor-bold-weight 'semi-bold)
 
+;; OpenSpec store for the me-spec lookup (C-c s) and artifact viewer (C-c S):
+;; the store's openspec directory, the one that holds features/ and changes/.
+;; Unset, both commands stop with a message that names this variable. The
+;; viewer converts Markdown to Org, so it needs pandoc on PATH.
+(setq me/spec-store "~/repos/.openspec-stores/main/openspec")
+
 ;; Google Calendar accounts — (calendar-id file label face), one per
 ;; calendar. Drives org-gcal sync, the generated "Event — Google Calendar
 ;; (<label>)" capture templates (first is bound to "e", second to "E"),

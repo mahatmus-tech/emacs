@@ -18,6 +18,8 @@
 (declare-function auth-source-search "auth-source")
 (declare-function calfw-org--schedule-period-to-calendar "calfw-org")
 (declare-function calfw-org--tp "calfw-org")
+(declare-function claude-code-ide--get-buffer-name "claude-code-ide")
+(declare-function claude-code-ide--get-working-directory "claude-code-ide")
 (declare-function color-name-to-rgb "color")
 (declare-function color-rgb-to-hex "color")
 (declare-function dired-get-filename "dired")
@@ -36,6 +38,7 @@
 (declare-function magit-status-setup-buffer "magit-status")
 (declare-function make-calfw-event "calfw")
 (declare-function make-calfw-source "calfw")
+(declare-function notifications-notify "notifications")
 (declare-function omarchy--lookup-theme "omarchy")
 (declare-function org-archive-subtree "org-archive")
 (declare-function org-collect-keywords "org")
@@ -45,10 +48,12 @@
 (declare-function org-export-derived-backend-p "ox")
 (declare-function org-link-open-from-string "ol")
 (declare-function org-link-preview-refresh "ol")
+(declare-function tabspaces--buffer-list "tabspaces")
 (declare-function tabspaces--list-tabspaces "tabspaces")
 (declare-function tabspaces--local-buffer-p "tabspaces")
 (declare-function tabspaces-reset-buffer-list "tabspaces")
 (declare-function tabspaces-switch-or-create-workspace "tabspaces")
+(declare-function xml-escape-string "xml")
 
 ;;; Outline
 (defun me/outline-copy-visible (beg end) ;> copy helper — folding, faces and notes come from init-panel (init.el)
@@ -630,6 +635,94 @@ With prefix ARG (\\[universal-argument]) always start a new instance."
   (run-at-time 2 nil
                (lambda ()
                  (claude-code-ide-send-prompt "/code-review"))))
+
+(defvar me/claude-attention-buffers nil ;> (BUFFER . KIND) per Claude session that waits for the user or finished; KIND is `waiting' or `finished'
+  "Claude Code buffers that need the user, set by `me/claude-attention'.
+Each entry is (BUFFER . KIND), KIND being `waiting' (the session asks for
+input or permission) or `finished' (it ended its turn).  The tab that holds
+BUFFER shows the mark, see `me/claude-attention-tab-name'.")
+
+(defun me/claude-attention--notify (project kind message) ;> desktop notification for a session that needs the user while Emacs has no focus
+  "Send a desktop notification for the Claude session of PROJECT.
+KIND is `waiting' or `finished'; MESSAGE is the session's own text or nil.
+Errors, such as no D-Bus session, are ignored."
+  (ignore-errors
+    (require 'notifications)
+    (require 'xml) ;. xml-escape-string below; not preloaded, and a missing function would be swallowed here
+    (notifications-notify
+     :title (format "Claude: %s" project)
+     :body (concat (if (eq kind 'waiting) "waiting for you" "finished")
+                   (when (and message (not (string-empty-p message)))
+                     (concat "\n" (xml-escape-string message))))))) ;. markup servers read the body as markup, so & < > are escaped
+
+(defun me/claude-attention (dir kind &optional message) ;> called by the claude-attention hook through emacsclient: mark the tab of DIR's Claude session
+  "Flag the Claude Code session of the project holding DIR as needing the user.
+KIND is `waiting' or `finished'; MESSAGE is the session's own text, if any.
+Do nothing when the session has no buffer here, or when its buffer is shown
+in the selected window of a focused frame.  Otherwise record the session in
+`me/claude-attention-buffers', so its tab gets a mark, and, when no frame has
+focus, send a desktop notification.  Return nil, and never signal an error:
+the caller is a hook that must not disturb the Claude session."
+  (condition-case err
+      (when (fboundp 'claude-code-ide--get-buffer-name)
+        (let* ((root (let ((default-directory (file-name-as-directory
+                                               (expand-file-name dir))))
+                       (claude-code-ide--get-working-directory))) ;. the project root, as claude-code-ide names its buffers
+               (buffer (get-buffer (claude-code-ide--get-buffer-name root))))
+          (when (and buffer
+                     (not (and (eq buffer (window-buffer (selected-window)))
+                               (frame-focus-state)))) ;. already looking at it
+            (setf (alist-get buffer me/claude-attention-buffers nil nil #'eq) kind) ;. a newer event replaces the older mark
+            (force-mode-line-update t) ;. the tab bar is redrawn with the mode lines
+            (unless (seq-some #'frame-focus-state (frame-list)) ;. no frame has focus: the user is in another program
+              (me/claude-attention--notify
+               (file-name-nondirectory (directory-file-name root)) kind message)))))
+    (error (message "me/claude-attention: %S" err)))
+  nil)
+
+(defun me/claude-attention-tab-name (name _tab i) ;> `tab-bar-tab-name-format-functions' entry: a mark before the name of a tab that holds a waiting or finished Claude session
+  "Return NAME of tab number I with the mark of a Claude session that needs you.
+The mark is a dot for a waiting session and a check for a finished one;
+waiting wins when a tab holds both.  The tab's buffers come from
+`tabspaces--buffer-list' (tab index I-1): tabspaces keeps each tab's buffers in
+that internal list and has no public accessor for a tab other than the
+current one.  With no marked session the NAME is returned as it is."
+  (let* ((buffers (and me/claude-attention-buffers
+                       (fboundp 'tabspaces--buffer-list)
+                       (tabspaces--buffer-list nil (1- i))))
+         (kinds (delq nil (mapcar (lambda (buffer)
+                                    (alist-get buffer me/claude-attention-buffers
+                                               nil nil #'eq))
+                                  buffers)))
+         (kind (cond ((memq 'waiting kinds) 'waiting)
+                     (kinds 'finished))))
+    (if kind
+        (concat (if (eq kind 'waiting)
+                    (propertize "● " 'face 'warning)
+                  (propertize "✓ " 'face 'success))
+                name)
+      name)))
+
+(defun me/claude-attention-clear (&rest _) ;> drop the mark of the session now shown in the selected window, and of killed ones
+  "Remove the seen and the dead entries of `me/claude-attention-buffers'.
+A session is seen when its buffer is shown in the selected window of a
+focused frame.  Run from the window and focus change hooks, which pass
+arguments that are not needed."
+  (when me/claude-attention-buffers
+    (let* ((shown (and (frame-focus-state) (window-buffer (selected-window))))
+           (kept (seq-filter (lambda (entry)
+                               (and (buffer-live-p (car entry))
+                                    (not (eq (car entry) shown))))
+                             me/claude-attention-buffers)))
+      (unless (= (length kept) (length me/claude-attention-buffers))
+        (setq me/claude-attention-buffers kept)
+        (force-mode-line-update t)))))
+
+(add-hook 'window-selection-change-functions #'me/claude-attention-clear) ;> the mark goes when the user selects the Claude window
+(add-hook 'window-buffer-change-functions #'me/claude-attention-clear) ;. or when that window gets the Claude buffer, and a killed buffer's entry goes with the next change
+(add-function :after after-focus-change-function #'me/claude-attention-clear) ;. back to Emacs with the Claude window already selected: no window change happens, only the focus changes
+(with-eval-after-load 'tab-bar ;. tab-bar.el defines the defaults of the list below; an add-hook before it loads would replace them
+  (add-hook 'tab-bar-tab-name-format-functions #'me/claude-attention-tab-name -50)) ;. depth -50: before the face function, so the mark is drawn in the tab's face
 
 (defun me/org-roam-capture-finalize () ;> :finalize for org-roam-capture-templates, see init.el
   "Switch to the captured note and refresh `dirvish-side' to track it.

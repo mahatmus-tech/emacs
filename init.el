@@ -470,6 +470,14 @@
               (when (string-prefix-p "claude:" (buffer-name))
                 (display-line-numbers-mode -1)))))
 
+(use-package server ;> emacsclient socket: the claude-attention hook (~/.claude/hooks) reaches this Emacs through it to mark the tab of a Claude session that waits or finished
+  :straight nil ;. built-in
+  :hook (after-init . (lambda ()
+                        (unless noninteractive ;. the batch checks (make check-init) must not listen
+                          (require 'server)
+                          (unless (server-running-p) ;. a second Emacs leaves the first one's server alone
+                            (server-start))))))
+
 ;;; Version Control
 (use-package magit-section ;> section engine of the *Dashboard* buffer (C-c D) — already installed as a magit dependency
   :commands magit-section-mode) ;. autoload only: `me/dashboard' requires it on first use
@@ -836,6 +844,13 @@
   :commands (me/board me/board-export me/task-html) ;. autoload only: nothing loads until one of the keys
   :bind (("C-c n b" . me/board) ;. *Board* buffer; e there exports the HTML board
          ("C-c n h" . me/task-html))) ;. on a task heading, an agenda line or inside a task file
+
+(use-package me-spec ;> OpenSpec lookup: a decision, question or task by ID with live preview (C-c s), a whole artifact (C-c S), rendered as Org beside the chat
+  :straight nil ;. local package — local-packages/me-spec
+  :load-path "local-packages/me-spec" ;. the package directory, not the file
+  :commands (me/spec-lookup me/spec-open-artifact) ;. autoload only: nothing loads until one of the keys
+  :bind (("C-c s" . me/spec-lookup) ;. the ID under point is the initial input, also in the Claude (ghostel) buffer: ghostel passes C-c through to Emacs
+         ("C-c S" . me/spec-open-artifact))) ;. proposal, design, specs or tasks of a change; goal, decisions or report of a feature
 
 (use-package org-super-agenda ;> grouped agenda: section headers from category, tag and outline path
   :after org
