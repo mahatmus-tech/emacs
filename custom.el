@@ -636,6 +636,18 @@ With prefix ARG (\\[universal-argument]) always start a new instance."
                (lambda ()
                  (claude-code-ide-send-prompt "/code-review"))))
 
+;; [fix]: an Emacs started while another still holds the socket (a hung
+;; one being killed, say) skipped `server-start' for good, and when the old
+;; one died the socket went with it: emacsclient, and so the claude-attention
+;; hook, reached nothing until a manual server-start (2026-12-11).
+(defun me/server-start-when-free () ;> start the emacsclient server now, or once the Emacs that holds it exits
+  "Start the server, or check again in a minute while another Emacs holds it."
+  (require 'server)
+  (unless (process-live-p (bound-and-true-p server-process))
+    (if (server-running-p)
+        (run-with-timer 60 nil #'me/server-start-when-free)
+      (server-start))))
+
 (defvar me/claude-attention-buffers nil ;> (BUFFER . KIND) per Claude session that waits for the user or finished; KIND is `waiting' or `finished'
   "Claude Code buffers that need the user, set by `me/claude-attention'.
 Each entry is (BUFFER . KIND), KIND being `waiting' (the session asks for

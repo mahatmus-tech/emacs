@@ -484,9 +484,7 @@
   :straight nil ;. built-in
   :hook (after-init . (lambda ()
                         (unless noninteractive ;. the batch checks (make check-init) must not listen
-                          (require 'server)
-                          (unless (server-running-p) ;. a second Emacs leaves the first one's server alone
-                            (server-start))))))
+                          (me/server-start-when-free))))) ;. a second Emacs leaves the first one's server alone and takes over when it exits
 
 ;;; Version Control
 (use-package magit-section ;> section engine of the *Dashboard* buffer (C-c D) — already installed as a magit dependency
