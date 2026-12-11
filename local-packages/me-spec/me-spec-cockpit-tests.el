@@ -175,7 +175,7 @@ fb has the state phase=stop with reason cap.  Each change has one open task."
       (let ((text (buffer-string)))
         (should (< (string-match "^  fa " text) (string-match "^  fb " text)))
         (should (< (string-match "^  ca " text) (string-match "^  cb " text)))
-        (should (string-match-p "running" text))
+        (should (string-match-p "^  fa .*▶ run  round 01" text))
         (should (string-match-p "stopped: cap" text))
         (should (string-match-p "goals 1 · questions 1" text))
         (should (string-match-p "^  ca .* 0/1" text)))
@@ -436,6 +436,94 @@ fb has the state phase=stop with reason cap.  Each change has one open task."
                                             children))))))))))
         (when (get-buffer "*OpenSpec Cockpit*")
           (kill-buffer "*OpenSpec Cockpit*"))))))
+
+(ert-deftest me-spec-cockpit-live-round-and-reports ()
+  "A running round shows its phase and change; reports list what stayed open."
+  (me-spec-cockpit-tests--with-store store
+    (me-spec-cockpit-tests--write store "features/fl/state" "phase=run\nround=02\nchanges=ca,cb\nreason=\n")
+    (me-spec-cockpit-tests--write store "features/fl/goal.md" "# Goal\n")
+    (me-spec-cockpit-tests--write
+     store "features/fl/rounds/02-ca.autopilot.md"
+     (concat "# Autopilot report: ca\n\n- verdict:\n\n```\nverdict=fold\nopen-questions:\n- old.clj:1 fixed later\n"
+             "outside-the-diff:\n```\n- verdict:\n\n```\nverdict=clean\ndropped:\n- x nit\nopen-questions:\n"
+             "- a.clj:9 tie order\noutside-the-diff:\n- b.clj:3 other window\n```\n\n"
+             "- commit: abc\n- result: autopilot result=clean reason=ok commit=abc report=x\n"))
+    (me-spec-cockpit-tests--write store "features/fl/rounds/02-cb.autopilot.md" "# Autopilot report: cb\n\n- mode: branch\n")
+    (me-spec-cockpit-tests--write
+     store "changes/ca/design.md"
+     "# Design\n\n## Decisions taken without the user\n\n- **Lead one**: why.\n- Plain two\n\n## Risks\n\n- not this\n")
+    (me-spec-cockpit-tests--write store "changes/cb/tasks.md" "## 1. G\n\n- [x] 1.1 Done\n- [ ] 1.2 Next\n")
+    (let ((data (me/spec-cockpit--feature-data "fl" (expand-file-name "features/fl" store) '("fl"))))
+      (should (equal (seq-take (plist-get data :live) 6) '(:phase "run" :change "cb" :index 2)))
+      (should (equal (plist-get (plist-get (plist-get data :live) :tasks) :done) 1))
+      (let ((ca (car (plist-get data :reports))))
+        (should (equal (plist-get (plist-get ca :report) :open) '("a.clj:9 tie order")))
+        (should (equal (plist-get (plist-get ca :report) :outside) '("b.clj:3 other window")))
+        (should (equal (plist-get ca :decisions) '("Lead one" "Plain two"))))
+      (should-not (plist-get (plist-get (nth 1 (plist-get data :reports)) :report) :result)))
+    (let ((data (me/spec-cockpit--feature-data "fl" (expand-file-name "features/fl" store) nil)))
+      (should-not (plist-get data :live))
+      (with-temp-buffer
+        (magit-section-mode)
+        (let ((inhibit-read-only t))
+          (me/spec-cockpit--insert-report (nth 1 (plist-get data :reports))))
+        (should (string-match-p "■ no result" (buffer-string)))))
+    (cl-letf (((symbol-function 'me/spec-agents) (lambda () nil))
+              ((symbol-function 'me/spec-org-deliveries) (lambda () nil))
+              ((symbol-function 'me/spec-org-linked) (lambda () nil)))
+      (with-temp-buffer
+        (me/spec-cockpit-mode)
+        (let ((inhibit-read-only t))
+          (me/spec-cockpit--insert store (list :matched t :features '("fl")) '("fl")))
+        (let ((text (buffer-string)))
+          (should (string-match-p "^  fl .*▶ run 2/2  round 02" text))
+          (should (string-match-p "^      ▶ cb .*  1/2" text))
+          (should (string-match-p "^      autopilot ca .*✓ clean  open 1 · outside 1 · decisions 2$" text))
+          (should (string-match-p "^        \\? a.clj:9 tie order$" text))
+          (should (string-match-p "^        ↗ b.clj:3 other window$" text))
+          (should (string-match-p "^        ◇ Lead one$" text))
+          (should (string-match-p "^      autopilot cb .*◐ running" text)))
+        (let (shown)
+          (cl-letf (((symbol-function 'me/spec--show-file) (lambda (title _file) (setq shown title))))
+            (goto-char (point-min))
+            (re-search-forward "^        \\? ")
+            (me/spec-cockpit-visit)
+            (should (equal shown "02-ca.autopilot.md"))
+            (re-search-forward "^        ◇ ")
+            (me/spec-cockpit-visit)
+            (should (equal shown "design.md"))))))))
+
+(ert-deftest me-spec-cockpit-notion ()
+  "N types an org-task request for the linked task; no task points to t."
+  (me-spec-cockpit-tests--with-store store
+    (me-spec-cockpit-tests--write store "changes/cn/tasks.md" "## 1. G\n\n- [ ] 1.1 Open\n")
+    (me-spec-cockpit-tests--write store "changes/cz/tasks.md" "## 1. G\n\n- [ ] 1.1 Open\n")
+    (let* ((org (me-spec-cockpit-tests--write store "t.org" "* TODO Ship cn\n* TODO Other\n"))
+           (marker (with-current-buffer (find-file-noselect org)
+                     (goto-char (point-min)) (point-marker)))
+           sent)
+      (unwind-protect
+          (cl-letf (((symbol-function 'me/spec-agents) (lambda () nil))
+                    ((symbol-function 'me/spec-org-deliveries) (lambda () nil))
+                    ((symbol-function 'me/spec-org-linked)
+                     (lambda () (list (cons "cn" (list (cons "TODO Ship cn" marker))))))
+                    ((symbol-function 'me/spec-agents--choose) (lambda (&rest _) (list :name "s")))
+                    ((symbol-function 'me/spec-agents-send) (lambda (_agent text) (setq sent text))))
+            (with-temp-buffer
+              (me-spec-cockpit-tests--insert store)
+              (goto-char (point-min))
+              (re-search-forward "^  cn ")
+              (me/spec-cockpit-notion)
+              (should (equal sent (format "Use a skill org-task para enviar ao Notion, ou atualizar lá, a task \"Ship cn\" (%s:1), ligada à change cn."
+                                          (abbreviate-file-name org))))
+              (setq sent nil)
+              (re-search-forward "^      org ")
+              (me/spec-cockpit-notion)
+              (should (string-match-p "\"Ship cn\" .*change cn\\.$" sent))
+              (goto-char (point-min))
+              (re-search-forward "^  cz ")
+              (should-error (me/spec-cockpit-notion) :type 'user-error)))
+        (kill-buffer (marker-buffer marker))))))
 
 (provide 'me-spec-cockpit-tests)
 ;;; me-spec-cockpit-tests.el ends here

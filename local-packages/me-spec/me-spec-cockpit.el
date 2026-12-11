@@ -17,8 +17,9 @@
 ;; "Agents" lists the Claude sessions of this Emacs with their state
 ;; (see me-spec-agents.el); "Deliveries" the changes with open Org tasks,
 ;; nearest deadline first; "Features" one entry per feature with its
-;; supervisor status, round, open goal items, pending questions and folded
-;; deferred candidates; "Changes" one entry per change with open tasks,
+;; supervisor status (the phase and the running change while it runs),
+;; round, open goal items, pending questions, what the autopilot left in
+;; the last round, and folded deferred candidates; "Changes" one entry per change with open tasks,
 ;; its task progress, open tasks and the Org tasks whose OPENSPEC property
 ;; names it (see me-spec-org.el); "Complete" the changes whose tasks are
 ;; all done, folded; "Finished" the features whose supervisor met the
@@ -184,6 +185,81 @@ phase is stop (REASON is ? when empty), else \"phase PHASE\", else
            (concat "phase " phase))
           (t "no state"))))
 
+(defun me/spec-cockpit--report-items (key)
+  "Return the \"- \" lines after the last line KEY: in the current buffer.
+KEY is open-questions or outside-the-diff, the lists of the review
+verdict the autopilot copies into its report; each review round adds a
+verdict, and the last one is what stayed unfixed."
+  (goto-char (point-max))
+  (when (re-search-backward (concat "^" key ":$") nil t)
+    (forward-line 1)
+    (let (items)
+      (while (looking-at "^- \\(.*\\)$")
+        (push (match-string-no-properties 1) items)
+        (forward-line 1))
+      (nreverse items))))
+
+(defun me/spec-cockpit--report (file)
+  "Return the autopilot report FILE as a plist, or nil when it is missing.
+The plist holds :file, :result and :reason (from the closing \"- result:\"
+line, nil while the autopilot still runs), and :open and :outside, the
+open questions and the findings outside the diff of the last review."
+  (when (file-readable-p file)
+    (with-temp-buffer
+      (insert-file-contents file)
+      (list :file file
+            :result (and (re-search-forward
+                          "^- result: autopilot result=\\(\\S-+\\) reason=\\(\\S-+\\)" nil t)
+                         (match-string-no-properties 1))
+            :reason (match-string-no-properties 2)
+            :open (me/spec-cockpit--report-items "open-questions")
+            :outside (me/spec-cockpit--report-items "outside-the-diff")))))
+
+(defun me/spec-cockpit--decisions (change)
+  "Return the decisions CHANGE's design.md says were taken without the user.
+They are the \"- \" lines under the heading \"Decisions taken without the
+user\", each cut to its bold lead when it has one.  Return nil when the
+file or the heading is missing."
+  (when-let* ((dir (me/spec-org--change-dir change))
+              (file (expand-file-name "design.md" dir))
+              ((file-readable-p file)))
+    (with-temp-buffer
+      (insert-file-contents file)
+      (when (re-search-forward "^#+ Decisions taken without the user" nil t)
+        (let ((end (save-excursion (if (re-search-forward "^#" nil t) (point) (point-max))))
+              items)
+          (while (re-search-forward "^- \\(.*\\)$" end t)
+            (let ((text (match-string-no-properties 1)))
+              (push (if (string-match "\\`\\*\\*\\(.+?\\)\\*\\*" text) (match-string 1 text) text)
+                    items)))
+          (nreverse items))))))
+
+(defun me/spec-cockpit--round (dir state)
+  "Return the autopilot reports of the last round of the feature in DIR.
+STATE is its state alist.  Each entry is (CHANGE . REPORT), REPORT a
+plist from `me/spec-cockpit--report' or nil when that change has not
+started, in the run order of the state's changes line."
+  (let ((round (cdr (assoc "round" state))))
+    (mapcar (lambda (change)
+              (cons change (me/spec-cockpit--report
+                            (expand-file-name (format "rounds/%s-%s.autopilot.md" round change)
+                                              dir))))
+            (split-string (or (cdr (assoc "changes" state)) "") "," t "[ \t]+"))))
+
+(defun me/spec-cockpit--live (state reports)
+  "Return where a running supervisor is, from its STATE and round REPORTS.
+The plist holds :phase and, in the run phase, :change, the first change
+whose report has no result line yet (the autopilot writes it when it
+ends), with :index and :count, its place in the round."
+  (let* ((phase (cdr (assoc "phase" state)))
+         (current (and (equal phase "run")
+                       (seq-position reports nil
+                                     (lambda (entry _) (null (plist-get (cdr entry) :result)))))))
+    (append (list :phase (if (member phase '(nil "")) "?" phase))
+            (when current
+              (list :change (car (nth current reports))
+                    :index (1+ current) :count (length reports))))))
+
 ;;; Buffer
 
 (defconst me/spec-cockpit-buffer-name "*OpenSpec Cockpit*"
@@ -334,12 +410,25 @@ The bar of COLOR starts at `me/spec-cockpit-bar-column'; TAIL follows."
 (defun me/spec-cockpit--feature-data (name dir running)
   "Return the plist of feature NAME read from DIR.
 RUNNING is the list of the features whose supervisor unit is active."
-  (let ((state (me/spec-cockpit--state dir)))
+  (let* ((state (me/spec-cockpit--state dir))
+         (running-p (member name running))
+         (reports (me/spec-cockpit--round dir state))
+         (live (and running-p (me/spec-cockpit--live state reports))))
     (list :name name
           :goal (me/spec-cockpit--goal dir)
           :pending (me/spec-cockpit--pending dir name)
-          :status (me/spec-cockpit--status state (member name running))
-          :round (cdr (assoc "round" state)))))
+          :status (me/spec-cockpit--status state running-p)
+          :round (cdr (assoc "round" state))
+          :live (if-let* ((change (plist-get live :change))
+                          (change-dir (me/spec-org--change-dir change)))
+                    (append live (list :tasks (me/spec-cockpit--tasks change-dir change)))
+                  live)
+          :reports (seq-keep (lambda (entry) ;. a change counts once its report exists or its design logged a decision
+                               (let ((decisions (me/spec-cockpit--decisions (car entry))))
+                                 (when (or (cdr entry) decisions)
+                                   (list :change (car entry) :report (cdr entry)
+                                         :decisions decisions :running (and running-p t)))))
+                             reports))))
 
 (defun me/spec-cockpit--insert-feature (feature hide)
   "Insert the section of FEATURE, a plist from `me/spec-cockpit--feature-data'.
@@ -348,12 +437,20 @@ The section starts collapsed when HIDE is non-nil."
          (goal (plist-get feature :goal))
          (pending (plist-get feature :pending))
          (status (plist-get feature :status))
-         (round (plist-get feature :round)))
+         (round (plist-get feature :round))
+         (live (plist-get feature :live)))
     (magit-insert-section (feature name hide)
       (magit-insert-heading
         (concat "  " (me/spec-cockpit--face name 'me/spec-cockpit-name)
                 (me/spec-cockpit--align (me/spec-cockpit--bar-column))
-                (cond ((equal status "running")
+                (cond (live ;. the phase the round is in, and which change of it runs
+                       (me/spec-cockpit--face
+                        (concat "▶ " (plist-get live :phase)
+                                (if (plist-get live :index)
+                                    (format " %d/%d" (plist-get live :index) (plist-get live :count))
+                                  ""))
+                        'success))
+                      ((equal status "running")
                        (me/spec-cockpit--face "▶ running" 'success))
                       ((string-prefix-p "stopped" status)
                        (me/spec-cockpit--face (concat "■ " status) 'warning))
@@ -364,6 +461,13 @@ The section starts collapsed when HIDE is non-nil."
                          (length (plist-get goal :open))
                          (length pending))
                  'shadow)))
+      (when-let* ((change (plist-get live :change))
+                  (tasks (plist-get live :tasks)))
+        (magit-insert-section (change change) ;. RET, a, d and w work on it as on any change
+          (insert (me/spec-cockpit--row 6 (concat "▶ " change) 'success
+                                        (plist-get tasks :done) (plist-get tasks :total)
+                                        (alist-get 'ok me/spec-cockpit-colors))
+                  "\n")))
       (dolist (item (plist-get goal :open))
         (magit-insert-section (goal (cons name (plist-get item :id)))
           (insert "      " (me/spec-cockpit--id (plist-get item :id)) " "
@@ -376,6 +480,7 @@ The section starts collapsed when HIDE is non-nil."
                       (me/spec-cockpit--face "  review" 'warning)
                     "")
                   "\n")))
+      (mapc #'me/spec-cockpit--insert-report (plist-get feature :reports))
       (when-let* ((deferred (plist-get goal :deferred)))
         (magit-insert-section (deferred-list name t) ;. folded: candidates wait for a propose text, not for today
           (magit-insert-heading
@@ -388,6 +493,47 @@ The section starts collapsed when HIDE is non-nil."
                                    8)
                                   'shadow)
                       "\n"))))))))
+
+(defun me/spec-cockpit--insert-report (entry)
+  "Insert what the autopilot left for you in one change of the last round.
+ENTRY is a plist of `me/spec-cockpit--feature-data' :reports: the
+heading gives the result and counts, the body lists the open
+questions (?), the findings outside the diff (↗) and the decisions
+taken without you (◇).  It starts folded when nothing is unfixed and
+the run did not stop."
+  (let* ((report (plist-get entry :report))
+         (result (plist-get report :result))
+         (open (plist-get report :open))
+         (outside (plist-get report :outside))
+         (decisions (plist-get entry :decisions))
+         (design (expand-file-name "design.md" (me/spec-org--change-dir (plist-get entry :change)))))
+    (magit-insert-section (report entry (not (or open outside (equal result "stop"))))
+      (magit-insert-heading
+        (concat "      " (me/spec-cockpit--face "autopilot" 'shadow) " "
+                (me/spec-cockpit--face
+                 (truncate-string-to-width (plist-get entry :change)
+                                           (- (me/spec-cockpit--bar-column) 18) nil nil "…")
+                 'default)
+                (me/spec-cockpit--align (me/spec-cockpit--bar-column))
+                (pcase result
+                  ("clean" (me/spec-cockpit--face "✓ clean" 'success))
+                  ("stop" (me/spec-cockpit--face (concat "■ " (plist-get report :reason)) 'warning))
+                  (_ (cond ((not report) (me/spec-cockpit--face "not run" 'shadow))
+                           ((plist-get entry :running) (me/spec-cockpit--face "◐ running" 'shadow))
+                           (t (me/spec-cockpit--face "■ no result" 'warning))))) ;. the run died before the autopilot closed its report
+                (me/spec-cockpit--face
+                 (format "  open %d · outside %d · decisions %d"
+                         (length open) (length outside) (length decisions))
+                 'shadow)))
+      (dolist (item (append (mapcar (lambda (text) (list "?" text 'warning)) open)
+                            (mapcar (lambda (text) (list "↗" text 'shadow)) outside)))
+        (magit-insert-section (report-item (plist-get report :file))
+          (insert "        " (me/spec-cockpit--face (car item) (nth 2 item)) " "
+                  (me/spec-cockpit--fit (nth 1 item) 10) "\n")))
+      (dolist (text decisions)
+        (magit-insert-section (decision design)
+          (insert "        " (me/spec-cockpit--face "◇" 'font-lock-constant-face) " "
+                  (me/spec-cockpit--fit text 10) "\n"))))))
 
 (defun me/spec-cockpit--insert-change (name tasks hide &optional org-tasks)
   "Insert the section of change NAME with TASKS from `me/spec-cockpit--tasks'.
@@ -548,7 +694,7 @@ SCOPE goes to the Complete section, folded."
               (me/spec-cockpit--face
                (concat (me/spec-cockpit--fit
                         (concat "RET open · a apply · m mark · A archive · d diff · e edit · D deadline"
-                                " · t task · w worktree · R resume · r/k/h supervisor · s sprint · g refresh")
+                                " · t task · N notion · w worktree · R resume · r/k/h supervisor · s sprint · g refresh")
                         6)
                        " · ? keys\n")
                'shadow)
@@ -609,9 +755,9 @@ SCOPE goes to the Complete section, folded."
 (defun me/spec-cockpit--signature ()
   "Return what the cockpit shows that can change behind its back.
 The name and state of every agent session, and the modification time of
-every tasks.md of an active change and every goal.md, decisions.md and
-state file of a feature.  Reading it takes a few milliseconds; drawing
-the cockpit takes about 140."
+every tasks.md of an active change and every goal.md, decisions.md,
+state file and autopilot report of a feature.  Reading it takes a few
+milliseconds; drawing the cockpit takes about 140."
   (let ((store (me/spec--store)))
     (list (mapcar (lambda (agent) (cons (plist-get agent :name) (plist-get agent :state)))
                   (me/spec-agents))
@@ -619,7 +765,8 @@ the cockpit takes about 140."
                                              (file-attributes file))))
                   (mapcan (lambda (glob) (file-expand-wildcards (expand-file-name glob store)))
                           '("changes/*/tasks.md" "features/*/goal.md"
-                            "features/*/decisions.md" "features/*/state"))))))
+                            "features/*/decisions.md" "features/*/state"
+                            "features/*/rounds/*.autopilot.md"))))))
 
 (defun me/spec-cockpit--watch ()
   "Redraw each shown cockpit whose sessions or store files changed.
@@ -656,7 +803,8 @@ the cockpit buffer signal a `user-error' and leave the buffer alone."
   "Show the rendered source of the entry at point.
 A question or a task opens its own block; a feature, goal item or
 deferred line opens the feature's goal.md; a change or a delivery opens
-its tasks.md;
+its tasks.md; an autopilot report line opens the report, a decision
+the change's design.md;
 an Org task goes to its heading; an agent switches to its buffer.
 When that file does not exist (a feature with only a state file, a change
 whose tasks all moved to tasks.done.md) signal a `user-error'."
@@ -672,6 +820,14 @@ whose tasks all moved to tasks.done.md) signal a `user-error'."
        (me/spec-org-goto value))
       ('agent
        (pop-to-buffer value))
+      ((or 'report 'report-item 'decision)
+       (let ((file (if (eq type 'report)
+                       (or (plist-get (plist-get value :report) :file)
+                           (expand-file-name "design.md" (me/spec-org--change-dir (plist-get value :change))))
+                     value)))
+         (unless (file-readable-p file)
+           (user-error "No file %s" file))
+         (me/spec--show-file (file-name-nondirectory file) file)))
       ((or 'feature 'goal 'deferred 'deferred-list)
        (let* ((name (if (consp value) (car value) value))
               (file (expand-file-name (format "features/%s/goal.md" name)
@@ -733,6 +889,7 @@ it instead.  Elsewhere signal a `user-error'."
     (define-key map "R" #'me/spec-cockpit-resume)
     (define-key map "?" #'describe-mode)
     (define-key map "D" #'me/spec-cockpit-deadline)
+    (define-key map "N" #'me/spec-cockpit-notion)
     (define-key map "q" #'quit-window)
     map)
   "Keymap of `me/spec-cockpit-mode'.")
@@ -792,6 +949,41 @@ delivery shows its new date and enters the sprint window."
       (call-interactively #'org-deadline))
     (when (derived-mode-p 'me/spec-cockpit-mode)
       (me/spec-cockpit-refresh))))
+
+(defun me/spec-cockpit--notion-text (title file line change)
+  "Return the org-task request for the task TITLE at FILE:LINE of CHANGE.
+CHANGE may be nil."
+  (format "Use a skill org-task para enviar ao Notion, ou atualizar lá, a task \"%s\" (%s:%d)%s."
+          title (abbreviate-file-name file) line
+          (if change (format ", ligada à change %s" change) "")))
+
+(defun me/spec-cockpit-notion ()
+  "Type a request to send or update in Notion the Org task at point.
+On an Org task line that task; on a change or delivery its linked task,
+asked when there are several.  The text asks the org-task skill of the
+session you pick to do it; nothing is submitted.  A change without a
+linked task signals a `user-error' that points to the t key."
+  (interactive)
+  (let* ((section (magit-current-section))
+         (orgtask-p (eq (oref section type) 'orgtask))
+         (parent (if orgtask-p (oref section parent) section))
+         (change (and parent (memq (oref parent type) '(change delivery)) (oref parent value)))
+         (marker
+          (if orgtask-p
+              (oref section value)
+            (let ((tasks (cdr (assoc (or change (me/spec-cockpit--change-at-point))
+                                     (me/spec-org-linked)))))
+              (cond ((null tasks)
+                     (user-error "No Org task for %s; t creates one" change))
+                    ((cdr tasks)
+                     (cdr (assoc (completing-read "Send to Notion: " tasks nil t) tasks)))
+                    (t (cdar tasks))))))
+         (place (org-with-point-at marker
+                  (list (substring-no-properties (org-get-heading t t t t))
+                        (buffer-file-name (buffer-base-buffer)) (line-number-at-pos)))))
+    (me/spec-agents-send
+     (me/spec-agents--choose "Notion in session: " (nth 1 place))
+     (apply #'me/spec-cockpit--notion-text (append place (list change))))))
 
 (defun me/spec-cockpit-mark ()
   "Mark or unmark the change at point for `me/spec-cockpit-archive', then move on."
@@ -978,8 +1170,13 @@ e visits the question or task at point to answer it (`me/spec-cockpit-edit'),
 D sets the deadline of an Org task (`me/spec-cockpit-deadline'), m marks
 changes for A (U unmarks all), r types /opsx-supervisor for the feature at
 point, k stops its supervisor unit, h shows its handback.md, R resumes a
-past Claude session (`me/spec-cockpit-resume'), ? lists the keys and q
+past Claude session (`me/spec-cockpit-resume'), N types a request to send
+the Org task to Notion (`me/spec-cockpit-notion'), ? lists the keys and q
 quits the window.
+A running feature shows its phase and, in the run phase, the change the
+autopilot works on with its task bar; each change of the last round has
+an autopilot line with its open questions, findings outside the diff and
+decisions taken without you.
 The buffer never writes to the store; t writes only the Org task file.
 It is drawn again when its window gets wider or narrower, so the bars
 keep fitting (`me/spec-cockpit--refit'), and when a session changes
@@ -1000,6 +1197,18 @@ The redraw runs from a timer, outside the redisplay that runs this hook."
                      (when (and (derived-mode-p 'me/spec-cockpit-mode)
                                 (not (eql me/spec-cockpit--column (me/spec-cockpit--bar-column))))
                        (me/spec-cockpit-refresh)))))))
+
+;;;###autoload
+(defun me/spec-cockpit-prewarm ()
+  "Load and read what the first cockpit needs, so `C-c O' opens fast.
+That is this package, the Org agenda files and the parse cache of the
+store: about 0.9 s once after a restart, 0.1 s after it.  Meant for an
+idle timer; an error, a missing store for instance, is only logged."
+  (with-demoted-errors "Cockpit prewarm: %S"
+    (with-temp-buffer
+      (magit-section-mode) ;. not the cockpit mode: no watch timer, no resize hook
+      (let ((inhibit-read-only t))
+        (me/spec-cockpit--insert (me/spec--store) nil nil)))))
 
 ;;;###autoload
 (defun me/spec-cockpit ()

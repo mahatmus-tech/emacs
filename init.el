@@ -866,7 +866,10 @@
 (use-package me-spec-cockpit ;> OpenSpec cockpit: features with supervisor status, changes with task progress (C-c O)
   :straight nil ;. second file of the local package me-spec
   :load-path "local-packages/me-spec" ;. the package directory, not the file
-  :bind ("C-c O" . me/spec-cockpit)) ;. C-c o is the project workspace; O is free
+  :commands me/spec-cockpit-prewarm ;. autoload for the idle timer below
+  :bind ("C-c O" . me/spec-cockpit) ;. C-c o is the project workspace; O is free
+  :init
+  (run-with-idle-timer 5 nil #'me/spec-cockpit-prewarm)) ;. the first C-c O after a restart took 0.9 s (package, Org agenda files, store parse); done once while Emacs waits
 
 (use-package me-spec-agents ;> Claude sessions of this Emacs: the cockpit's Agents list, and a comment on the line, region or diff hunk at point sent to one (C-c m)
   :straight nil ;. fourth file of the local package me-spec
