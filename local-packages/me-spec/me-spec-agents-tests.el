@@ -195,6 +195,35 @@ it is what `agent-shell-status' returns there."
               (should-error (me/spec-cockpit-apply) :type 'user-error))))
       (delete-directory me/spec-store t))))
 
+;;; Archive from the cockpit
+
+(ert-deftest me-spec-agents-cockpit-archive ()
+  "A on a change or one of its tasks types /openspec-archive-change."
+  (let ((me/spec-store (make-temp-file "me-spec-agents" t)) sent)
+    (unwind-protect
+        (progn
+          (make-directory (expand-file-name "changes/ca" me/spec-store) t)
+          (with-temp-file (expand-file-name "changes/ca/tasks.md" me/spec-store)
+            (insert "## 1. Todo\n\n- [ ] 1.1 Do it\n"))
+          (cl-letf (((symbol-function 'me/spec-agents) (lambda () nil))
+                    ((symbol-function 'me/spec-org-deliveries) (lambda () nil))
+                    ((symbol-function 'me/spec-org-linked) (lambda () nil))
+                    ((symbol-function 'me/spec-agents--choose)
+                     (lambda (&rest _) (list :name "s")))
+                    ((symbol-function 'me/spec-agents-send)
+                     (lambda (_agent text) (setq sent text))))
+            (with-temp-buffer
+              (me/spec-cockpit-mode)
+              (let ((inhibit-read-only t))
+                (me/spec-cockpit--insert me/spec-store (list :matched nil) nil))
+              (goto-char (point-min))
+              (re-search-forward "^      1.1")
+              (me/spec-cockpit-archive)
+              (should (equal sent "/openspec-archive-change ca"))
+              (goto-char (point-min))
+              (should-error (me/spec-cockpit-archive) :type 'user-error))))
+      (delete-directory me/spec-store t))))
+
 ;;; Worktree per change
 
 (ert-deftest me-spec-agents-worktree ()
@@ -224,6 +253,39 @@ it is what `agent-shell-status' returns there."
               (me/spec-cockpit-worktree "ca" repo)
               (should (= (length opened) 2))
               (should (equal (car opened) (file-name-as-directory wt))))))
+      (delete-directory root t))))
+
+;;; Diff of a change's worktree
+
+(ert-deftest me-spec-agents-diff ()
+  "d diffs the change's worktree against where it branched."
+  (let* ((root (make-temp-file "me-spec-wt" t))
+         (repo (expand-file-name "app" root))
+         (git (lambda (dir &rest args)
+                (let ((default-directory (file-name-as-directory dir)))
+                  (with-temp-buffer
+                    (should (zerop (apply #'call-process "git" nil t nil
+                                          "-c" "user.name=t" "-c" "user.email=t@t" args)))
+                    (string-trim (buffer-string))))))
+         diffed)
+    (unwind-protect
+        (progn
+          (make-directory repo)
+          (funcall git repo "init" "-q" "-b" "master")
+          (funcall git repo "commit" "-q" "--allow-empty" "-m" "init")
+          (let ((base (funcall git repo "rev-parse" "HEAD"))
+                (wt (file-name-as-directory (expand-file-name "ca" root))))
+            (cl-letf (((symbol-function 'me/spec-cockpit--open-worktree) #'ignore)
+                      ((symbol-function 'project-known-project-roots)
+                       (lambda () (list "~/other/" wt)))
+                      ((symbol-function 'magit-diff-range)
+                       (lambda (rev &rest _) (setq diffed (cons default-directory rev)))))
+              (me/spec-cockpit-worktree "ca" repo)
+              (funcall git wt "commit" "-q" "--allow-empty" "-m" "work")
+              (funcall git repo "commit" "-q" "--allow-empty" "-m" "main moves on")
+              (me/spec-cockpit-diff "ca")
+              (should (equal diffed (cons wt base)))
+              (should-error (me/spec-cockpit-diff "cz") :type 'user-error))))
       (delete-directory root t))))
 
 (provide 'me-spec-agents-tests)

@@ -25,7 +25,9 @@
 ;; branch come first and expanded.
 ;;
 ;; `RET' on an entry shows its rendered source with the me-spec view.  The
-;; package only reads the store; `g' reads it again.
+;; package only reads the store; `g' reads it again, and the buffer is
+;; drawn again by itself when a session changes state or a store file
+;; changes.
 
 ;;; Code:
 
@@ -513,7 +515,7 @@ SCOPE goes to the Complete section, folded."
                        (length deliveries) late questions (length open) (length complete))
                'shadow)
               (me/spec-cockpit--face
-               "RET open · g refresh · s sprint · t task · a apply · w worktree · TAB fold · q quit\n"
+               "RET open · g refresh · s sprint · t task · a apply · w worktree · d diff · A archive · TAB fold · q quit\n"
                'shadow)
               "\n")
       (when agents
@@ -554,6 +556,45 @@ SCOPE goes to the Complete section, folded."
   (let ((magit-section-cache-visibility nil)) ;. [fix]: magit-section only records HIDE; the folds are drawn by a show pass from the root, which magit-mode runs after its own refresh
     (magit-section-show magit-root-section)))
 
+(defvar me/spec-cockpit-watch-interval 2 ;> seconds between two checks of the sessions and the store while the cockpit is shown
+  "Seconds between two checks of `me/spec-cockpit--watch'.")
+
+(defvar me/spec-cockpit--watch-timer nil
+  "Repeating timer of `me/spec-cockpit--watch', while a cockpit buffer lives.")
+
+(defvar-local me/spec-cockpit--signature nil
+  "What `me/spec-cockpit--signature' returned at the last redraw.")
+
+(defun me/spec-cockpit--signature ()
+  "Return what the cockpit shows that can change behind its back.
+The name and state of every agent session, and the modification time of
+every tasks.md of an active change and every goal.md, decisions.md and
+state file of a feature.  Reading it takes a few milliseconds; drawing
+the cockpit takes about 140."
+  (let ((store (me/spec--store)))
+    (list (mapcar (lambda (agent) (cons (plist-get agent :name) (plist-get agent :state)))
+                  (me/spec-agents))
+          (mapcar (lambda (file) (cons file (file-attribute-modification-time
+                                             (file-attributes file))))
+                  (mapcan (lambda (glob) (file-expand-wildcards (expand-file-name glob store)))
+                          '("changes/*/tasks.md" "features/*/goal.md"
+                            "features/*/decisions.md" "features/*/state"))))))
+
+(defun me/spec-cockpit--watch ()
+  "Redraw each shown cockpit whose sessions or store files changed.
+A cockpit that is not shown in a window waits; with no cockpit buffer
+left, the timer stops.  The redraw runs in the cockpit's window, so the
+line kept is the one point is on there."
+  (let ((buffer (get-buffer me/spec-cockpit-buffer-name)))
+    (if (not buffer)
+        (setq me/spec-cockpit--watch-timer (cancel-timer me/spec-cockpit--watch-timer))
+      (when-let* ((window (get-buffer-window buffer t)))
+        (unless (or (active-minibuffer-window) (input-pending-p))
+          (with-demoted-errors "Cockpit watch: %S"
+            (with-selected-window window
+              (unless (equal me/spec-cockpit--signature (me/spec-cockpit--signature))
+                (me/spec-cockpit-refresh)))))))))
+
 (defun me/spec-cockpit-refresh ()
   "Read the OpenSpec store again and redraw the cockpit.
 Folded sections stay folded and point stays on its line number.  Outside
@@ -561,6 +602,7 @@ the cockpit buffer signal a `user-error' and leave the buffer alone."
   (interactive)
   (unless (derived-mode-p 'me/spec-cockpit-mode)
     (user-error "Not in the OpenSpec cockpit"))
+  (setq me/spec-cockpit--signature (me/spec-cockpit--signature))
   (let ((inhibit-read-only t)
         (line (line-number-at-pos)))
     (erase-buffer)
@@ -639,6 +681,8 @@ it instead.  Elsewhere signal a `user-error'."
     (define-key map "t" #'me/spec-cockpit-create-task)
     (define-key map "a" #'me/spec-cockpit-apply)
     (define-key map "w" #'me/spec-cockpit-worktree)
+    (define-key map "d" #'me/spec-cockpit-diff)
+    (define-key map "A" #'me/spec-cockpit-archive)
     (define-key map "q" #'quit-window)
     map)
   "Keymap of `me/spec-cockpit-mode'.")
@@ -662,6 +706,48 @@ On a task, the text names that task alone.  The session is read with
                  (plist-get task :id)
                  (string-remove-prefix "[ ] " (plist-get task :title)))
        (format "/openspec-apply-change %s" change)))))
+
+(defun me/spec-cockpit-archive ()
+  "Type /openspec-archive-change for the change at point into a session.
+On a task the change is its own.  The session is read with
+`me/spec-agents--choose'; nothing is submitted."
+  (interactive)
+  (let ((change (me/spec-cockpit--change-at-point)))
+    (me/spec-agents-send (me/spec-agents--choose "Archive in session: ")
+                         (format "/openspec-archive-change %s" change))))
+
+(declare-function magit-diff-range "magit-diff" (rev-or-range &optional args files))
+
+(defun me/spec-cockpit--worktree-dir (change)
+  "Return the known project directory named CHANGE, the worktree `w' made."
+  (seq-find (lambda (root) (equal (file-name-nondirectory (directory-file-name root)) change))
+            (project-known-project-roots)))
+
+(defun me/spec-cockpit--diff-base (dir)
+  "Return the commit where the worktree DIR branched from its main worktree.
+That is the merge base of DIR's HEAD and the HEAD of the first worktree
+`git worktree list' names, the repository the worktree was made from."
+  (let ((default-directory dir))
+    (with-temp-buffer
+      (call-process "git" nil t nil "worktree" "list" "--porcelain")
+      (goto-char (point-min))
+      (unless (re-search-forward "^HEAD \\([0-9a-f]+\\)" nil t)
+        (user-error "No git worktree at %s" dir))
+      (let ((main (match-string 1)))
+        (erase-buffer)
+        (unless (zerop (call-process "git" nil t nil "merge-base" "HEAD" main))
+          (user-error "No merge base in %s" dir))
+        (string-trim (buffer-string))))))
+
+(defun me/spec-cockpit-diff (change)
+  "Show the diff of CHANGE's worktree since it branched, uncommitted work included.
+The worktree is the known project named CHANGE (`w' makes and remembers
+it).  In the diff, `C-c m' on a hunk comments to a session."
+  (interactive (list (me/spec-cockpit--change-at-point)))
+  (let ((dir (or (me/spec-cockpit--worktree-dir change)
+                 (user-error "No worktree for %s; w makes one" change))))
+    (let ((default-directory dir))
+      (magit-diff-range (me/spec-cockpit--diff-base dir)))))
 
 (declare-function project-prompt-project-dir "project" (&optional prompt))
 (declare-function project-remember-project "project" (pr &optional no-write))
@@ -718,12 +804,19 @@ again, s limits Deliveries to a sprint window (`me/spec-cockpit-sprint'),
 t creates the Org task of the change at point, a types
 /openspec-apply-change for the change or task at point into a Claude
 session (`me/spec-cockpit-apply'), w opens the change in its own git
-worktree, tab and Claude session (`me/spec-cockpit-worktree') and q
-quits the window.
+worktree, tab and Claude session (`me/spec-cockpit-worktree'), d shows
+the diff of that worktree (`me/spec-cockpit-diff'), A types
+/openspec-archive-change for the change at point (`me/spec-cockpit-archive')
+and q quits the window.
 The buffer never writes to the store; t writes only the Org task file.
 It is drawn again when its window gets wider or narrower, so the bars
-keep fitting (`me/spec-cockpit--refit')."
-  (add-hook 'window-size-change-functions #'me/spec-cockpit--refit nil t))
+keep fitting (`me/spec-cockpit--refit'), and when a session changes
+state or a store file changes (`me/spec-cockpit--watch')."
+  (add-hook 'window-size-change-functions #'me/spec-cockpit--refit nil t)
+  (unless (timerp me/spec-cockpit--watch-timer)
+    (setq me/spec-cockpit--watch-timer
+          (run-at-time me/spec-cockpit-watch-interval me/spec-cockpit-watch-interval
+                       #'me/spec-cockpit--watch))))
 
 (defun me/spec-cockpit--refit (window)
   "Draw the cockpit in WINDOW again when its bar column changed.

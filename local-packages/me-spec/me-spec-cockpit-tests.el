@@ -195,6 +195,36 @@ fb has the state phase=stop with reason cap.  Each change has one open task."
         (me-spec-cockpit-tests--insert store)
         (should (string-prefix-p "Cockpit" (buffer-string)))))))
 
+(ert-deftest me-spec-cockpit-watch ()
+  "The watch redraws a shown cockpit only when a store file changed."
+  (me-spec-cockpit-tests--with-store store
+    (me-spec-cockpit-tests--populate store)
+    (let ((me/spec-cockpit--watch-timer (timer-create)) (draws 0))
+      (cl-letf (((symbol-function 'me/spec-agents) (lambda () nil))
+                ((symbol-function 'me/spec-org-deliveries) (lambda () nil))
+                ((symbol-function 'me/spec-org-linked) (lambda () nil))
+                ((symbol-function 'me/spec-cockpit--running) (lambda () nil))
+                ((symbol-function 'input-pending-p) #'ignore))
+        (with-current-buffer (get-buffer-create me/spec-cockpit-buffer-name)
+          (unwind-protect
+              (save-window-excursion
+                (switch-to-buffer (current-buffer))
+                (me/spec-cockpit-mode)
+                (setq me/spec-cockpit--scope (list :matched nil))
+                (me/spec-cockpit-refresh)
+                (cl-letf* ((refresh (symbol-function 'me/spec-cockpit-refresh))
+                           ((symbol-function 'me/spec-cockpit-refresh)
+                            (lambda () (cl-incf draws) (funcall refresh))))
+                  (me/spec-cockpit--watch)
+                  (should (= draws 0))
+                  (set-file-times (expand-file-name "changes/ca/tasks.md" store)
+                                  (time-add nil 60))
+                  (me/spec-cockpit--watch)
+                  (should (= draws 1))
+                  (me/spec-cockpit--watch)
+                  (should (= draws 1))))
+            (kill-buffer me/spec-cockpit-buffer-name)))))))
+
 (ert-deftest me-spec-cockpit-review-marker ()
   "A question the supervisor decided is counted and marked for review."
   (me-spec-cockpit-tests--with-store store
