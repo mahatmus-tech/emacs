@@ -302,7 +302,7 @@ matched nothing every entry is collapsed."
     (magit-insert-section (cockpit)
       (insert (propertize "OpenSpec cockpit" 'face 'bold) "\n"
               (propertize
-               (format "%s  %s  RET open · g refresh · s sprint · TAB fold · q quit\n"
+               (format "%s  %s  RET open · g refresh · s sprint · t task · TAB fold · q quit\n"
                        store (format-time-string "%H:%M"))
                'face 'shadow)
               "\n")
@@ -400,11 +400,25 @@ the window."
               (t (time-add nil (days-to-time me/spec-cockpit-sprint-days)))))
   (me/spec-cockpit-refresh))
 
+(defun me/spec-cockpit-create-task ()
+  "Create the Org task of the change or delivery at point, then redraw.
+See `me/spec-org-create-task'; a change that already has a task shows
+it instead.  Elsewhere signal a `user-error'."
+  (interactive)
+  (let* ((section (magit-current-section))
+         (type (and section (oref section type))))
+    (unless (memq type '(change delivery))
+      (user-error "Not on a change"))
+    (me/spec-org-create-task (oref section value))
+    (when (derived-mode-p 'me/spec-cockpit-mode)
+      (me/spec-cockpit-refresh))))
+
 (defvar me/spec-cockpit-mode-map
   (let ((map (make-sparse-keymap)))
     (define-key map (kbd "RET") #'me/spec-cockpit-visit)
     (define-key map "g" #'me/spec-cockpit-refresh)
     (define-key map "s" #'me/spec-cockpit-sprint)
+    (define-key map "t" #'me/spec-cockpit-create-task)
     (define-key map "q" #'quit-window)
     map)
   "Keymap of `me/spec-cockpit-mode'.")
@@ -412,8 +426,9 @@ the window."
 (define-derived-mode me/spec-cockpit-mode magit-section-mode "Cockpit"
   "Major mode of the OpenSpec cockpit buffer.
 TAB folds the section at point, RET shows its source, g reads the store
-again, s limits Deliveries to a sprint window (`me/spec-cockpit-sprint')
-and q quits the window.  The buffer never writes to the store.")
+again, s limits Deliveries to a sprint window (`me/spec-cockpit-sprint'),
+t creates the Org task of the change at point and q quits the window.
+The buffer never writes to the store; t writes only the Org task file.")
 
 ;;;###autoload
 (defun me/spec-cockpit ()

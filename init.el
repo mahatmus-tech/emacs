@@ -872,6 +872,8 @@
   :load-path "local-packages/me-spec" ;. the package directory, not the file
   :after org
   :demand t ;. registers the openspec: link type, so a link in a task file works before any me-spec key was pressed; small file, loads with org
+  :custom
+  (me/spec-org-task-file (me/org-file "agenda/inbox.org")) ;. t in the cockpit adds the change's task here, as an INBOX item to triage
   :bind (("C-c n s" . me/spec-org-open-change) ;. next to C-c n t: open the change of the task on the heading or agenda line
          ("C-c n S" . me/spec-org-link-change)) ;. add a change to the task's OPENSPEC property
   :config

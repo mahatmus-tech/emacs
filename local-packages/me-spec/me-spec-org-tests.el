@@ -252,5 +252,51 @@
         (me/spec-cockpit-sprint)
         (should me/spec-cockpit--sprint-end)))))
 
+(ert-deftest me-spec-org-create-task ()
+  "A change without a linked task gets an INBOX heading linked to it."
+  (me-spec-org-tests--with-store store
+    (let* ((inbox (me-spec-org-tests--write store "agenda/inbox.org" "#+TITLE: Inbox\n"))
+           (me/spec-org-task-file inbox)
+           (org-agenda-files (list inbox)))
+      (unwind-protect
+          (progn
+            (me/spec-org-create-task "ca")
+            (with-current-buffer (find-buffer-visiting inbox)
+              (should (string-match-p "^\\* INBOX ca$" (buffer-string)))
+              (goto-char (point-min))
+              (re-search-forward "^\\* INBOX ca$")
+              (should (equal (org-entry-get nil "OPENSPEC") "ca"))
+              (should (org-entry-get nil "CREATED"))
+              (should-not (buffer-modified-p)))
+            ;; Asked again, it goes to the existing task instead of adding one.
+            (let (visited)
+              (cl-letf (((symbol-function 'me/spec-org-goto)
+                         (lambda (marker) (setq visited marker))))
+                (me/spec-org-create-task "ca"))
+              (should (markerp visited)))
+            (with-current-buffer (find-buffer-visiting inbox)
+              (should (= 1 (how-many "^\\* INBOX ca$" (point-min) (point-max))))))
+        (when (find-buffer-visiting inbox)
+          (kill-buffer (find-buffer-visiting inbox)))))))
+
+(ert-deftest me-spec-org-cockpit-create-task ()
+  "t on a change line creates its task."
+  (me-spec-org-tests--with-store store
+    (with-temp-buffer
+      (me/spec-cockpit-mode)
+      (let ((inhibit-read-only t)
+            (org-agenda-files nil))
+        (me/spec-cockpit--insert store (list :matched t :changes '("ca")) nil))
+      (goto-char (point-min))
+      (re-search-forward "^  ca  ")
+      (let (created)
+        (cl-letf (((symbol-function 'me/spec-org-create-task)
+                   (lambda (change) (setq created change)))
+                  ((symbol-function 'me/spec-cockpit-refresh) #'ignore))
+          (me/spec-cockpit-create-task))
+        (should (equal created "ca")))
+      (goto-char (point-min))
+      (should-error (me/spec-cockpit-create-task) :type 'user-error))))
+
 (provide 'me-spec-org-tests)
 ;;; me-spec-org-tests.el ends here

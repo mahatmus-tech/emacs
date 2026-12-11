@@ -39,6 +39,13 @@
 (defconst me/spec-org-property "OPENSPEC"
   "Property of an Org heading that lists the OpenSpec changes of the task.")
 
+(defvar me/spec-org-task-file nil ;> where `me/spec-org-create-task' adds a task; the host config points it at its inbox
+  "Org file that receives the tasks `me/spec-org-create-task' creates.
+When nil, `org-default-notes-file' is used.")
+
+(defvar me/spec-org-task-keyword "INBOX" ;> keyword of a created task: the inbox's own, so it goes through the usual triage
+  "TODO keyword of the headings `me/spec-org-create-task' creates.")
+
 (defun me/spec-org--change-dir (change)
   "Return the directory of CHANGE in the store, or nil.
 An active change is preferred; otherwise the archived directory whose
@@ -266,6 +273,28 @@ property; the change names are in its help-echo.  Meant for
                               'face 'shadow
                               'help-echo (string-join changes " "))))
         (forward-line 1)))))
+
+;;;###autoload
+(defun me/spec-org-create-task (change)
+  "Add an Org task for CHANGE to `me/spec-org-task-file', linked to it.
+The heading is \"KEYWORD CHANGE\" with the CREATED and OPENSPEC
+properties, appended to the file, which is then saved.  When a heading
+already names CHANGE, go there instead and add nothing."
+  (interactive (list (me/spec-org--read-change "Create a task for change: ")))
+  (if-let* ((existing (cadr (assoc change (me/spec-org-linked)))))
+      (progn (me/spec-org-goto (cdr existing))
+             (message "%s already has a task" change))
+    (let ((file (or me/spec-org-task-file org-default-notes-file)))
+      (with-current-buffer (find-file-noselect file)
+        (org-with-wide-buffer
+         (goto-char (point-max))
+         (unless (bolp) (insert "\n"))
+         (insert (format "\n* %s %s\n:PROPERTIES:\n:CREATED: %s\n:%s: %s\n:END:\n"
+                         me/spec-org-task-keyword change
+                         (format-time-string (org-time-stamp-format t t))
+                         me/spec-org-property change)))
+        (save-buffer))
+      (message "Task for %s added to %s" change (abbreviate-file-name file)))))
 
 (defun me/spec-org-goto (marker)
   "Show the Org heading at MARKER, unfolded."
