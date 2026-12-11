@@ -873,7 +873,9 @@
   :after org
   :demand t ;. registers the openspec: link type, so a link in a task file works before any me-spec key was pressed; small file, loads with org
   :bind (("C-c n s" . me/spec-org-open-change) ;. next to C-c n t: open the change of the task on the heading or agenda line
-         ("C-c n S" . me/spec-org-link-change))) ;. add a change to the task's OPENSPEC property
+         ("C-c n S" . me/spec-org-link-change)) ;. add a change to the task's OPENSPEC property
+  :config
+  (add-hook 'org-agenda-finalize-hook #'me/spec-org-agenda-annotate)) ;. linked tasks end with "[spec DONE/TOTAL]" in every agenda view
 
 (use-package org-super-agenda ;> grouped agenda: section headers from category, tag and outline path
   :after org

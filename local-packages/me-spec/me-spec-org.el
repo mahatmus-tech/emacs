@@ -22,6 +22,11 @@
 ;;   `me/spec-org-open-change' opens it, on the heading or on its agenda line.
 ;; - `me/spec-org-linked' groups the agenda headings by the changes they
 ;;   name; the cockpit lists them under each change, and RET goes there.
+;; - `me/spec-org-deliveries' turns them into deliveries: each change with
+;;   open linked tasks, its task progress and its nearest deadline.  The
+;;   cockpit shows them first, nearest deadline on top.
+;; - `me/spec-org-agenda-annotate', on `org-agenda-finalize-hook', ends the
+;;   agenda line of a linked task with "[spec DONE/TOTAL]" per change.
 
 ;;; Code:
 
@@ -155,7 +160,8 @@ order.  An agenda file that cannot be read gives no heading."
              (while (re-search-forward re nil t)
                (save-excursion
                  (org-back-to-heading t)
-                 (let ((title (org-get-heading t t t t))
+                 (let ((title (substring-no-properties ;. org-indent and fontification props would leak into the cockpit
+                               (org-get-heading t t t t)))
                        (keyword (org-get-todo-state))
                        (marker (point-marker)))
                    (dolist (change (org-entry-get-multivalued-property
@@ -165,6 +171,101 @@ order.  An agenda file that cannot be read gives no heading."
                            (alist-get change result nil nil #'equal)))))))))))
     (mapcar (lambda (entry) (cons (car entry) (nreverse (cdr entry))))
             (nreverse result))))
+
+(defun me/spec-org--progress (change)
+  "Return (DONE . TOTAL) checkbox tasks of CHANGE, or nil when it does not exist.
+Both tasks.md and tasks.done.md are counted."
+  (when-let* ((dir (me/spec-org--change-dir change)))
+    (let ((done 0) (total 0))
+      (dolist (name '("tasks.done.md" "tasks.md"))
+        (let ((file (expand-file-name name dir)))
+          (when (file-readable-p file)
+            (dolist (item (me/spec--parse-tasks file change))
+              (setq total (1+ total))
+              (when (string-prefix-p "[x]" (plist-get item :title))
+                (setq done (1+ done)))))))
+      (cons done total))))
+
+(defun me/spec-org--due (marker)
+  "Return the deadline of the heading at MARKER, else its scheduled time, or nil."
+  (with-current-buffer (marker-buffer marker)
+    (org-with-wide-buffer
+     (goto-char marker)
+     (or (org-get-deadline-time (point)) (org-get-scheduled-time (point))))))
+
+(defun me/spec-org--open-p (marker)
+  "Return non-nil when the heading at MARKER is not in a done state."
+  (with-current-buffer (marker-buffer marker)
+    (org-with-wide-buffer
+     (goto-char marker)
+     (not (org-entry-is-done-p)))))
+
+(defun me/spec-org-deliveries ()
+  "Return the deliveries: changes with open linked Org tasks, nearest first.
+Each is a plist (:change NAME :progress (DONE . TOTAL) :due TIME :tasks
+TASKS), TASKS being plists (:title TITLE :marker MARKER :due TIME) of
+the open linked headings, nearest due first.  A task's due time is its
+deadline, else its scheduled time; :due of a change is the nearest one,
+nil when no task has a date.  Changes without a date come last, by name."
+  (let ((before (lambda (a b)
+                  (cond ((and a b) (time-less-p a b))
+                        (a t)))))
+    (sort
+     (delq nil
+           (mapcar
+            (lambda (entry)
+              (let ((tasks
+                     (sort (delq nil
+                                 (mapcar (lambda (task)
+                                           (when (me/spec-org--open-p (cdr task))
+                                             (list :title (car task)
+                                                   :marker (cdr task)
+                                                   :due (me/spec-org--due (cdr task)))))
+                                         (cdr entry)))
+                           (lambda (a b) (funcall before (plist-get a :due)
+                                                  (plist-get b :due))))))
+                (when tasks
+                  (list :change (car entry)
+                        :progress (me/spec-org--progress (car entry))
+                        :due (plist-get (car tasks) :due)
+                        :tasks tasks))))
+            (me/spec-org-linked)))
+     (lambda (a b)
+       (let ((da (plist-get a :due)) (db (plist-get b :due)))
+         (if (or da db)
+             (funcall before da db)
+           (string< (plist-get a :change) (plist-get b :change))))))))
+
+(defun me/spec-org-agenda-annotate ()
+  "End each agenda line of a linked task with the progress of its changes.
+The text is \"[spec DONE/TOTAL]\", one count per change of the OPENSPEC
+property; the change names are in its help-echo.  Meant for
+`org-agenda-finalize-hook'.  Progress is read once per change per call."
+  (let ((cache (make-hash-table :test 'equal))
+        (inhibit-read-only t))
+    (save-excursion
+      (goto-char (point-min))
+      (while (not (eobp))
+        (when-let* ((marker (get-text-property (point) 'org-hd-marker))
+                    ((buffer-live-p (marker-buffer marker)))
+                    (changes (with-current-buffer (marker-buffer marker)
+                               (org-with-wide-buffer
+                                (goto-char marker)
+                                (org-entry-get-multivalued-property
+                                 nil me/spec-org-property))))
+                    (counts (delq nil
+                                  (mapcar
+                                   (lambda (change)
+                                     (when-let* ((p (with-memoization
+                                                        (gethash change cache)
+                                                      (me/spec-org--progress change))))
+                                       (format "%d/%d" (car p) (cdr p))))
+                                   changes))))
+          (end-of-line)
+          (insert (propertize (format "  [spec %s]" (string-join counts " "))
+                              'face 'shadow
+                              'help-echo (string-join changes " "))))
+        (forward-line 1)))))
 
 (defun me/spec-org-goto (marker)
   "Show the Org heading at MARKER, unfolded."

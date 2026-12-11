@@ -7,6 +7,7 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'me-spec-org)
+(require 'org-agenda)
 (require 'me-spec-cockpit)
 
 (defmacro me-spec-org-tests--with-store (var &rest body)
@@ -139,6 +140,84 @@
                          (lambda (buffer &rest _) (setq visited buffer))))
                 (me/spec-cockpit-visit))
               (should (eq visited (find-buffer-visiting file)))))
+        (kill-buffer (find-buffer-visiting file))))))
+
+(ert-deftest me-spec-org-progress ()
+  "Progress counts the checkbox tasks of tasks.md and tasks.done.md."
+  (me-spec-org-tests--with-store store
+    (me-spec-org-tests--write store "changes/ca/tasks.done.md"
+                              "## 0. Old\n\n- [x] 0.1 Done one\n- [x] 0.2 Done two\n")
+    (should (equal (me/spec-org--progress "ca") '(2 . 3)))
+    (should (equal (me/spec-org--progress "cz") '(1 . 1)))
+    (should-not (me/spec-org--progress "nope"))))
+
+(defun me-spec-org-tests--agenda-file (store)
+  "Write an agenda file under STORE with tasks linked to ca and cz."
+  (me-spec-org-tests--write
+   store "agenda/a.org"
+   (concat "* TODO Later\nDEADLINE: <2026-12-20 Sun>\n:PROPERTIES:\n:OPENSPEC: cz\n:END:\n"
+           "* TODO Sooner\nDEADLINE: <2026-12-14 Mon>\n:PROPERTIES:\n:OPENSPEC: ca\n:END:\n"
+           "* DONE Finished\nDEADLINE: <2026-12-01 Tue>\n:PROPERTIES:\n:OPENSPEC: ca\n:END:\n"
+           "* TODO Undated\n:PROPERTIES:\n:OPENSPEC: ca\n:END:\n"
+           "* DONE Only done\n:PROPERTIES:\n:OPENSPEC: cd\n:END:\n")))
+
+(ert-deftest me-spec-org-deliveries ()
+  "Changes with open linked tasks, earliest deadline first; done tasks left out."
+  (me-spec-org-tests--with-store store
+    (let* ((file (me-spec-org-tests--agenda-file store))
+           (org-agenda-files (list file)))
+      (unwind-protect
+          (let ((deliveries (me/spec-org-deliveries)))
+            (should (equal (mapcar (lambda (d) (plist-get d :change)) deliveries)
+                           '("ca" "cz")))
+            (let ((ca (car deliveries)))
+              (should (equal (format-time-string "%F" (plist-get ca :due)) "2026-12-14"))
+              (should (equal (plist-get ca :progress) '(0 . 1)))
+              (should (equal (mapcar (lambda (task) (plist-get task :title))
+                                     (plist-get ca :tasks))
+                             '("TODO Sooner" "TODO Undated")))))
+        (kill-buffer (find-buffer-visiting file))))))
+
+(ert-deftest me-spec-org-cockpit-deliveries ()
+  "The cockpit opens with a Deliveries section in deadline order."
+  (me-spec-org-tests--with-store store
+    (let* ((file (me-spec-org-tests--agenda-file store))
+           (org-agenda-files (list file)))
+      (unwind-protect
+          (with-temp-buffer
+            (me/spec-cockpit-mode)
+            (let ((inhibit-read-only t))
+              (me/spec-cockpit--insert store (list :matched nil) nil))
+            (let ((text (buffer-string)))
+              (should (string-match "^Deliveries" text))
+              (should (< (string-match "^Deliveries" text) (string-match "^Features" text)))
+              (should (< (string-match "^  ca  0/1 tasks  due 2026-12-14" text)
+                         (string-match "^  cz  1/1 tasks  due 2026-12-20" text)))
+              (should (string-match-p "^    TODO Sooner  2026-12-14$" text))
+              (should-not (string-match-p "^  cd  " text)))
+            (goto-char (point-min))
+            (re-search-forward "^  ca  0/1")
+            (let (shown)
+              (cl-letf (((symbol-function 'me/spec--show-file)
+                         (lambda (title _file) (setq shown title))))
+                (me/spec-cockpit-visit))
+              (should (equal shown "ca/tasks.md"))))
+        (kill-buffer (find-buffer-visiting file))))))
+
+(ert-deftest me-spec-org-agenda-annotate ()
+  "Agenda lines of linked tasks end with the progress of their changes."
+  (me-spec-org-tests--with-store store
+    (let* ((file (me-spec-org-tests--agenda-file store))
+           (org-agenda-files (list file))
+           (org-agenda-finalize-hook '(me/spec-org-agenda-annotate)))
+      (unwind-protect
+          (progn
+            (org-todo-list)
+            (with-current-buffer org-agenda-buffer-name
+              (let ((text (buffer-string)))
+                (should (string-match-p "Sooner.*\\[spec 0/1\\]$" text))
+                (should (string-match-p "Later.*\\[spec 1/1\\]$" text)))
+              (kill-buffer)))
         (kill-buffer (find-buffer-visiting file))))))
 
 (provide 'me-spec-org-tests)

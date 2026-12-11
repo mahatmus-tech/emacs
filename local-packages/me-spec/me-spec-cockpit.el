@@ -246,6 +246,31 @@ list of (TITLE . MARKER) of the Org headings linked to the change."
         (magit-insert-section (orgtask (cdr task))
           (insert (propertize "    org  " 'face 'shadow) (car task) "\n"))))))
 
+(defun me/spec-cockpit--insert-delivery (delivery)
+  "Insert the section of DELIVERY, a plist from `me/spec-org-deliveries'.
+The heading shows the change, its task progress and its nearest due
+date, in the warning face when that date has passed; the body lists the
+open linked Org tasks with their dates."
+  (let* ((progress (plist-get delivery :progress))
+         (due (plist-get delivery :due))
+         (late (and due (time-less-p due (current-time)))))
+    (magit-insert-section (delivery (plist-get delivery :change))
+      (magit-insert-heading
+        (format "  %s  %s  %s" (propertize (plist-get delivery :change) 'face 'bold)
+                (if progress (format "%d/%d tasks" (car progress) (cdr progress))
+                  "no tasks")
+                (if due
+                    (propertize (format-time-string "due %F" due)
+                                'face (if late 'warning 'shadow))
+                  (propertize "no date" 'face 'shadow))))
+      (dolist (task (plist-get delivery :tasks))
+        (magit-insert-section (orgtask (plist-get task :marker))
+          (insert "    " (plist-get task :title)
+                  (if-let* ((d (plist-get task :due)))
+                      (propertize (format-time-string "  %F" d) 'face 'shadow)
+                    "")
+                  "\n"))))))
+
 (defun me/spec-cockpit--insert (store scope running)
   "Insert the cockpit of the OpenSpec STORE in the current buffer.
 SCOPE is the plist `me/spec--scope' returns and RUNNING the list of the
@@ -273,6 +298,12 @@ matched nothing every entry is collapsed."
                        store (format-time-string "%H:%M"))
                'face 'shadow)
               "\n")
+      (when-let* ((deliveries (me/spec-org-deliveries)))
+        (magit-insert-section (deliveries nil nil)
+          (magit-insert-heading "Deliveries")
+          (dolist (delivery deliveries)
+            (me/spec-cockpit--insert-delivery delivery)))
+        (insert "\n"))
       (magit-insert-section (features nil nil)
         (magit-insert-heading "Features")
         (dolist (name features)
@@ -306,7 +337,8 @@ the cockpit buffer signal a `user-error' and leave the buffer alone."
 (defun me/spec-cockpit-visit ()
   "Show the rendered source of the entry at point.
 A question or a task opens its own block; a feature, goal item or
-deferred line opens the feature's goal.md; a change opens its tasks.md;
+deferred line opens the feature's goal.md; a change or a delivery opens
+its tasks.md;
 an Org task goes to its heading.
 When that file does not exist (a feature with only a state file, a change
 whose tasks all moved to tasks.done.md) signal a `user-error'."
@@ -327,9 +359,10 @@ whose tasks all moved to tasks.done.md) signal a `user-error'."
          (unless (file-readable-p file)
            (user-error "No goal.md for %s" name))
          (me/spec--show-file (format "%s/goal.md" name) file)))
-      ('change
-       (let ((file (expand-file-name (format "changes/%s/tasks.md" value)
-                                     store)))
+      ((or 'change 'delivery)
+       (let ((file (expand-file-name "tasks.md"
+                                     (or (me/spec-org--change-dir value)
+                                         (expand-file-name value store)))))
          (unless (file-readable-p file)
            (user-error "No tasks.md for %s" value))
          (me/spec--show-file (format "%s/tasks.md" value) file)))
