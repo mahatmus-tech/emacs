@@ -875,7 +875,8 @@
   :custom
   (me/spec-org-task-file (me/org-file "agenda/inbox.org")) ;. t in the cockpit adds the change's task here, as an INBOX item to triage
   :bind (("C-c n s" . me/spec-org-open-change) ;. next to C-c n t: open the change of the task on the heading or agenda line
-         ("C-c n S" . me/spec-org-link-change)) ;. add a change to the task's OPENSPEC property
+         ("C-c n S" . me/spec-org-link-change) ;. add a change to the task's OPENSPEC property
+         ("C-c n p" . me/spec-org-propose)) ;. start a change from the task: types /openspec-propose into a Claude session you pick, not submitted
   :config
   (add-hook 'org-agenda-finalize-hook #'me/spec-org-agenda-annotate)) ;. linked tasks end with "[spec DONE/TOTAL]" in every agenda view
 

@@ -1,8 +1,8 @@
 EMACS    ?= emacs
 PKG      := me-spec
-# The package has three files: the lookup, the cockpit and the Org links.
-FILES    := me-spec.el me-spec-cockpit.el me-spec-org.el
-TESTS    := me-spec-tests.el me-spec-cockpit-tests.el me-spec-org-tests.el
+# The package has four files: the lookup, the cockpit, the Org links and the agent list.
+FILES    := me-spec.el me-spec-cockpit.el me-spec-org.el me-spec-agents.el
+TESTS    := me-spec-tests.el me-spec-cockpit-tests.el me-spec-org-tests.el me-spec-agents-tests.el
 # Extra -L flags for dependencies that are not on the default load path,
 # e.g. LOADPATH="-L ~/.emacs.d/straight/build/magit-section".
 LOADPATH ?=

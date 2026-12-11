@@ -27,10 +27,14 @@
 ;;   cockpit shows them first, nearest deadline on top.
 ;; - `me/spec-org-agenda-annotate', on `org-agenda-finalize-hook', ends the
 ;;   agenda line of a linked task with "[spec DONE/TOTAL]" per change.
+;; - `me/spec-org-propose' starts a change from a task: it types a one-line
+;;   "/openspec-propose" with the task's title and place into a Claude
+;;   session the user picks, without submitting it.
 
 ;;; Code:
 
 (require 'me-spec)
+(require 'me-spec-agents)
 (require 'org)
 
 (declare-function org-agenda-with-point-at-orig-entry "org-agenda"
@@ -295,6 +299,26 @@ already names CHANGE, go there instead and add nothing."
                          me/spec-org-property change)))
         (save-buffer))
       (message "Task for %s added to %s" change (abbreviate-file-name file)))))
+
+;;;###autoload
+(defun me/spec-org-propose ()
+  "Start an OpenSpec change from the task at point in a Claude session.
+Type \"/openspec-propose TITLE (task Org: FILE:LINE; ...)\" into the
+session the user picks among the open ones, those that need the user
+first, and show it; nothing is submitted.  The text is one line, since a
+newline would submit it in a terminal.  Works on an Org heading and on
+an agenda line."
+  (interactive)
+  (let* ((place (me/spec-org--at-entry
+                  (list (substring-no-properties (org-get-heading t t t t))
+                        (abbreviate-file-name (or (buffer-file-name (buffer-base-buffer))
+                                                  (buffer-name)))
+                        (line-number-at-pos))))
+         (agent (me/spec-agents--choose "Propose in session: ")))
+    (me/spec-agents-send
+     agent
+     (format "/openspec-propose %s (task Org: %s:%d; leia o heading e o arquivo da task antes)"
+             (nth 0 place) (nth 1 place) (nth 2 place)))))
 
 (defun me/spec-org-goto (marker)
   "Show the Org heading at MARKER, unfolded."

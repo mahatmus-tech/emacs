@@ -27,6 +27,7 @@
 
 (require 'me-spec)
 (require 'me-spec-org)
+(require 'me-spec-agents)
 (require 'magit-section)
 
 ;;; Readers
@@ -306,6 +307,18 @@ matched nothing every entry is collapsed."
                        store (format-time-string "%H:%M"))
                'face 'shadow)
               "\n")
+      (when-let* ((agents (me/spec-agents)))
+        (magit-insert-section (agents nil nil)
+          (magit-insert-heading "Agents")
+          (dolist (agent agents)
+            (let ((state (plist-get agent :state)))
+              (magit-insert-section (agent (plist-get agent :buffer))
+                (insert "  " (propertize (plist-get agent :name) 'face 'bold) "  "
+                        (propertize (symbol-name state) 'face
+                                    (pcase state ('waiting 'warning) ('finished 'success)
+                                           (_ 'shadow)))
+                        "  " (abbreviate-file-name (plist-get agent :dir)) "\n")))))
+        (insert "\n"))
       (when-let* ((deliveries
                    (seq-filter (lambda (delivery)
                                  (or (null me/spec-cockpit--sprint-end)
@@ -358,7 +371,7 @@ the cockpit buffer signal a `user-error' and leave the buffer alone."
 A question or a task opens its own block; a feature, goal item or
 deferred line opens the feature's goal.md; a change or a delivery opens
 its tasks.md;
-an Org task goes to its heading.
+an Org task goes to its heading; an agent switches to its buffer.
 When that file does not exist (a feature with only a state file, a change
 whose tasks all moved to tasks.done.md) signal a `user-error'."
   (interactive)
@@ -371,6 +384,8 @@ whose tasks all moved to tasks.done.md) signal a `user-error'."
        (me/spec--show-item value))
       ('orgtask
        (me/spec-org-goto value))
+      ('agent
+       (pop-to-buffer value))
       ((or 'feature 'goal 'deferred)
        (let* ((name (if (consp value) (car value) value))
               (file (expand-file-name (format "features/%s/goal.md" name)
