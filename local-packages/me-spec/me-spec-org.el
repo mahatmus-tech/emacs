@@ -43,12 +43,16 @@
 (defconst me/spec-org-property "OPENSPEC"
   "Property of an Org heading that lists the OpenSpec changes of the task.")
 
-(defvar me/spec-org-task-file nil ;> where `me/spec-org-create-task' adds a task; the host config points it at its inbox
+(defcustom me/spec-org-task-file nil ;> where `me/spec-org-create-task' adds a task; the host config points it at its inbox
   "Org file that receives the tasks `me/spec-org-create-task' creates.
-When nil, `org-default-notes-file' is used.")
+When nil, `org-default-notes-file' is used."
+  :type '(choice (const :tag "org-default-notes-file" nil) file)
+  :group 'org)
 
-(defvar me/spec-org-task-keyword "INBOX" ;> keyword of a created task: the inbox's own, so it goes through the usual triage
-  "TODO keyword of the headings `me/spec-org-create-task' creates.")
+(defcustom me/spec-org-task-keyword "INBOX" ;> keyword of a created task: the inbox's own, so it goes through the usual triage
+  "TODO keyword of the headings `me/spec-org-create-task' creates."
+  :type 'string
+  :group 'org)
 
 (defun me/spec-org--change-dir (change)
   "Return the directory of CHANGE in the store, or nil.
