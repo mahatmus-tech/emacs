@@ -1,0 +1,347 @@
+;;; me-spec-cockpit.el --- An overview of the OpenSpec store -*- lexical-binding: t -*-
+
+;; Author: Mahatmus
+;; Version: 0.1.0
+;; Package-Requires: ((emacs "30.1") (magit-section "3.3"))
+;; Keywords: tools, convenience
+;; URL: https://github.com/mahatmus-tech/emacs
+
+;; This file is not part of GNU Emacs.
+;; It is licensed like the rest of this configuration (MIT), see LICENSE.
+
+;;; Commentary:
+
+;; The second view of the me-spec package: a read-only buffer that shows
+;; where the OpenSpec work stands.  The "Features" section has one entry
+;; per feature with its supervisor status (running, or stopped and why),
+;; its round, and its open goal items, pending questions and deferred
+;; candidates.  The "Changes" section has one entry per active change with
+;; its task progress and open tasks.  The feature and changes of the
+;; current worktree and branch come first and expanded.
+;;
+;; `RET' on an entry shows its rendered source with the me-spec view.  The
+;; package only reads the store; `g' reads it again.
+
+;;; Code:
+
+(require 'me-spec)
+(require 'magit-section)
+
+;;; Readers
+
+;; Each reader takes the directory of a feature or change and returns plain
+;; data, so the buffer code below only formats it.  A file that is missing
+;; gives nil, never an error, and a block that does not match is skipped.
+
+(defun me/spec-cockpit--state (feature-dir)
+  "Return the state file of FEATURE-DIR as an alist of (KEY . VALUE).
+The file holds key=value lines (phase, round, changes, reason); lines
+without an equals sign are skipped.  Return nil when the file is missing."
+  (let ((file (expand-file-name "state" feature-dir)))
+    (when (file-readable-p file)
+      (with-temp-buffer
+        (insert-file-contents file)
+        (let (pairs)
+          (while (not (eobp))
+            (when (looking-at "\\([^=\n]+\\)=\\(.*\\)$")
+              (push (cons (string-trim (match-string-no-properties 1))
+                          (string-trim (match-string-no-properties 2)))
+                    pairs))
+            (forward-line 1))
+          (nreverse pairs))))))
+
+(defun me/spec-cockpit--goal (feature-dir)
+  "Return (:open ITEMS :deferred ITEMS) read from goal.md of FEATURE-DIR.
+An open item is a \"### Gn. title\" block whose first \"- Status:\" line
+says open; a deferred item is a \"- DFn. text\" line, its title cut at
+\". Source:\".  Each item is a plist (:id ID :title TITLE).  A missing
+file gives nil for both."
+  (let ((file (expand-file-name "goal.md" feature-dir))
+        open deferred)
+    (when (file-readable-p file)
+      (with-temp-buffer
+        (insert-file-contents file)
+        (goto-char (point-min))
+        (while (me/spec--search-outside-fence "^### \\(G[0-9]+\\)\\. \\(.*\\)$")
+          (let* ((id (match-string-no-properties 1))
+                 (title (string-trim (match-string-no-properties 2)))
+                 (block-end (save-excursion
+                              (end-of-line)
+                              (if (me/spec--search-outside-fence "^###? ")
+                                  (match-beginning 0)
+                                (point-max)))))
+            (when (save-excursion
+                    (and (re-search-forward "^- Status: *\\(\\S-+\\)" block-end t)
+                         (equal (match-string-no-properties 1) "open")))
+              (push (list :id id :title title) open))))
+        (goto-char (point-min))
+        (while (me/spec--search-outside-fence "^- \\(DF[0-9]+\\)\\. \\(.*\\)$")
+          (let* ((id (match-string-no-properties 1))
+                 (text (string-trim (match-string-no-properties 2)))
+                 (cut (string-match "\\. Source:" text)))
+            (push (list :id id :title (if cut (substring text 0 cut) text))
+                  deferred)))))
+    (list :open (nreverse open) :deferred (nreverse deferred))))
+
+(defun me/spec-cockpit--pending (feature-dir feature)
+  "Return the pending question items of FEATURE, read from FEATURE-DIR.
+A question is pending when its block in decisions.md has the line
+\"- Answer: pending\".  Each item is a plist as described in the \"Parsing\"
+section of `me-spec'.  A missing file gives nil."
+  (let ((file (expand-file-name "decisions.md" feature-dir)))
+    (when (file-readable-p file)
+      (seq-filter
+       (lambda (item)
+         (and (eq (plist-get item :kind) 'question)
+              (string-match-p "^- Answer: pending"
+                              (me/spec--item-markdown item))))
+       (me/spec--parse-decisions file feature)))))
+
+(defun me/spec-cockpit--tasks (change-dir change)
+  "Return (:done N :total N :open ITEMS) for CHANGE, read from CHANGE-DIR.
+The counts cover the checkbox tasks of tasks.md and tasks.done.md.  The
+open items are the unchecked tasks of tasks.md, in file order, as
+plists described in the \"Parsing\" section of `me-spec'."
+  (let ((done 0) (total 0) open)
+    (dolist (name '("tasks.done.md" "tasks.md"))
+      (let ((file (expand-file-name name change-dir)))
+        (when (file-readable-p file)
+          (dolist (item (me/spec--parse-tasks file change))
+            (setq total (1+ total))
+            (if (string-prefix-p "[x]" (plist-get item :title))
+                (setq done (1+ done))
+              (when (equal name "tasks.md")
+                (push item open)))))))
+    (list :done done :total total :open (nreverse open))))
+
+(defun me/spec-cockpit--parse-units (text)
+  "Return the feature names of the supervisor units listed in TEXT.
+TEXT is the output of `systemctl --user list-units' with --plain and
+--no-legend: the first field of each line is a unit name, and the
+units named opsx-supervise-NAME.service give NAME."
+  (let (names)
+    (dolist (line (split-string text "\n" t))
+      (let ((unit (car (split-string line "[ \t]+" t))))
+        (when (and unit
+                   (string-match "\\`opsx-supervise-\\(.+\\)\\.service\\'" unit))
+          (push (match-string 1 unit) names))))
+    (nreverse names)))
+
+(defun me/spec-cockpit--running ()
+  "Return the names of the features whose supervisor unit is active.
+Ask systemd once, from the home directory: the cockpit buffer inherits
+the `default-directory' of the buffer it was opened from, which may be
+a worktree removed since, and a process cannot start in a missing
+directory.  Return nil when that fails, for instance with no systemctl
+or no user session bus."
+  (condition-case nil
+      (let ((default-directory (expand-file-name "~/")))
+        (me/spec-cockpit--parse-units
+         (mapconcat #'identity
+                    (process-lines "systemctl" "--user" "list-units"
+                                   "--type=service" "--state=active" "--plain"
+                                   "--no-legend" "opsx-supervise-*")
+                    "\n")))
+    (error nil)))
+
+(defun me/spec-cockpit--status (state running-p)
+  "Return the status text of a feature from its STATE alist and RUNNING-P.
+That is \"running\" when RUNNING-P, else \"stopped: REASON\" when the
+phase is stop (REASON is ? when empty), else \"phase PHASE\", else
+\"no state\"."
+  (let ((phase (cdr (assoc "phase" state)))
+        (reason (cdr (assoc "reason" state))))
+    (cond (running-p "running")
+          ((equal phase "stop")
+           (concat "stopped: " (if (member reason '(nil "")) "?" reason)))
+          ((and phase (not (string-empty-p phase)))
+           (concat "phase " phase))
+          (t "no state"))))
+
+;;; Buffer
+
+(defconst me/spec-cockpit-buffer-name "*OpenSpec Cockpit*"
+  "Name of the cockpit buffer.")
+
+(defvar-local me/spec-cockpit--scope nil
+  "Scope of the buffer the cockpit was opened from.
+It is the plist `me/spec--scope' returns; every refresh uses it to put
+the current worktree's feature and changes first.")
+
+(defun me/spec-cockpit--order (first all)
+  "Return the names in ALL with those of FIRST that are in ALL put first.
+The order inside each group is kept."
+  (append (seq-filter (lambda (name) (member name all)) first)
+          (seq-remove (lambda (name) (member name first)) all)))
+
+(defun me/spec-cockpit--insert-feature (name dir running hide)
+  "Insert the section of feature NAME, whose directory is DIR.
+RUNNING is the list of the features whose supervisor unit is active.
+The section starts collapsed when HIDE is non-nil."
+  (let* ((state (me/spec-cockpit--state dir))
+         (goal (me/spec-cockpit--goal dir))
+         (pending (me/spec-cockpit--pending dir name))
+         (status (me/spec-cockpit--status state (member name running)))
+         (round (cdr (assoc "round" state))))
+    (magit-insert-section (feature name hide)
+      (magit-insert-heading
+        (concat "  " (propertize name 'face 'bold)
+                "  " (propertize status 'face
+                                 (cond ((equal status "running") 'success)
+                                       ((string-prefix-p "stopped" status) 'warning)
+                                       (t 'shadow)))
+                (format "  round %s  G:%d Q:%d"
+                        (if (member round '(nil "")) "-" round)
+                        (length (plist-get goal :open))
+                        (length pending))))
+      (dolist (item (plist-get goal :open))
+        (magit-insert-section (goal (cons name (plist-get item :id)))
+          (insert (format "    %s  %s\n"
+                          (plist-get item :id) (plist-get item :title)))))
+      (dolist (item pending)
+        (magit-insert-section (question item)
+          (insert (format "    %s  %s\n"
+                          (plist-get item :id) (plist-get item :title)))))
+      (dolist (item (plist-get goal :deferred))
+        (magit-insert-section (deferred (cons name (plist-get item :id)))
+          (insert (propertize (format "    %s  %s\n"
+                                      (plist-get item :id)
+                                      (plist-get item :title))
+                              'face 'shadow)))))))
+
+(defun me/spec-cockpit--insert-change (name dir hide)
+  "Insert the section of change NAME, whose directory is DIR.
+The section starts collapsed when HIDE is non-nil."
+  (let ((tasks (me/spec-cockpit--tasks dir name)))
+    (magit-insert-section (change name hide)
+      (magit-insert-heading
+        (format "  %s  %d/%d tasks" (propertize name 'face 'bold)
+                (plist-get tasks :done) (plist-get tasks :total)))
+      (dolist (item (plist-get tasks :open))
+        (magit-insert-section (task item)
+          (insert (format "    %s  %s\n" (plist-get item :id)
+                          (string-remove-prefix "[ ] "
+                                                (plist-get item :title)))))))))
+
+(defun me/spec-cockpit--insert (store scope running)
+  "Insert the cockpit of the OpenSpec STORE in the current buffer.
+SCOPE is the plist `me/spec--scope' returns and RUNNING the list of the
+features whose supervisor unit is active.  The features and changes of
+SCOPE come first and expanded, the others follow collapsed; when SCOPE
+matched nothing every entry is collapsed."
+  (let* ((features-dir (expand-file-name "features" store))
+         (changes-dir (expand-file-name "changes" store))
+         (matched (plist-get scope :matched))
+         (hot-features (and matched (plist-get scope :features)))
+         (hot-changes (and matched (plist-get scope :changes)))
+         (features (me/spec-cockpit--order
+                    hot-features
+                    (seq-remove (lambda (name) (string-prefix-p "_" name))
+                                (me/spec--subdirs features-dir))))
+         (changes (me/spec-cockpit--order
+                   hot-changes
+                   (seq-remove (lambda (name) (equal name "archive"))
+                               (me/spec--subdirs changes-dir)))))
+    (magit-insert-section (cockpit)
+      (insert (propertize "OpenSpec cockpit" 'face 'bold) "\n"
+              (propertize
+               (format "%s  %s  RET open · g refresh · TAB fold · q quit\n"
+                       store (format-time-string "%H:%M"))
+               'face 'shadow)
+              "\n")
+      (magit-insert-section (features nil nil)
+        (magit-insert-heading "Features")
+        (dolist (name features)
+          (me/spec-cockpit--insert-feature
+           name (expand-file-name name features-dir) running
+           (not (member name hot-features)))))
+      (insert "\n")
+      (magit-insert-section (changes nil nil)
+        (magit-insert-heading "Changes")
+        (dolist (name changes)
+          (me/spec-cockpit--insert-change
+           name (expand-file-name name changes-dir)
+           (not (member name hot-changes))))))))
+
+(defun me/spec-cockpit-refresh ()
+  "Read the OpenSpec store again and redraw the cockpit.
+Folded sections stay folded and point stays on its line number.  Outside
+the cockpit buffer signal a `user-error' and leave the buffer alone."
+  (interactive)
+  (unless (derived-mode-p 'me/spec-cockpit-mode)
+    (user-error "Not in the OpenSpec cockpit"))
+  (let ((inhibit-read-only t)
+        (line (line-number-at-pos)))
+    (erase-buffer)
+    (me/spec-cockpit--insert (me/spec--store) me/spec-cockpit--scope
+                             (me/spec-cockpit--running))
+    (goto-char (point-min))
+    (forward-line (1- line))))
+
+(defun me/spec-cockpit-visit ()
+  "Show the rendered source of the entry at point.
+A question or a task opens its own block; a feature, goal item or
+deferred line opens the feature's goal.md; a change opens its tasks.md.
+When that file does not exist (a feature with only a state file, a change
+whose tasks all moved to tasks.done.md) signal a `user-error'."
+  (interactive)
+  (let* ((section (magit-current-section))
+         (type (and section (oref section type)))
+         (value (and section (oref section value)))
+         (store (me/spec--store)))
+    (pcase type
+      ((or 'question 'task)
+       (me/spec--show-item value))
+      ((or 'feature 'goal 'deferred)
+       (let* ((name (if (consp value) (car value) value))
+              (file (expand-file-name (format "features/%s/goal.md" name)
+                                      store)))
+         (unless (file-readable-p file)
+           (user-error "No goal.md for %s" name))
+         (me/spec--show-file (format "%s/goal.md" name) file)))
+      ('change
+       (let ((file (expand-file-name (format "changes/%s/tasks.md" value)
+                                     store)))
+         (unless (file-readable-p file)
+           (user-error "No tasks.md for %s" value))
+         (me/spec--show-file (format "%s/tasks.md" value) file)))
+      (_ (user-error "Nothing to open here")))))
+
+(defvar me/spec-cockpit-mode-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map (kbd "RET") #'me/spec-cockpit-visit)
+    (define-key map "g" #'me/spec-cockpit-refresh)
+    (define-key map "q" #'quit-window)
+    map)
+  "Keymap of `me/spec-cockpit-mode'.")
+
+(define-derived-mode me/spec-cockpit-mode magit-section-mode "Cockpit"
+  "Major mode of the OpenSpec cockpit buffer.
+TAB folds the section at point, RET shows its source, g reads the store
+again and q quits the window.  The buffer never writes to the store.")
+
+;;;###autoload
+(defun me/spec-cockpit ()
+  "Show the OpenSpec cockpit: features with their supervisor runs, and changes.
+The features and changes of the current worktree and branch come first
+and expanded.  Opening again forgets the folds the user made, so the new
+scope's entries start expanded; `g' keeps them.  See `me/spec-cockpit-mode'
+for the keys."
+  (interactive)
+  (me/spec--store)
+  (let* ((context (me/spec--context))
+         (scope (me/spec--scope (car context) (cdr context)))
+         (buffer (get-buffer-create me/spec-cockpit-buffer-name)))
+    (with-current-buffer buffer
+      (unless (derived-mode-p 'me/spec-cockpit-mode)
+        (me/spec-cockpit-mode))
+      (setq me/spec-cockpit--scope scope)
+      ;; The cache of folded sections wins over the HIDE argument of
+      ;; `magit-insert-section', so an old fold would outlive the new scope.
+      (setq magit-section-visibility-cache nil))
+    (pop-to-buffer-same-window buffer)
+    (with-current-buffer buffer
+      (me/spec-cockpit-refresh))))
+
+(provide 'me-spec-cockpit)
+;;; me-spec-cockpit.el ends here

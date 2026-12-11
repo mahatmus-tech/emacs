@@ -1,0 +1,291 @@
+;;; me-spec-cockpit-tests.el --- Tests for me-spec-cockpit -*- lexical-binding: t -*-
+
+;; Run:  make check-packages (from the repository root)
+
+;;; Code:
+
+(require 'ert)
+(require 'cl-lib)
+(require 'me-spec-cockpit)
+
+(defmacro me-spec-cockpit-tests--with-store (var &rest body)
+  "Run BODY with VAR bound to a temp store directory.
+`me/spec-store' is bound to it too.  The directory is deleted
+afterwards."
+  (declare (indent 1))
+  `(let* ((,var (make-temp-file "me-spec-cockpit" t))
+          (me/spec-store ,var))
+     (unwind-protect (progn ,@body)
+       (delete-directory ,var t))))
+
+(defun me-spec-cockpit-tests--write (root rel content)
+  "Write CONTENT to REL under ROOT, creating directories, and return the path."
+  (let ((file (expand-file-name rel root)))
+    (make-directory (file-name-directory file) t)
+    (write-region content nil file nil 'silent)
+    file))
+
+(ert-deftest me-spec-cockpit-state ()
+  "The state file gives key/value pairs; a missing file gives nil."
+  (me-spec-cockpit-tests--with-store store
+    (me-spec-cockpit-tests--write
+     store "features/f2/state" "phase=stop\nround=02\nchanges=\nreason=goal-met\n")
+    (let ((state (me/spec-cockpit--state (expand-file-name "features/f2" store))))
+      (should (equal (cdr (assoc "phase" state)) "stop"))
+      (should (equal (cdr (assoc "round" state)) "02"))
+      (should (equal (cdr (assoc "reason" state)) "goal-met")))
+    (should-not (me/spec-cockpit--state (expand-file-name "features/none" store)))))
+
+(ert-deftest me-spec-cockpit-goal ()
+  "Open goal items and deferred candidates come from goal.md."
+  (me-spec-cockpit-tests--with-store store
+    (me-spec-cockpit-tests--write
+     store "features/f1/goal.md"
+     (concat "# Goal\n\n## Items\n\n"
+             "### G1. One\n- Status: open\n\n"
+             "### G2. Two\n- Status: met\n\n"
+             "## Deferred\n\n"
+             "- DF1. Later thing. Source: Q2. Status: candidate\n"))
+    (let ((goal (me/spec-cockpit--goal (expand-file-name "features/f1" store))))
+      (should (equal (plist-get goal :open) '((:id "G1" :title "One"))))
+      (should (equal (plist-get goal :deferred)
+                     '((:id "DF1" :title "Later thing")))))
+    (let ((goal (me/spec-cockpit--goal (expand-file-name "features/none" store))))
+      (should-not (plist-get goal :open))
+      (should-not (plist-get goal :deferred)))))
+
+(ert-deftest me-spec-cockpit-pending ()
+  "Only the questions whose answer is pending are returned."
+  (me-spec-cockpit-tests--with-store store
+    (me-spec-cockpit-tests--write
+     store "features/f1/decisions.md"
+     (concat "# Decisions\n\n"
+             "## Q1. A?\n\n- Answer: yes\n\n"
+             "## Q2. B?\n\n- Answer: pending\n"))
+    (let ((items (me/spec-cockpit--pending
+                  (expand-file-name "features/f1" store) "f1")))
+      (should (equal (mapcar (lambda (item) (plist-get item :id)) items)
+                     '("Q2"))))
+    (should-not (me/spec-cockpit--pending
+                 (expand-file-name "features/none" store) "none"))))
+
+(ert-deftest me-spec-cockpit-tasks ()
+  "Progress counts tasks.md and tasks.done.md; open tasks come from tasks.md."
+  (me-spec-cockpit-tests--with-store store
+    (me-spec-cockpit-tests--write
+     store "changes/c1/tasks.done.md"
+     (concat "## 1. Done\n\n"
+             "- [x] 1.1 First\n- [x] 1.2 Second\n- [x] 1.3 Third\n"))
+    (me-spec-cockpit-tests--write
+     store "changes/c1/tasks.md"
+     (concat "## 2. Todo\n\n"
+             "- [x] 2.1 Fourth\n- [ ] 2.2 Fifth\n- [ ] 2.3 Sixth (user)\n"))
+    (let ((tasks (me/spec-cockpit--tasks
+                  (expand-file-name "changes/c1" store) "c1")))
+      (should (= (plist-get tasks :done) 4))
+      (should (= (plist-get tasks :total) 6))
+      (should (equal (mapcar (lambda (item) (plist-get item :id))
+                             (plist-get tasks :open))
+                     '("2.2" "2.3"))))))
+
+(ert-deftest me-spec-cockpit-parse-units ()
+  "The feature names are read from the active supervisor units."
+  (should (equal (me/spec-cockpit--parse-units
+                  (concat "opsx-supervise-f1.service loaded active running x\n"
+                          "other.service loaded active running y\n"))
+                 '("f1")))
+  (should-not (me/spec-cockpit--parse-units "")))
+
+(ert-deftest me-spec-cockpit-status ()
+  "The status is running, stopped with its reason, the phase, or no state."
+  (should (equal (me/spec-cockpit--status '(("phase" . "stop")) t) "running"))
+  (should (equal (me/spec-cockpit--status
+                  '(("phase" . "stop") ("reason" . "goal-met")) nil)
+                 "stopped: goal-met"))
+  (should (equal (me/spec-cockpit--status '(("phase" . "run")) nil) "phase run"))
+  (should (equal (me/spec-cockpit--status nil nil) "no state")))
+
+(ert-deftest me-spec-cockpit-running-missing-dir ()
+  "A removed `default-directory' does not hide the running supervisors."
+  (let ((default-directory (file-name-as-directory
+                            (make-temp-file "me-spec-cockpit-gone" t))))
+    (delete-directory default-directory)
+    (cl-letf (((symbol-function 'process-lines)
+               (lambda (&rest _)
+                 (if (file-accessible-directory-p default-directory)
+                     '("opsx-supervise-f1.service loaded active running x")
+                   (error "no dir")))))
+      (should (equal (me/spec-cockpit--running) '("f1"))))))
+
+(defun me-spec-cockpit-tests--populate (store)
+  "Write features fa and fb and changes ca and cb under STORE.
+Feature fa belongs to worktree /tmp/wt-a, branch ba and change ca; it has
+one open goal G1, one pending question Q1 and the state phase=run.  Feature
+fb has the state phase=stop with reason cap.  Each change has one open task."
+  (me-spec-cockpit-tests--write
+   store "features/fa/goal.md"
+   (concat "# Goal\n\n- Worktree: /tmp/wt-a\n- Branch: ba\n- Changes: `ca`\n\n"
+           "### G1. Open one\n- Status: open\n"))
+  (me-spec-cockpit-tests--write
+   store "features/fa/decisions.md"
+   "# Decisions\n\n## Q1. Pending thing?\n\n- Answer: pending\n")
+  (me-spec-cockpit-tests--write store "features/fa/state" "phase=run\nround=01\n")
+  (me-spec-cockpit-tests--write
+   store "features/fb/state" "phase=stop\nround=02\nreason=cap\n")
+  (dolist (change '("ca" "cb"))
+    (me-spec-cockpit-tests--write
+     store (format "changes/%s/tasks.md" change)
+     "## 1. Todo\n\n- [ ] 1.1 Do it\n")))
+
+(defun me-spec-cockpit-tests--section (type name)
+  "Return the section of TYPE whose value is NAME in the current buffer."
+  (let (found)
+    (cl-labels ((walk (section)
+                  (when (and (eq (oref section type) type)
+                             (equal (oref section value) name))
+                    (setq found section))
+                  (mapc #'walk (oref section children))))
+      (walk magit-root-section))
+    found))
+
+(defun me-spec-cockpit-tests--insert (store)
+  "Insert the cockpit of STORE in the current buffer, in scope of fa and ca."
+  (me/spec-cockpit-mode)
+  (let ((inhibit-read-only t))
+    (me/spec-cockpit--insert store (me/spec--scope "/tmp/wt-a/" "ba") '("fa"))))
+
+(ert-deftest me-spec-cockpit-insert ()
+  "The buffer lists features and changes, the current context expanded."
+  (me-spec-cockpit-tests--with-store store
+    (me-spec-cockpit-tests--populate store)
+    (with-temp-buffer
+      (me-spec-cockpit-tests--insert store)
+      (let ((text (buffer-string)))
+        (should (< (string-match "^  fa  " text) (string-match "^  fb  " text)))
+        (should (< (string-match "^  ca  " text) (string-match "^  cb  " text)))
+        (should (string-match-p "running" text))
+        (should (string-match-p "stopped: cap" text))
+        (should (string-match-p "G:1 Q:1" text))
+        (should (string-match-p "0/1 tasks" text)))
+      (should (oref (me-spec-cockpit-tests--section 'feature "fb") hidden))
+      (should-not (oref (me-spec-cockpit-tests--section 'feature "fa") hidden)))))
+
+(ert-deftest me-spec-cockpit-visit ()
+  "RET shows a question or a task item, or the file of a feature or change."
+  (me-spec-cockpit-tests--with-store store
+    (me-spec-cockpit-tests--populate store)
+    (with-temp-buffer
+      (me-spec-cockpit-tests--insert store)
+      (let (item file)
+        (goto-char (point-min))
+        (re-search-forward "^ +Q1 ")
+        (cl-letf (((symbol-function 'me/spec--show-item)
+                   (lambda (it) (setq item it))))
+          (me/spec-cockpit-visit))
+        (should (equal (plist-get item :id) "Q1"))
+        (goto-char (point-min))
+        (re-search-forward "^  ca  ")
+        (cl-letf (((symbol-function 'me/spec--show-file)
+                   (lambda (_title f) (setq file f))))
+          (me/spec-cockpit-visit))
+        (should (string-suffix-p "changes/ca/tasks.md" file))))))
+
+(ert-deftest me-spec-cockpit-visit-missing-file ()
+  "RET on a feature without goal.md or a change without tasks.md is a user-error."
+  (me-spec-cockpit-tests--with-store store
+    (me-spec-cockpit-tests--write
+     store "features/fb/state" "phase=stop\nreason=cap\n")
+    (me-spec-cockpit-tests--write
+     store "changes/cc/tasks.done.md" "## 1. Done\n\n- [x] 1.1 Done\n")
+    (with-temp-buffer
+      (me/spec-cockpit-mode)
+      (let ((inhibit-read-only t))
+        (me/spec-cockpit--insert store nil nil))
+      (let (called)
+        (cl-letf (((symbol-function 'me/spec--show-file)
+                   (lambda (&rest _) (setq called t))))
+          (goto-char (point-min))
+          (re-search-forward "^  fb  ")
+          (should (string-match-p
+                   "No goal.md for fb"
+                   (cadr (should-error (me/spec-cockpit-visit)
+                                       :type 'user-error))))
+          (goto-char (point-min))
+          (re-search-forward "^  cc  ")
+          (should (string-match-p
+                   "No tasks.md for cc"
+                   (cadr (should-error (me/spec-cockpit-visit)
+                                       :type 'user-error)))))
+        (should-not called)))))
+
+(ert-deftest me-spec-cockpit-refresh-outside ()
+  "Refreshing outside the cockpit buffer is a user-error and wipes nothing."
+  (with-temp-buffer
+    (fundamental-mode)
+    (insert "keep me")
+    (should-error (me/spec-cockpit-refresh) :type 'user-error)
+    (should (equal (buffer-string) "keep me"))))
+
+(ert-deftest me-spec-cockpit-command ()
+  "The command opens the cockpit buffer in its mode with both sections."
+  (me-spec-cockpit-tests--with-store store
+    (me-spec-cockpit-tests--populate store)
+    (unwind-protect
+        (save-window-excursion
+          (with-temp-buffer
+            (let ((default-directory (file-name-as-directory store)))
+              (cl-letf (((symbol-function 'me/spec-cockpit--running)
+                         (lambda () nil)))
+                (me/spec-cockpit)))
+            (let ((buffer (get-buffer "*OpenSpec Cockpit*")))
+              (should buffer)
+              (with-current-buffer buffer
+                (should (derived-mode-p 'me/spec-cockpit-mode))
+                (should (string-match-p "Features" (buffer-string)))
+                (should (string-match-p "Changes" (buffer-string)))))))
+      (when (get-buffer "*OpenSpec Cockpit*")
+        (kill-buffer "*OpenSpec Cockpit*")))))
+
+(ert-deftest me-spec-cockpit-reopen-expands-scope ()
+  "Reopening from another scope expands its entries; `g' keeps the user's folds."
+  (me-spec-cockpit-tests--with-store store
+    (me-spec-cockpit-tests--populate store)
+    (let ((scope '(:matched t :features ("fa") :changes nil)))
+      (unwind-protect
+          (save-window-excursion
+            (with-temp-buffer
+              (let ((default-directory (file-name-as-directory store)))
+                (cl-letf (((symbol-function 'me/spec-cockpit--running)
+                           (lambda () nil))
+                          ((symbol-function 'me/spec--scope)
+                           (lambda (&rest _) scope)))
+                  (me/spec-cockpit)
+                  (with-current-buffer "*OpenSpec Cockpit*"
+                    (magit-section-hide
+                     (me-spec-cockpit-tests--section 'feature "fa"))
+                    (let ((fb (me-spec-cockpit-tests--section 'feature "fb")))
+                      (magit-section-show fb)
+                      (magit-section-hide fb))
+                    (me/spec-cockpit-refresh)
+                    (should (oref (me-spec-cockpit-tests--section 'feature "fa")
+                                  hidden)))
+                  (setq scope '(:matched t :features ("fb") :changes nil))
+                  (me/spec-cockpit)
+                  (with-current-buffer "*OpenSpec Cockpit*"
+                    (should-not (oref (me-spec-cockpit-tests--section
+                                       'feature "fb")
+                                      hidden))
+                    (should (oref (me-spec-cockpit-tests--section 'feature "fa")
+                                  hidden))
+                    (should (eq (me-spec-cockpit-tests--section 'feature "fb")
+                                (car (seq-filter
+                                      (lambda (section)
+                                        (eq (oref section type) 'feature))
+                                      (oref (me-spec-cockpit-tests--section
+                                             'features nil)
+                                            children))))))))))
+        (when (get-buffer "*OpenSpec Cockpit*")
+          (kill-buffer "*OpenSpec Cockpit*"))))))
+
+(provide 'me-spec-cockpit-tests)
+;;; me-spec-cockpit-tests.el ends here

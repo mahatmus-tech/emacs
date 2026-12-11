@@ -852,6 +852,11 @@
   :bind (("C-c s" . me/spec-lookup) ;. the ID under point is the initial input, also in the Claude (ghostel) buffer: ghostel passes C-c through to Emacs
          ("C-c S" . me/spec-open-artifact))) ;. proposal, design, specs or tasks of a change; goal, decisions or report of a feature
 
+(use-package me-spec-cockpit ;> OpenSpec cockpit: features with supervisor status, changes with task progress (C-c O)
+  :straight nil ;. second file of the local package me-spec
+  :load-path "local-packages/me-spec" ;. the package directory, not the file
+  :bind ("C-c O" . me/spec-cockpit)) ;. C-c o is the project workspace; O is free
+
 (use-package org-super-agenda ;> grouped agenda: section headers from category, tag and outline path
   :after org
   :hook ((org-agenda-mode . org-super-agenda-mode) ;. global mode; first agenda buffer is the right moment to load it

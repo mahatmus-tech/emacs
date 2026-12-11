@@ -333,6 +333,22 @@ b2, c1 and c2, and the archived change 2026-01-01-old."
       (when (buffer-live-p buf) (kill-buffer buf))
       (delete-directory root t))))
 
+(ert-deftest me-spec-show-file ()
+  "The whole file is rendered and shown, and the window is returned."
+  (me-spec-tests--with-file file "# Hello\n"
+    (unwind-protect
+        (save-window-excursion
+          (cl-letf (((symbol-function 'me/spec--pandoc)
+                     (lambda (_markdown) "* Hello\n")))
+            (let ((win (me/spec--show-file "t/x.md" file)))
+              (should (window-live-p win))
+              (should (equal (buffer-name (window-buffer win))
+                             me/spec-buffer-name))
+              (with-current-buffer me/spec-buffer-name
+                (should (string-match-p "^\\* Hello$" (buffer-string)))))))
+      (when (get-buffer me/spec-buffer-name)
+        (kill-buffer me/spec-buffer-name)))))
+
 (ert-deftest me-spec-show-keeps-side-window ()
   "The view opens in a normal window, never in a side window."
   (let ((frame-buffer (generate-new-buffer " me-spec-main"))

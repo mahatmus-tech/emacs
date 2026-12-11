@@ -65,7 +65,7 @@ See =local.el.example= for the full list of overridable variables and their expe
 | =local-packages/me-dashboard= | The project dashboard (buffer, HTML export, agenda view) and the task board (buffer, HTML page, HTML page of a task); GPL-3.0-or-later, own tests |
 | =local-packages/me-task= | Task files for agenda headings: open or create, summary table (own tests) |
 | =local-packages/me-meeting= | Meeting notes for calendar events, their actions to the Inbox, the daily summary (own tests) |
-| =local-packages/me-spec= | OpenSpec lookup: a decision, question or task by ID with live preview, and whole change files, rendered as Org (own tests) |
+| =local-packages/me-spec= | OpenSpec lookup: a decision, question or task by ID with live preview, and whole change files, rendered as Org, and a cockpit of features, supervisor runs and task progress (own tests) |
 | =local-packages/ob-json.el=, =omarchy.el= | Small local packages: jq-backed JSON babel blocks, Omarchy theme sync              |
 | =ox-html-themes/<name>/=    | One folder per HTML export theme: =style.css= plus =assets/=                              |
 
@@ -284,6 +284,9 @@ When Claude or the supervisor cites =D27=, =Q14= or a task such as =3.2=, put po
 - The text is converted from Markdown to Org with =pandoc= (it must be on =PATH=; without it the raw Markdown is shown and a message says so) and opens read-only in =*OpenSpec*=, with the reading view of every Org buffer and a link to the source file at the item's line. The window opens beside the Claude window; =q= closes it.
 - The store is not searched for: set ~me/spec-store~ in =local.el= to its =openspec= directory (see =local.el.example=).
 
+*** OpenSpec cockpit (=C-c O=)
+=C-c O= (~me/spec-cockpit~) opens =*OpenSpec Cockpit*=, a read-only overview of the store with two sections. Features has one line per feature: its supervisor status (=running= while its =opsx-supervise-<feature>= systemd unit is active, else =stopped: <reason>= or the phase from its =state= file), the round, and the number of open goal items (=G:=) and pending questions (=Q:=); expanded, it lists them and the deferred candidates. Changes has one line per active change with =done/total= tasks and, expanded, its open tasks, =(user)= tasks included. The feature and changes of the current worktree and branch (the scope of =C-c s=) come first and expanded; the others are collapsed. =RET= shows the entry rendered beside the current window (a question or task like =C-c s=; a feature, goal item or deferred line shows its =goal.md=, a change its =tasks.md=), =g= reads the store again, =TAB= folds and =q= quits. The buffer only reads the store.
+
 *** Claude tab mark (waiting, finished)
 A Claude session in a tab you are not looking at shows up in the tab bar: =●= (warning face) before the tab name when the session asks for input or permission, =✓= (success face) when it finished its turn. The mark goes away when the session's buffer is shown in the selected window, or when you come back to Emacs with that window already selected. With no Emacs frame focused, a desktop notification names the project and says what happened (~notifications-notify~, over D-Bus).
 
@@ -302,6 +305,7 @@ A Claude session in a tab you are not looking at shows up in the tab bar: =●= 
 | =C-c r=           | ~me/claude-review-branch~     | Claude =/code-review= on the current branch                     |
 | =C-c s=           | ~me/spec-lookup~              | OpenSpec decision, question or task by ID (point on it), with live preview |
 | =C-c S=           | ~me/spec-open-artifact~       | Whole proposal, design, spec or tasks of a change, rendered   |
+| =C-c O=           | ~me/spec-cockpit~             | OpenSpec cockpit: features, supervisor runs and task progress |
 | =C-c f=           | ~dirvish~                    | Open Dirvish here                                             |
 | =C-c F=           | ~dirvish-side~                | Focus the side panel from any window / toggle it from inside  |
 | =C-x t 2=         | ~me/new-scratch-tab~          | New tab showing =*scratch*=                                     |

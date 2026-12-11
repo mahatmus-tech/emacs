@@ -636,6 +636,18 @@ Signal a `user-error' when the answer is not a key of ALIST, which
       (user-error "No choice made"))
     (cdr cell)))
 
+(defun me/spec--show-file (title file)
+  "Render the whole Markdown FILE as Org under TITLE and show it.
+FILE is read as UTF-8 and the link line of the view points at its
+line 1.  Return the window that shows it."
+  (me/spec--show
+   (me/spec--render title
+                    (with-temp-buffer
+                      (let ((coding-system-for-read 'utf-8))
+                        (insert-file-contents file))
+                      (buffer-string))
+                    file 1)))
+
 ;;;###autoload
 (defun me/spec-open-artifact ()
   "Show a whole OpenSpec file, rendered as Org, chosen by owner then file.
@@ -665,13 +677,7 @@ goal, decisions, report and latest round."
                    (format "%s file: " (plist-get owner :name))
                    (mapcar (lambda (file) (cons file file)) files)))
              (file (expand-file-name rel dir)))
-        (me/spec--show
-         (me/spec--render (format "%s/%s" (plist-get owner :name) rel)
-                          (with-temp-buffer
-                            (let ((coding-system-for-read 'utf-8))
-                              (insert-file-contents file))
-                            (buffer-string))
-                          file 1))
+        (me/spec--show-file (format "%s/%s" (plist-get owner :name) rel) file)
         nil))))
 
 (provide 'me-spec)
