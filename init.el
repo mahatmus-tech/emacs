@@ -35,6 +35,7 @@
 (add-hook 'emacs-startup-hook ;> restore file-name-handler-alist after startup
           (lambda ()
             (setq gc-cons-threshold (* 16 1024 1024)) ;. 16MB — sane value until gcmh takes over (after-init)
+            (setq gc-cons-percentage 0.1) ;. [fix]: early-init's startup 0.6 stayed for the whole session (gcmh only drives the threshold), so each GC waited for 60% heap growth
             (setq file-name-handler-alist me/file-name-handler-alist-backup)))
 ;;;; Package Manager
 (defvar bootstrap-version)
@@ -53,6 +54,8 @@
       (eval-print-last-sexp)))
   (load bootstrap-file nil 'nomessage))
 (setq straight-cache-autoloads t) ;> cache all autoloads into one file instead of one per package
+(setq straight-check-dependency-versions nil) ;> [fix]: org-gcal requires MELPA date versions (oauth2-auto 20240326) that straight compares with the
+                                             ;. header versions it builds (0.1), so *Warnings* popped on every startup with three false alarms
 (straight-use-package 'use-package) ;> use-package macro
 (setq-default straight-use-package-by-default t) ;> set straight as default package manager
 (setq straight-check-for-modifications ;> only check when explicitly requested, not on every startup
@@ -578,8 +581,6 @@
    cider-use-xref t ;. Enables xref integration so M-. / M-, use CIDER's backend for find-definition and go-back
    cider-repl-display-help-banner nil ;. Hides the keyboard shortcut help banner that normally appears at the top of new REPL buffers
    cider-print-fn 'fipp ;. Uses fipp for pretty-printing REPL results instead of the default pprint
-   cider-result-overlay-position 'at-eol ;. Places inline eval result overlays at end-of-line rather than after the closing paren
-   cider-overlays-use-font-lock t ;. Applies syntax highlighting to inline result overlays
    cider-repl-buffer-size-limit 500000 ;. Caps the REPL buffer at 500KB; older output is trimmed to prevent unbounded growth
    cider-repl-history-file (no-littering-expand-var-file-name "cider-repl-history") ;. Persists REPL input history across sessions (var/, like all other state)
    cider-repl-history-size 2000 ;. Keeps up to 2000 entries in that history
@@ -660,7 +661,7 @@
   (org-startup-folded nil)
   (org-src-fontify-natively t) ;. highlight source blocks with their language's mode
   (org-src-tab-acts-natively t) ;. TAB in a source block indents as the language's mode would
-  (org-startup-with-inline-images t) ;. Auto-display inline images (ob-mermaid)
+  (org-startup-with-link-previews t) ;. images (ob-mermaid output) show when the file opens; [fix]: the old name org-startup-with-inline-images is an alias that org.el's own defcustom reset to nil, so it never worked
   ;; Edit settings
   (org-auto-align-tags nil)
   (org-tags-column 0)
@@ -986,7 +987,9 @@
          ("C-c n g" . org-roam-graph)
          ("C-c n i" . org-roam-node-insert)
          ("C-c n c" . org-roam-capture))
-  :config (org-roam-db-autosync-mode))
+  :config
+  (add-to-list 'org-roam-file-exclude-regexp "\\(?:\\`\\|/\\)backup-[^/]*/") ;. [fix]: deck backups (backup-20261210/) copy their notes with the same :ID:, so every such note had a duplicate node
+  (org-roam-db-autosync-mode))
 
 (use-package org-re-reveal ;> export org to reveal.js (HTML5) presentations
   :after org

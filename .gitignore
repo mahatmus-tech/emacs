@@ -36,6 +36,10 @@
 /etc/
 /transient/
 
+# agent-shell's sessions.eld (offered back on the next start), a hard-coded
+# locate-user-emacs-file path that no-littering does not cover
+/agent-shell/
+
 # external package cloned manually — fetch it yourself, see README
 /local-packages/omarchy.el/
 

@@ -5,6 +5,7 @@
 (eval-when-compile (require 'cl-lib)) ;. cl-loop below must expand at compile time
 (defvar auth-sources)
 (defvar dirvish-side-auto-expand)
+(defvar font-lock-beg)
 (defvar org-ellipsis)
 (defvar org-fold-core-style)
 (defvar org-gcal-client-id)
@@ -13,17 +14,31 @@
 (defvar org-indent--text-line-prefixes)
 (defvar org-link-bracket-re)
 (defvar org-map-continue-from)
+(defvar org-modern-list)
 (defvar org-property-drawer-re)
+(defvar org-table-wrap--overlays)
+(defvar org-table-wrap-min-column-width)
+(defvar org-table-wrap-padding)
+(declare-function agent-shell-status "agent-shell")
 (declare-function auth-info-password "auth-source")
 (declare-function auth-source-search "auth-source")
 (declare-function calfw-org--schedule-period-to-calendar "calfw-org")
 (declare-function calfw-org--tp "calfw-org")
+(declare-function calfw-org-onclick "calfw-org")
+(declare-function calfw-org-open-agenda-day "calfw-org")
 (declare-function claude-code-ide--get-buffer-name "claude-code-ide")
 (declare-function claude-code-ide--get-working-directory "claude-code-ide")
+(declare-function claude-code-ide-mcp-server-ensure-server "claude-code-ide-mcp-server")
+(declare-function claude-code-ide-mcp-server-register-session "claude-code-ide-mcp-server")
+(declare-function claude-code-ide-mcp-server-unregister-session "claude-code-ide-mcp-server")
+(declare-function claude-code-ide-mcp-session-buffer "claude-code-ide-mcp")
+(declare-function claude-code-ide-mcp-session-port "claude-code-ide-mcp")
 (declare-function color-name-to-rgb "color")
 (declare-function color-rgb-to-hex "color")
+(declare-function dired-find-file "dired")
 (declare-function dired-get-filename "dired")
 (declare-function dired-goto-file "dired")
+(declare-function dired-mouse-find-file-other-window "dired")
 (declare-function dirvish--redisplay "dirvish")
 (declare-function dirvish-curr "dirvish")
 (declare-function dirvish-prop "dirvish")
@@ -40,14 +55,23 @@
 (declare-function make-calfw-source "calfw")
 (declare-function notifications-notify "notifications")
 (declare-function omarchy--lookup-theme "omarchy")
+(declare-function org-add-props "org-macs")
+(declare-function org-agenda-files "org")
 (declare-function org-archive-subtree "org-archive")
+(declare-function org-at-item-p "org-list")
+(declare-function org-capture-get "org-capture")
 (declare-function org-collect-keywords "org")
+(declare-function org-current-level "org")
+(declare-function org-export-derived-backend-p "ox")
 (declare-function org-fold-core-folding-spec-p "org-fold-core")
 (declare-function org-fold-core-set-folding-spec-property "org-fold-core")
-(declare-function org-map-entries "org")
-(declare-function org-export-derived-backend-p "ox")
+(declare-function org-in-item-p "org-list")
+(declare-function org-indent-indent-buffer "org-indent")
 (declare-function org-link-open-from-string "ol")
 (declare-function org-link-preview-refresh "ol")
+(declare-function org-map-entries "org")
+(declare-function org-table-wrap--window-size-changed "org-table-wrap")
+(declare-function server-running-p "server")
 (declare-function tabspaces--buffer-list "tabspaces")
 (declare-function tabspaces--list-tabspaces "tabspaces")
 (declare-function tabspaces--local-buffer-p "tabspaces")
@@ -1510,9 +1534,11 @@ to run after the keywords of `org-modern', which set those faces.  It does:
     (me/org-callout-fontify) ;. the callout card face, added after Org's own block faces so its background wins
     (me/org-special-block-fontify) ;. the block background of the other special blocks, which Org leaves bare
     (me/org-block-fringe-fontify)) ;. last: the right fringe of every block with a background, from the faces the rules above left
-  "Font-lock keywords that give Org list items and headings their gaps, callout blocks their card and other special blocks their background.
-List items get a `line-spacing' value; headings get a spacer row above and
-under them, the property `me/org-gap', and the labels on them the size of the heading.
+  "Font-lock rules of the Org reading view.
+They give list items and headings their gaps, callout blocks their card
+and other special blocks their background.  List items get a
+`line-spacing' value; headings get a spacer row above and under them, the
+property `me/org-gap', and the labels on them the size of the heading.
 A later rule wins on a newline that two rules match.")
 
 (defun me/org-reading-apply-margins () ;> side margins for the current Org buffer and for every window that shows it; the fringes sit next to the text and the right one pads the callout cards, or stay at the window edge when `me/org-callout-right-padding' is nil
@@ -1609,8 +1635,9 @@ redo the indent so the wrap prefix of list lines is measured again."
 (defun me/org-drawer-post-command () ;> [fix]: a row that begins with hidden text starts at that text, so C-n or C-a on the line under a heading puts point at the start of its hidden drawer, and typing there breaks the drawer
   "Move point out of a hidden heading property drawer, after each command.
 Go to the end of the drawer when point is at its start or moved forward, and
-to the end of the heading line when it moved backward from the line under it.  Run from `post-command-hook', where
-the buffer-local hook is added by `me/org-reading-setup'."
+to the end of the heading line when it moved backward from the line under
+it.  Run from `post-command-hook', where the buffer-local hook is added by
+`me/org-reading-setup'."
   (when (and (me/org-drawers-hidden-p) (eq (get-text-property (point) 'invisible) 'me/org-drawer))
     (let ((beg (previous-single-property-change (1+ (point)) 'invisible nil (point-min)))
           (end (next-single-property-change (point) 'invisible nil (point-max))))
@@ -1653,10 +1680,12 @@ affected."
   "Width of the gap between the label column and the value column.")
 
 (defface me/org-header-label '((t :inherit (shadow fixed-pitch))) ;> dim label of the header grid, in the editor font so it lines up with the chips
-  "Face of the labels in the Org document header grid.")
+  "Face of the labels in the Org document header grid."
+  :group 'org-faces)
 
 (defface me/org-header-value '((t :inherit (variable-pitch default))) ;> one look for every header value; Org gives `#+date:' a bright proportional face and an unknown key a dim fixed one
-  "Face of the values in the Org document header grid.")
+  "Face of the values in the Org document header grid."
+  :group 'org-faces)
 
 (defvar-local me/org-header--raw nil ;> non-nil while the raw header text is shown for editing
   "Non-nil when the header of this buffer is drawn as raw Org text.")
