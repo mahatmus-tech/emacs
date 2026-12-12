@@ -108,22 +108,32 @@ for both."
 They are read from decisions.md in FEATURE-DIR.  A question waits when
 its block has the line \"- Answer: pending\", or when the supervisor or
 Claude decided it and the user has not reviewed it (\"- Answer: decided
-by ..., pending the user's review\"); such an item carries :review t.
-Each item is a plist as described in the \"Parsing\" section of
-`me-spec'.  A missing file gives nil."
+by ..., pending the user's review\"); such an item carries :review t
+and :reviews, the number of those lines (a round block of the supervisor
+holds one per decision).  Each item is a plist as described in the
+\"Parsing\" section of `me-spec'.  A missing file gives nil."
   (let ((file (expand-file-name "decisions.md" feature-dir)))
     (when (file-readable-p file)
       (delq nil
             (mapcar
              (lambda (item)
                (when (eq (plist-get item :kind) 'question)
-                 (let ((text (me/spec--item-markdown item)))
+                 (let* ((text (me/spec--item-markdown item))
+                        (reviews (me/spec-cockpit--count-reviews text)))
                    (cond ((string-match-p "^- Answer: pending" text) item)
-                         ((string-match-p ;. the supervisor, or Claude in a session, decided it
-                           "^- Answer: decided by .*pending the user's review"
-                           text)
-                          (append item (list :review t)))))))
+                         ((> reviews 0) ;. the supervisor, or Claude in a session, decided it
+                          (append item (list :review t :reviews reviews)))))))
              (me/spec--parse-decisions file feature))))))
+
+(defconst me/spec-cockpit--review-re "^- Answer: decided by .*pending the user's review.*$"
+  "Answer line of a decision the user has not reviewed yet.")
+
+(defun me/spec-cockpit--count-reviews (text)
+  "Return how many decisions in TEXT wait for the user's review."
+  (let ((n 0) (start 0))
+    (while (string-match me/spec-cockpit--review-re text start)
+      (setq n (1+ n) start (match-end 0)))
+    n))
 
 (defun me/spec-cockpit--tasks (change-dir change)
   "Return (:done N :total N :open ITEMS) for CHANGE, read from CHANGE-DIR.
@@ -517,7 +527,11 @@ The section starts collapsed when HIDE is non-nil."
           (insert "      " (me/spec-cockpit--id (plist-get item :id)) " "
                   (me/spec-cockpit--fit (plist-get item :title) 20)
                   (if (plist-get item :review) ;. decided by the supervisor, not yet reviewed by the user
-                      (me/spec-cockpit--face "  review" 'warning)
+                      (me/spec-cockpit--face
+                       (if (> (plist-get item :reviews) 1) ;. a round block: y takes them one by one
+                           (format "  review %d" (plist-get item :reviews))
+                         "  review")
+                       'warning)
                     "")
                   "\n")))
       (mapc #'me/spec-cockpit--insert-report (plist-get feature :reports))
@@ -1047,11 +1061,15 @@ linked task signals a `user-error' that points to the t key."
   "Mark the decision of question ITEM as accepted by the user, in its file.
 The \"- Answer: decided by ..., pending the user's review\" line becomes
 \"- Answer: accepted by the user (YYYY-MM-DD)\"; its Decision line stays.
+A round block holds several such lines: only the first is accepted.
 The file is saved through its buffer, so an open buffer of it stays
-current.  Signal a `user-error' when the question waits for an answer
-rather than a review."
+current.  Return a message naming the decision accepted (its D id, from
+the \"- Dn:\" line above or the \"- Decision: Dn\" line below) and how
+many more of the block wait.  Signal a `user-error' when the question
+waits for an answer rather than a review."
   (let ((fresh (or (me/spec--current-item item)
-                   (user-error "%s is gone from %s" (plist-get item :id) (plist-get item :source)))))
+                   (user-error "%s is gone from %s" (plist-get item :id) (plist-get item :source))))
+        (id (plist-get item :id)))
     (with-current-buffer (find-file-noselect (plist-get fresh :source))
       (save-excursion
         (save-restriction
@@ -1059,11 +1077,23 @@ rather than a review."
           (goto-char (point-min))
           (forward-line (plist-get fresh :line))
           (let ((end (save-excursion
-                       (if (re-search-forward "^## " nil t) (match-beginning 0) (point-max)))))
-            (unless (re-search-forward "^- Answer: decided by .*pending the user's review.*$" end t)
-              (user-error "%s has no decision to accept; e to answer it" (plist-get item :id)))
+                       (if (re-search-forward "^## " nil t) (copy-marker (match-beginning 0)) (point-max-marker))))
+                decision)
+            (unless (re-search-forward me/spec-cockpit--review-re end t)
+              (user-error "%s has no decision to accept; e to answer it" id))
             (replace-match (format-time-string "- Answer: accepted by the user (%F)") t t)
-            (save-buffer)))))))
+            (setq decision
+                  (save-excursion
+                    (or (and (zerop (forward-line -1)) ;. round block: "- D72: ..." sits right above
+                             (looking-at "^- \\(D[0-9]+\\):") (match-string-no-properties 1))
+                        (and (zerop (forward-line 2)) ;. question block: "- Decision: D14 ..." right below
+                             (looking-at "^- Decision: \\(D[0-9]+\\)") (match-string-no-properties 1)))))
+            (save-buffer)
+            (let ((left (me/spec-cockpit--count-reviews
+                         (buffer-substring-no-properties (point) end))))
+              (concat (format "%s accepted" (or decision id))
+                      (and decision (format " (%s)" id))
+                      (if (> left 0) (format "; %d more to review" left) "")))))))))
 
 (defun me/spec-cockpit-accept ()
   "Accept the decision the supervisor or Claude took on the question at point.
@@ -1073,8 +1103,9 @@ Then redraw and move to the next line."
   (let ((section (magit-current-section)))
     (unless (and section (eq (oref section type) 'question))
       (user-error "Not on a question"))
-    (me/spec-cockpit--accept-item (oref section value))
-    (me/spec-cockpit-refresh)))
+    (let ((msg (me/spec-cockpit--accept-item (oref section value))))
+      (me/spec-cockpit-refresh)
+      (message "%s" msg))))
 
 (defun me/spec-cockpit-propose-deferred ()
   "Type a request to draft the propose text of the deferred item at point.

@@ -562,6 +562,36 @@ fb has the state phase=stop with reason cap.  Each change has one open task."
             (should (equal sent "/opsx-supervisor fy: redija o texto de /openspec-propose para o DF1 (Later thing)")))))
       (when-let* ((buffer (find-buffer-visiting file))) (kill-buffer buffer)))))
 
+(ert-deftest me-spec-cockpit-accept-round-block ()
+  "A round block with several decisions shows their count; y takes one at a time."
+  (me-spec-cockpit-tests--with-store store
+    (let ((file (me-spec-cockpit-tests--write
+                 store "features/fr/decisions.md"
+                 (concat "# Decisions\n\n"
+                         "## Q7. Round 03 (2026-12-09)\n\n"
+                         "- D8: first rule\n- Answer: decided by the supervisor, pending the user's review.\n\n"
+                         "- D9: second rule\n- Answer: the user, 2026-12-09.\n\n"
+                         "- D10: third rule\n- Answer: decided by the supervisor, pending the user's review.\n"))))
+      (me-spec-cockpit-tests--write store "features/fr/state" "phase=stop\nround=03\nreason=cap\n")
+      (cl-letf (((symbol-function 'me/spec-agents) (lambda () nil))
+                ((symbol-function 'me/spec-org-deliveries) (lambda () nil))
+                ((symbol-function 'me/spec-org-linked) (lambda () nil)))
+        (with-temp-buffer
+          (me/spec-cockpit-mode)
+          (let ((inhibit-read-only t))
+            (me/spec-cockpit--insert store (list :matched t :features '("fr")) nil))
+          (goto-char (point-min))
+          (re-search-forward "^      Q7 .*review 2$")
+          (let ((item (oref (magit-current-section) value)))
+            (should (equal (me/spec-cockpit--accept-item item) "D8 accepted (Q7); 1 more to review"))
+            (should (equal (me/spec-cockpit--accept-item item) "D10 accepted (Q7)")))
+          (let ((text (with-temp-buffer (insert-file-contents file) (buffer-string))))
+            (should (= 2 (me/spec-cockpit--count-reviews
+                          (replace-regexp-in-string "accepted by the user ([-0-9]+)"
+                                                    "decided by x, pending the user's review" text))))
+            (should (= 0 (me/spec-cockpit--count-reviews text))))))
+      (when-let* ((buffer (find-buffer-visiting file))) (kill-buffer buffer)))))
+
 (ert-deftest me-spec-cockpit-idle-section ()
   "A feature without a state file goes to the folded Idle section."
   (me-spec-cockpit-tests--with-store store
