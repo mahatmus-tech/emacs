@@ -525,5 +525,98 @@ fb has the state phase=stop with reason cap.  Each change has one open task."
               (should-error (me/spec-cockpit-notion) :type 'user-error)))
         (kill-buffer (marker-buffer marker))))))
 
+(ert-deftest me-spec-cockpit-accept-and-propose ()
+  "y accepts a supervisor decision in decisions.md; p asks for a propose text."
+  (me-spec-cockpit-tests--with-store store
+    (let ((file (me-spec-cockpit-tests--write
+                 store "features/fy/decisions.md"
+                 (concat "# Decisions\n\n"
+                         "## Q1. Open?\n\n- Answer: pending\n\n"
+                         "## Q2. Decided?\n\n- Answer: decided by the supervisor, pending the user's review\n"
+                         "- Decision: D2 (2026-12-11, supervisor): keep it\n"))))
+      (me-spec-cockpit-tests--write store "features/fy/state" "phase=stop\nround=01\nreason=cap\n")
+      (me-spec-cockpit-tests--write store "features/fy/goal.md"
+                                    "# Goal\n\n## Deferred\n\n- DF1. Later thing. Source: F01.2. Status: candidate\n")
+      (let (sent)
+        (cl-letf (((symbol-function 'me/spec-agents) (lambda () nil))
+                  ((symbol-function 'me/spec-org-deliveries) (lambda () nil))
+                  ((symbol-function 'me/spec-org-linked) (lambda () nil))
+                  ((symbol-function 'me/spec-agents--choose) (lambda (&rest _) (list :name "s")))
+                  ((symbol-function 'me/spec-agents-send) (lambda (_agent text) (setq sent text))))
+          (with-temp-buffer
+            (me/spec-cockpit-mode)
+            (let ((inhibit-read-only t))
+              (me/spec-cockpit--insert store (list :matched t :features '("fy")) nil))
+            (goto-char (point-min))
+            (re-search-forward "^      Q1 ")
+            (should-error (me/spec-cockpit-accept) :type 'user-error)
+            (re-search-forward "^      Q2 ")
+            (me/spec-cockpit-accept)
+            (should (string-match-p (format-time-string "^- Answer: accepted by the user (%F)$")
+                                    (with-temp-buffer (insert-file-contents file) (buffer-string))))
+            (should (string-match-p "^- Decision: D2" (with-temp-buffer (insert-file-contents file) (buffer-string))))
+            (should-not (string-match-p "Q2 " (buffer-string)))
+            (goto-char (point-min))
+            (re-search-forward "^        DF1 ")
+            (me/spec-cockpit-propose-deferred)
+            (should (equal sent "/opsx-supervisor fy: redija o texto de /openspec-propose para o DF1 (Later thing)")))))
+      (when-let* ((buffer (find-buffer-visiting file))) (kill-buffer buffer)))))
+
+(ert-deftest me-spec-cockpit-idle-section ()
+  "A feature without a state file goes to the folded Idle section."
+  (me-spec-cockpit-tests--with-store store
+    (me-spec-cockpit-tests--write store "features/fi/goal.md" "# Goal\n")
+    (me-spec-cockpit-tests--write store "features/fi/decisions.md" "# D\n\n## Q1. Open?\n\n- Answer: pending\n")
+    (me-spec-cockpit-tests--write store "features/fs/state" "phase=stop\nround=01\nreason=cap\n")
+    (cl-letf (((symbol-function 'me/spec-agents) (lambda () nil))
+              ((symbol-function 'me/spec-org-deliveries) (lambda () nil))
+              ((symbol-function 'me/spec-org-linked) (lambda () nil)))
+      (with-temp-buffer
+        (me/spec-cockpit-mode)
+        (let ((inhibit-read-only t))
+          (me/spec-cockpit--insert store nil nil))
+        (let ((text (buffer-string)))
+          (should (string-match-p "questions 1 ·" text))
+          (should (string-match-p "^Features  1$" text))
+          (should (string-match-p "^Idle  1  no supervisor state · 1 questions$" text)))
+        (should (oref (me-spec-cockpit-tests--section 'idle nil) hidden))))))
+
+(ert-deftest me-spec-cockpit-decisions-since-round ()
+  "Decisions already committed before the round started are left out."
+  (skip-unless (executable-find "git"))
+  (me-spec-cockpit-tests--with-store store
+    (let ((design (me-spec-cockpit-tests--write
+                   store "changes/cg/design.md"
+                   "# D\n\n## Decisions taken without the user\n\n- **Old one**: x.\n"))
+          (default-directory store)
+          (process-environment (append '("GIT_AUTHOR_NAME=t" "GIT_AUTHOR_EMAIL=t@t" "GIT_COMMITTER_NAME=t"
+                                         "GIT_COMMITTER_EMAIL=t@t" "GIT_AUTHOR_DATE=2026-01-01T00:00:00"
+                                         "GIT_COMMITTER_DATE=2026-01-01T00:00:00")
+                                       process-environment)))
+      (call-process "git" nil nil nil "init" "-q")
+      (call-process "git" nil nil nil "add" ".")
+      (call-process "git" nil nil nil "commit" "-q" "-m" "c")
+      (write-region "# D\n\n## Decisions taken without the user\n\n- **Old one**: x.\n- **New one**: y.\n"
+                    nil design nil 'silent)
+      (clrhash me/spec-cockpit--committed-cache)
+      (should (equal (me/spec-cockpit--decisions "cg") '("Old one" "New one")))
+      (should (equal (me/spec-cockpit--decisions "cg" (encode-time '(0 0 0 2 1 2026 nil nil t)))
+                     '("New one")))
+      (should (equal (me/spec-cockpit--decisions "cg" (encode-time '(0 0 0 1 1 2025 nil nil t)))
+                     '("Old one" "New one"))))))
+
+(ert-deftest me-spec-cockpit-prewarm-steps ()
+  "Prewarm runs one step per idle moment and stops after the last."
+  (let (scheduled)
+    (cl-letf (((symbol-function 'run-with-idle-timer)
+               (lambda (_secs _repeat _fn &rest args) (push (car args) scheduled)))
+              ((symbol-function 'me/spec-org-linked) (lambda () nil))
+              ((symbol-function 'me/spec-cockpit--insert) (lambda (&rest _) nil))
+              ((symbol-function 'me/spec--store) (lambda () "/tmp")))
+      (me/spec-cockpit-prewarm)
+      (me/spec-cockpit-prewarm 1)
+      (me/spec-cockpit-prewarm 2))
+    (should (equal scheduled '(2 1)))))
+
 (provide 'me-spec-cockpit-tests)
 ;;; me-spec-cockpit-tests.el ends here

@@ -23,7 +23,8 @@
 ;; its task progress, open tasks and the Org tasks whose OPENSPEC property
 ;; names it (see me-spec-org.el); "Complete" the changes whose tasks are
 ;; all done, folded; "Finished" the features whose supervisor met the
-;; goal with nothing left for you, folded too.  The feature and changes of the current worktree and
+;; goal with nothing left for you, folded too, and so are the "Idle"
+;; features, those without a supervisor state file.  The feature and changes of the current worktree and
 ;; branch come first and expanded.
 ;;
 ;; `RET' on an entry shows its rendered source with the me-spec view.  The
@@ -215,24 +216,60 @@ open questions and the findings outside the diff of the last review."
             :open (me/spec-cockpit--report-items "open-questions")
             :outside (me/spec-cockpit--report-items "outside-the-diff")))))
 
-(defun me/spec-cockpit--decisions (change)
+(defun me/spec-cockpit--decision-lines ()
+  "Return the decisions under \"Decisions taken without the user\" here.
+They are the \"- \" lines of that heading in the current buffer, each
+cut to its bold lead when it has one; nil without the heading."
+  (goto-char (point-min))
+  (when (re-search-forward "^#+ Decisions taken without the user" nil t)
+    (let ((end (save-excursion (if (re-search-forward "^#" nil t) (point) (point-max))))
+          items)
+      (while (re-search-forward "^- \\(.*\\)$" end t)
+        (let ((text (match-string-no-properties 1)))
+          (push (if (string-match "\\`\\*\\*\\(.+?\\)\\*\\*" text) (match-string 1 text) text)
+                items)))
+      (nreverse items))))
+
+(defvar me/spec-cockpit--committed-cache (make-hash-table :test 'equal)
+  "Decisions of a design.md as committed before a time, by (FILE . TIME).")
+
+(defun me/spec-cockpit--committed-decisions (file time)
+  "Return the decisions of FILE in the last store commit before TIME.
+Nil when the store is not a git repository or had no such commit.
+Cached: the answer for a commit before TIME does not change."
+  (let ((key (cons file time)))
+    (pcase (gethash key me/spec-cockpit--committed-cache 'miss)
+      ('miss
+       (puthash key
+                (ignore-errors
+                  (let ((default-directory (file-name-directory file)))
+                    (with-temp-buffer
+                      (when (zerop (call-process "git" nil t nil "log" "-1" "--format=%H"
+                                                 (format "--before=@%d" (time-convert time 'integer))
+                                                 "--" "design.md"))
+                        (let ((sha (string-trim (buffer-string))))
+                          (erase-buffer)
+                          (when (and (not (string-empty-p sha))
+                                     (zerop (call-process "git" nil t nil "show"
+                                                          (concat sha ":./design.md"))))
+                            (me/spec-cockpit--decision-lines)))))))
+                me/spec-cockpit--committed-cache))
+      (hit hit))))
+
+(defun me/spec-cockpit--decisions (change &optional since)
   "Return the decisions CHANGE's design.md says were taken without the user.
-They are the \"- \" lines under the heading \"Decisions taken without the
-user\", each cut to its bold lead when it has one.  Return nil when the
-file or the heading is missing."
+See `me/spec-cockpit--decision-lines'.  With SINCE, a time, leave out
+those the store already had in its last commit before SINCE, so a round
+shows only its own.  Return nil when the file or the heading is missing."
   (when-let* ((dir (me/spec-org--change-dir change))
               (file (expand-file-name "design.md" dir))
               ((file-readable-p file)))
-    (with-temp-buffer
-      (insert-file-contents file)
-      (when (re-search-forward "^#+ Decisions taken without the user" nil t)
-        (let ((end (save-excursion (if (re-search-forward "^#" nil t) (point) (point-max))))
-              items)
-          (while (re-search-forward "^- \\(.*\\)$" end t)
-            (let ((text (match-string-no-properties 1)))
-              (push (if (string-match "\\`\\*\\*\\(.+?\\)\\*\\*" text) (match-string 1 text) text)
-                    items)))
-          (nreverse items))))))
+    (let ((now (with-temp-buffer
+                 (insert-file-contents file)
+                 (me/spec-cockpit--decision-lines))))
+      (if (and now since)
+          (seq-difference now (me/spec-cockpit--committed-decisions file since))
+        now))))
 
 (defun me/spec-cockpit--round (dir state)
   "Return the autopilot reports of the last round of the feature in DIR.
@@ -413,6 +450,9 @@ RUNNING is the list of the features whose supervisor unit is active."
   (let* ((state (me/spec-cockpit--state dir))
          (running-p (member name running))
          (reports (me/spec-cockpit--round dir state))
+         (round-time (file-attribute-modification-time ;. the plan phase writes rounds/NN.md when the round starts
+                      (file-attributes (expand-file-name
+                                        (format "rounds/%s.md" (cdr (assoc "round" state))) dir))))
          (live (and running-p (me/spec-cockpit--live state reports))))
     (list :name name
           :goal (me/spec-cockpit--goal dir)
@@ -424,7 +464,7 @@ RUNNING is the list of the features whose supervisor unit is active."
                     (append live (list :tasks (me/spec-cockpit--tasks change-dir change)))
                   live)
           :reports (seq-keep (lambda (entry) ;. a change counts once its report exists or its design logged a decision
-                               (let ((decisions (me/spec-cockpit--decisions (car entry))))
+                               (let ((decisions (me/spec-cockpit--decisions (car entry) round-time)))
                                  (when (or (cdr entry) decisions)
                                    (list :change (car entry) :report (cdr entry)
                                          :decisions decisions :running (and running-p t)))))
@@ -486,7 +526,7 @@ The section starts collapsed when HIDE is non-nil."
           (magit-insert-heading
             (me/spec-cockpit--face (format "      deferred  %d" (length deferred)) 'shadow))
           (dolist (item deferred)
-            (magit-insert-section (deferred (cons name (plist-get item :id)))
+            (magit-insert-section (deferred (list name (plist-get item :id) (plist-get item :title)))
               (insert "        " (me/spec-cockpit--face
                                   (me/spec-cockpit--fit
                                    (format "%-5s %s" (plist-get item :id) (plist-get item :title))
@@ -678,9 +718,16 @@ SCOPE goes to the Complete section, folded."
                             (null (plist-get feature :pending))
                             (null (plist-get (plist-get feature :goal) :open))
                             (not (member (plist-get feature :name) hot-features)))))
+         (idle-p (lambda (feature) ;. no supervisor state: built by hand or left before the supervisor existed
+                   (and (equal (plist-get feature :status) "no state")
+                        (not (member (plist-get feature :name) hot-features)))))
+         (count-questions (lambda (list)
+                            (apply #'+ (mapcar (lambda (f) (length (plist-get f :pending))) list))))
          (finished (seq-filter finished-p features))
-         (features (seq-remove finished-p features))
-         (questions (apply #'+ (mapcar (lambda (f) (length (plist-get f :pending))) features))))
+         (idle (seq-filter idle-p (seq-remove finished-p features)))
+         (all-questions (funcall count-questions features))
+         (features (seq-remove (lambda (f) (or (funcall finished-p f) (funcall idle-p f))) features))
+         (questions (funcall count-questions features)))
     (magit-insert-section (cockpit)
       (insert (me/spec-cockpit--face "Cockpit" 'bold) "  "
               (me/spec-cockpit--face (format-time-string "%Y-%m-%d %H:%M") 'shadow)
@@ -689,11 +736,11 @@ SCOPE goes to the Complete section, folded."
                (format "agents %d · waiting %d · deliveries %d · late %d · questions %d · changes open %d · complete %d\n"
                        (length agents)
                        (seq-count (lambda (agent) (eq (plist-get agent :state) 'waiting)) agents)
-                       (length deliveries) late questions (length open) (length complete))
+                       (length deliveries) late all-questions (length open) (length complete))
                'shadow)
               (me/spec-cockpit--face
                (concat (me/spec-cockpit--fit
-                        (concat "RET open · a apply · m mark · A archive · d diff · e edit · D deadline"
+                        (concat "RET open · a apply · m mark · A archive · d diff · e edit · y accept · p propose · D deadline"
                                 " · t task · N notion · w worktree · R resume · r/k/h supervisor · s sprint · g refresh")
                         6)
                        " · ? keys\n")
@@ -722,6 +769,15 @@ SCOPE goes to the Complete section, folded."
         (dolist (feature features)
           (me/spec-cockpit--insert-feature
            feature (not (member (plist-get feature :name) hot-features)))))
+      (when idle
+        (insert "\n")
+        (magit-insert-section (idle nil t)
+          (me/spec-cockpit--heading "Idle" (length idle)
+                                    (let ((n (funcall count-questions idle)))
+                                      (concat "no supervisor state"
+                                              (if (> n 0) (format " · %d questions" n) ""))))
+          (dolist (feature idle)
+            (me/spec-cockpit--insert-feature feature t))))
       (when finished
         (insert "\n")
         (magit-insert-section (finished nil t)
@@ -890,6 +946,8 @@ it instead.  Elsewhere signal a `user-error'."
     (define-key map "?" #'describe-mode)
     (define-key map "D" #'me/spec-cockpit-deadline)
     (define-key map "N" #'me/spec-cockpit-notion)
+    (define-key map "y" #'me/spec-cockpit-accept)
+    (define-key map "p" #'me/spec-cockpit-propose-deferred)
     (define-key map "q" #'quit-window)
     map)
   "Keymap of `me/spec-cockpit-mode'.")
@@ -984,6 +1042,53 @@ linked task signals a `user-error' that points to the t key."
     (me/spec-agents-send
      (me/spec-agents--choose "Notion in session: " (nth 1 place))
      (apply #'me/spec-cockpit--notion-text (append place (list change))))))
+
+(defun me/spec-cockpit--accept-item (item)
+  "Mark the decision of question ITEM as accepted by the user, in its file.
+The \"- Answer: decided by ..., pending the user's review\" line becomes
+\"- Answer: accepted by the user (YYYY-MM-DD)\"; its Decision line stays.
+The file is saved through its buffer, so an open buffer of it stays
+current.  Signal a `user-error' when the question waits for an answer
+rather than a review."
+  (let ((fresh (or (me/spec--current-item item)
+                   (user-error "%s is gone from %s" (plist-get item :id) (plist-get item :source)))))
+    (with-current-buffer (find-file-noselect (plist-get fresh :source))
+      (save-excursion
+        (save-restriction
+          (widen)
+          (goto-char (point-min))
+          (forward-line (plist-get fresh :line))
+          (let ((end (save-excursion
+                       (if (re-search-forward "^## " nil t) (match-beginning 0) (point-max)))))
+            (unless (re-search-forward "^- Answer: decided by .*pending the user's review.*$" end t)
+              (user-error "%s has no decision to accept; e to answer it" (plist-get item :id)))
+            (replace-match (format-time-string "- Answer: accepted by the user (%F)") t t)
+            (save-buffer)))))))
+
+(defun me/spec-cockpit-accept ()
+  "Accept the decision the supervisor or Claude took on the question at point.
+Only a question marked review has one; see `me/spec-cockpit--accept-item'.
+Then redraw and move to the next line."
+  (interactive)
+  (let ((section (magit-current-section)))
+    (unless (and section (eq (oref section type) 'question))
+      (user-error "Not on a question"))
+    (me/spec-cockpit--accept-item (oref section value))
+    (me/spec-cockpit-refresh)))
+
+(defun me/spec-cockpit-propose-deferred ()
+  "Type a request to draft the propose text of the deferred item at point.
+It goes to /opsx-supervisor, whose interactive session drafts the text,
+asks for your approval and queues it; nothing is submitted."
+  (interactive)
+  (let ((section (magit-current-section)))
+    (unless (and section (eq (oref section type) 'deferred))
+      (user-error "Not on a deferred item"))
+    (pcase-let ((`(,feature ,id ,title) (oref section value)))
+      (me/spec-agents-send
+       (me/spec-agents--choose "Propose in session: ")
+       (format "/opsx-supervisor %s: redija o texto de /openspec-propose para o %s (%s)"
+               feature id title)))))
 
 (defun me/spec-cockpit-mark ()
   "Mark or unmark the change at point for `me/spec-cockpit-archive', then move on."
@@ -1171,8 +1276,11 @@ D sets the deadline of an Org task (`me/spec-cockpit-deadline'), m marks
 changes for A (U unmarks all), r types /opsx-supervisor for the feature at
 point, k stops its supervisor unit, h shows its handback.md, R resumes a
 past Claude session (`me/spec-cockpit-resume'), N types a request to send
-the Org task to Notion (`me/spec-cockpit-notion'), ? lists the keys and q
-quits the window.
+the Org task to Notion (`me/spec-cockpit-notion'), y accepts the decision
+the supervisor took on a question marked review (`me/spec-cockpit-accept'),
+p asks /opsx-supervisor for the propose text of a deferred item
+\(`me/spec-cockpit-propose-deferred'), ? lists the keys and q quits the
+window.
 A running feature shows its phase and, in the run phase, the change the
 autopilot works on with its task bar; each change of the last round has
 an autopilot line with its open questions, findings outside the diff and
@@ -1199,16 +1307,25 @@ The redraw runs from a timer, outside the redisplay that runs this hook."
                        (me/spec-cockpit-refresh)))))))
 
 ;;;###autoload
-(defun me/spec-cockpit-prewarm ()
+(defun me/spec-cockpit-prewarm (&optional step)
   "Load and read what the first cockpit needs, so `C-c O' opens fast.
-That is this package, the Org agenda files and the parse cache of the
-store: about 0.9 s once after a restart, 0.1 s after it.  Meant for an
-idle timer; an error, a missing store for instance, is only logged."
-  (with-demoted-errors "Cockpit prewarm: %S"
-    (with-temp-buffer
-      (magit-section-mode) ;. not the cockpit mode: no watch timer, no resize hook
-      (let ((inhibit-read-only t))
-        (me/spec-cockpit--insert (me/spec--store) nil nil)))))
+That is this package (loaded by calling this), the Org agenda files
+\(STEP 1) and the parse cache of the store (STEP 2): about 0.9 s once
+after a restart, 0.1 s after it.  Each step runs in its own idle moment,
+the next one half a second of idleness later, so a key pressed meanwhile
+waits for one step at most.  Meant for an idle timer; an error, a
+missing store for instance, is only logged."
+  (let ((step (or step 0)))
+    (with-demoted-errors "Cockpit prewarm: %S"
+      (pcase step
+        (1 (me/spec-org-linked))
+        (2 (with-temp-buffer
+             (magit-section-mode) ;. not the cockpit mode: no watch timer, no resize hook
+             (let ((inhibit-read-only t))
+               (me/spec-cockpit--insert (me/spec--store) nil nil))))))
+    (when (< step 2)
+      (run-with-idle-timer (time-add (or (current-idle-time) 0) 0.5) nil ;. relative to this idle period, else it waits for the next one
+                           #'me/spec-cockpit-prewarm (1+ step)))))
 
 ;;;###autoload
 (defun me/spec-cockpit ()
