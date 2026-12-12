@@ -14,7 +14,11 @@
 ;; The second view of the me-spec package: a read-only buffer that shows
 ;; where the OpenSpec work stands, drawn like the dashboard and the board
 ;; of me-dashboard (totals line, coloured headings, SVG progress bars).
-;; "Agents" lists the Claude sessions of this Emacs with their state
+;; "Runs" lists the headless steps of the supervisor and autopilot runs
+;; going on now: what each does (planning, coding, evidence check, code
+;; review, triage, fold, verifying), on which change, with which model,
+;; effort and advisor, for how long, its last tool call and the next
+;; step.  "Agents" lists the Claude sessions of this Emacs with their state
 ;; (see me-spec-agents.el); "Deliveries" the changes with open Org tasks,
 ;; nearest deadline first; "Features" one entry per feature with its
 ;; supervisor status (the phase and the running change while it runs),
@@ -673,6 +677,72 @@ open linked Org tasks with their dates."
                'shadow)
               "\n"))))
 
+(defun me/spec-cockpit--ago (time)
+  "Return the time since TIME in minutes: \"<1m\", \"12m\" or \"1h05m\"."
+  (let ((minutes (floor (float-time (time-since time)) 60)))
+    (cond ((< minutes 1) "<1m")
+          ((< minutes 60) (format "%dm" minutes))
+          (t (format "%dh%02dm" (/ minutes 60) (% minutes 60))))))
+
+(defvar me/spec-cockpit-run-quiet 10 ;> minutes without a tool call after which a run's last call shows in orange
+  "Minutes after which the last tool call of a run is shown as a warning.")
+
+(defun me/spec-cockpit--insert-run (run features)
+  "Insert the two rows of RUN, a step from `me/spec-runs'.
+The first gives the step, the change (or the feature of a supervisor
+session), the model, effort and advisor, and the time in the step; the
+second the next step, the last tool call and when it was made, and the
+feature's round with the change's place in it, read from FEATURES, the
+feature plists of the cockpit.  RET, a, d and w act on the change as on
+any change; r, k and h on the feature when the run has no change."
+  (let* ((step (alist-get (plist-get run :kind) me/spec-runs--steps))
+         (change (plist-get run :change))
+         (feature (plist-get run :feature))
+         (live (plist-get (seq-find (lambda (data) (equal (plist-get data :name) feature)) features)
+                          :live))
+         (round (plist-get (seq-find (lambda (data) (equal (plist-get data :name) feature)) features)
+                           :round))
+         (time (plist-get run :time))
+         (model (string-join (delq nil (list (plist-get run :model) (plist-get run :effort)
+                                             (and (plist-get run :advisor)
+                                                  (concat "advisor " (plist-get run :advisor)))))
+                             " · ")))
+    (magit-insert-section ((eval (if change 'change 'feature)) (or change feature))
+      (insert "  " (me/spec-cockpit--face (format "◐ %-14s" (car step)) 'font-lock-keyword-face)
+              (me/spec-cockpit--face
+               (truncate-string-to-width (or change feature "?") (- (me/spec-cockpit--bar-column) 19) nil nil "…")
+               'bold)
+              (me/spec-cockpit--align (me/spec-cockpit--bar-column))
+              (me/spec-cockpit--face model 'shadow)
+              "  " (me/spec-cockpit--ago (plist-get run :start)) "\n"
+              "      "
+              (me/spec-cockpit--fit
+               (concat (me/spec-cockpit--face (concat "next " (cadr step)) 'shadow)
+                       (me/spec-cockpit--face " · " 'shadow)
+                       (cond ((not (plist-get run :tool))
+                              (me/spec-cockpit--face (if (eq (plist-get run :kind) 'evidence)
+                                                         "running the gate"
+                                                       "starting")
+                                                     'shadow))
+                             (t (me/spec-cockpit--face
+                                 (format "last %s %s ago" (plist-get run :tool)
+                                         (if time (me/spec-cockpit--ago time) "?"))
+                                 (if (and time (> (float-time (time-since time))
+                                                  (* 60 me/spec-cockpit-run-quiet)))
+                                     'warning 'shadow))))
+                       (if (and feature round) ;. a feature without a state file has no round to show
+                           (me/spec-cockpit--face
+                            (concat " · " (if change (concat feature " ") "")
+                                    (if (eq (plist-get run :kind) 'plan) "after round " "round ") ;. the state names the last round written
+                                    round
+                                    (if (and change (plist-get live :index))
+                                        (format " %d/%d" (plist-get live :index) (plist-get live :count))
+                                      ""))
+                            'shadow)
+                         ""))
+               6)
+              "\n"))))
+
 (defun me/spec-cockpit--compact (n)
   "Return the token count N as 950, 70k or 1m."
   (cond ((>= n 1000000) (format "%sm" (string-remove-suffix ".0" (format "%.1f" (/ n 1e6)))))
@@ -714,6 +784,8 @@ SCOPE goes to the Complete section, folded."
                               (= (plist-get tasks :done) (plist-get tasks :total))))))
          (open (seq-remove complete-p changes))
          (complete (seq-filter complete-p changes))
+         (all-features features) ;. a run's feature gives its round, whatever section the feature lands in
+         (runs (me/spec-runs))
          (linked (me/spec-org-linked))
          (agents (me/spec-agents))
          (all (me/spec-org-deliveries))
@@ -747,8 +819,8 @@ SCOPE goes to the Complete section, folded."
               (me/spec-cockpit--face (format-time-string "%Y-%m-%d %H:%M") 'shadow)
               "   " (me/spec-cockpit--face (abbreviate-file-name store) 'shadow) "\n"
               (me/spec-cockpit--face
-               (format "agents %d · waiting %d · deliveries %d · late %d · questions %d · changes open %d · complete %d\n"
-                       (length agents)
+               (format "runs %d · agents %d · waiting %d · deliveries %d · late %d · questions %d · changes open %d · complete %d\n"
+                       (length runs) (length agents)
                        (seq-count (lambda (agent) (eq (plist-get agent :state) 'waiting)) agents)
                        (length deliveries) late all-questions (length open) (length complete))
                'shadow)
@@ -760,6 +832,12 @@ SCOPE goes to the Complete section, folded."
                        " · ? keys\n")
                'shadow)
               "\n")
+      (when runs
+        (magit-insert-section (runs nil nil)
+          (me/spec-cockpit--heading "Runs" (length runs) "supervisor and autopilot steps running now")
+          (dolist (run runs)
+            (me/spec-cockpit--insert-run run all-features)))
+        (insert "\n"))
       (when agents
         (magit-insert-section (agents nil nil)
           (me/spec-cockpit--heading "Agents" (length agents))
@@ -824,13 +902,21 @@ SCOPE goes to the Complete section, folded."
 
 (defun me/spec-cockpit--signature ()
   "Return what the cockpit shows that can change behind its back.
-The name and state of every agent session, and the modification time of
-every tasks.md of an active change and every goal.md, decisions.md,
-state file and autopilot report of a feature.  Reading it takes a few
-milliseconds; drawing the cockpit takes about 140."
-  (let ((store (me/spec--store)))
+The name and state of every agent session; the step, last tool call and
+minutes of every run (so a run redraws at most once a minute when idle,
+and on each new call, seen within `me/spec-runs-interval' seconds); and
+the modification time of every tasks.md of an active change and every
+goal.md, decisions.md, state file and autopilot report of a feature.
+Reading it takes a few milliseconds; drawing the cockpit takes about 140."
+  (let ((store (me/spec--store))
+        (minutes (lambda (time) (and time (floor (float-time (time-since time)) 60)))))
     (list (mapcar (lambda (agent) (cons (plist-get agent :name) (plist-get agent :state)))
                   (me/spec-agents))
+          (mapcar (lambda (run)
+                    (list (plist-get run :pid) (plist-get run :model) (plist-get run :effort)
+                          (plist-get run :tool) (funcall minutes (plist-get run :start))
+                          (funcall minutes (plist-get run :time))))
+                  (me/spec-runs))
           (mapcar (lambda (file) (cons file (file-attribute-modification-time
                                              (file-attributes file))))
                   (mapcan (lambda (glob) (file-expand-wildcards (expand-file-name glob store)))

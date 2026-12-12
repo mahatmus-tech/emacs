@@ -29,11 +29,18 @@
 ;; in any buffer, Embark offers to show, visit or send it to a session
 ;; (`me/spec-embark-target', `me/spec-embark-id-map').
 ;; Both front ends are optional: without one, its sessions are not listed.
+;;
+;; `me/spec-runs' lists the headless sessions of the supervisor and the
+;; autopilot that run now, read from the process list: the step (planning,
+;; coding, evidence check, code review, triage, fold, verifying), its
+;; change and feature, when it started, and from its Claude session file
+;; the model, the effort, the advisor and the last tool call.
 
 ;;; Code:
 
 (require 'seq)
 (require 'map)
+(require 'iso8601)
 (require 'me-spec)
 
 (defvar me/claude-attention-buffers)
@@ -269,6 +276,256 @@ with their date and title or first prompt."
                           :session-id (cdr (assoc choice alist))
                           :new-session t
                           :cwd default-directory))))
+
+;;; Headless runs
+
+(defconst me/spec-runs--steps
+  '((plan "planning" "run the round")
+    (verify "verifying" "plan the next round, or stop")
+    (apply "coding" "evidence check")
+    (evidence "evidence check" "code review, or fold when it fails")
+    (review "code review" "triage")
+    (triage "triage" "commit, or code the fixes")
+    (fold "fold" "code again"))
+  "The steps of a headless run: (KIND LABEL NEXT).
+LABEL says what the step does, NEXT what the supervisor or the autopilot
+runs after it.  `plan' and `verify' are supervisor sessions; the others
+belong to the autopilot loop of one change.")
+
+(defconst me/spec-runs--cmdline-re
+  (concat "/opsx-\\(?:autopilot\\|supervisor\\)/[a-z]+\\.sh\0" ;. the scripts, apply.sh and review.sh too: they link a step to its autopilot
+          "\\|\0-p\0/")                                       ;. a claude -p session started with a slash command
+  "Match the raw command line of a process that may belong to a run.")
+
+(defvar me/spec-runs-interval 10 ;> seconds a scan of the processes is reused; one scan reads every /proc/PID/cmdline (about 25 ms)
+  "Seconds `me/spec-runs' reuses its last scan.")
+
+(defvar me/spec-runs--cache nil
+  "(TIME . STEPS) of the last scan of `me/spec-runs'.")
+
+(defvar me/spec-runs--files (make-hash-table)
+  "Session file of each claude step, by process id.")
+
+(defun me/spec-runs--classify (args)
+  "Return (KIND . NAME) for the process whose argument list is ARGS, or nil.
+KIND is a step of `me/spec-runs--steps', or `supervise', `autopilot' or
+`link' for the scripts around the steps.  NAME is the feature or the
+change the process works on, nil when its arguments do not say (a code
+review names only paths)."
+  (if-let* ((script (seq-find (lambda (arg)
+                                (string-match-p "/opsx-[a-z]+/[a-z]+\\.sh\\'" arg))
+                              args)))
+      (let ((name (cadr (member script args))))
+        (pcase (file-name-base script)
+          ("supervise" (cons 'supervise name))
+          ("autopilot" (cons 'autopilot name))
+          ("verify" (cons 'evidence name))
+          (_ (cons 'link nil))))
+    (let ((prompt (or (cadr (member "-p" args)) "")))
+      (cond ((string-match "\\`/openspec-apply-change \\(\\S-+\\)" prompt)
+             (cons 'apply (match-string 1 prompt)))
+            ((string-match "\\`/opsx-\\(?:autopilot\\|supervisor\\) \\(\\S-+\\) --phase \\([a-z]+\\)"
+                           prompt)
+             (let ((kind (intern (match-string 2 prompt))))
+               (and (assq kind me/spec-runs--steps) (cons kind (match-string 1 prompt)))))
+            ((string-prefix-p "/code-review " prompt)
+             (cons 'review nil))))))
+
+(defun me/spec-runs--processes ()
+  "Return the processes that may belong to a headless OpenSpec run.
+Each is a plist (:pid :ppid :start :args :cwd).  Every command line is
+read from /proc and matched with `me/spec-runs--cmdline-re'; only the
+matches pay for `process-attributes'.  Without /proc, return nil."
+  (let (found)
+    (with-temp-buffer
+      (set-buffer-multibyte nil)
+      (dolist (pid (list-system-processes))
+        (erase-buffer)
+        (when (and (ignore-errors
+                     (insert-file-contents-literally (format "/proc/%d/cmdline" pid))
+                     t)
+                   (progn (goto-char (point-min))
+                          (re-search-forward me/spec-runs--cmdline-re nil t)))
+          (let ((attributes (process-attributes pid)))
+            (push (list :pid pid
+                        :ppid (alist-get 'ppid attributes)
+                        :start (alist-get 'start attributes)
+                        :args (split-string (decode-coding-string (buffer-string) 'utf-8) "\0" t)
+                        :cwd (file-symlink-p (format "/proc/%d/cwd" pid)))
+                  found)))))
+    found))
+
+(defun me/spec-runs--build (processes)
+  "Return the steps that run now among PROCESSES, from `me/spec-runs--processes'.
+Each step is the process plist with :kind, :change and :feature added:
+the change and the feature come from its own arguments or from the
+autopilot and supervisor scripts above it.  A step started by another
+step (verify.sh run by a verifying session) belongs to that step and is
+left out."
+  (let ((by-pid (make-hash-table)))
+    (dolist (process processes)
+      (when-let* ((kind (me/spec-runs--classify (plist-get process :args))))
+        (puthash (plist-get process :pid) (cons kind process) by-pid)))
+    (let (steps)
+      (maphash
+       (lambda (_pid entry)
+         (pcase-let ((`((,kind . ,name) . ,process) entry))
+           (when (assq kind me/spec-runs--steps)
+             (let ((parent (gethash (plist-get process :ppid) by-pid))
+                   autopilot supervise nested)
+               (while parent ;. the scripts above it, up to the first process that is not part of a run
+                 (pcase (car (car parent))
+                   ('autopilot (setq autopilot (or autopilot (cdr (car parent)))))
+                   ('supervise (setq supervise (or supervise (cdr (car parent)))))
+                   ('link nil)
+                   (_ (setq nested t)))
+                 (setq parent (gethash (plist-get (cdr parent) :ppid) by-pid)))
+               (unless nested
+                 (let ((own (memq kind '(plan verify))))
+                   (push (append (list :kind kind
+                                       :change (if own nil (or name autopilot))
+                                       :feature (if own name supervise))
+                                 process)
+                         steps)))))))
+       by-pid)
+      (seq-sort-by (lambda (step) (float-time (plist-get step :start))) #'< steps))))
+
+(defun me/spec-runs--mtime (file)
+  "Return the modification time of FILE."
+  (file-attribute-modification-time (file-attributes file)))
+
+(defun me/spec-runs--transcript (step)
+  "Return the session file of the claude STEP, or nil before it exists.
+It is the newest file of the session directory of the step's working
+directory, written since the step started, whose first 64 KB hold its
+prompt: a skill's arguments as <command-args>, or a built-in command
+such as /code-review as the whole prompt."
+  (when-let* ((cwd (plist-get step :cwd))
+              (prompt (cadr (member "-p" (plist-get step :args))))
+              (space (string-search " " prompt))
+              (needles (list (concat "<command-args>" (substring prompt (1+ space)) "</command-args>")
+                             (concat "\"content\":\"" prompt "\"")))
+              (files (ignore-errors
+                       (directory-files (me/spec-agents--sessions-dir cwd) t "\\.jsonl\\'"))))
+    (seq-find (lambda (file)
+                (with-temp-buffer
+                  (insert-file-contents file nil 0 65536)
+                  (seq-some (lambda (needle)
+                              (goto-char (point-min))
+                              (search-forward needle nil t))
+                            needles)))
+              (seq-sort-by #'me/spec-runs--mtime
+                           (lambda (a b) (time-less-p b a))
+                           (seq-remove (lambda (file)
+                                         (time-less-p (me/spec-runs--mtime file)
+                                                      (plist-get step :start)))
+                                       files)))))
+
+(defun me/spec-runs--tool-text (name input)
+  "Return the tool call NAME with INPUT as one short line.
+The argument shown is the file name of a path, else the command, the
+pattern, the skill, the description or the URL."
+  (let* ((text (lambda (key) (let ((value (alist-get key input))) (and (stringp value) value))))
+         (arg (or (when-let* ((file (funcall text 'file_path))) (file-name-nondirectory file))
+                  (funcall text 'command) (funcall text 'pattern) (funcall text 'skill)
+                  (funcall text 'description) (funcall text 'url))))
+    (string-trim (replace-regexp-in-string "[\n\t ]+" " " (concat name " " (or arg ""))))))
+
+(defun me/spec-runs--last-1 (file)
+  "Return what the session FILE did last, as a plist.
+:model and :effort are those of its last answer and :advisor the model
+it consults; :tool is its last tool call, from
+`me/spec-runs--tool-text', and :time when that call was made.  Only the
+last 256 KB of FILE are read."
+  (with-temp-buffer
+    (let ((size (file-attribute-size (file-attributes file))))
+      (insert-file-contents file nil (max 0 (- size 262144)) size))
+    (goto-char (point-max))
+    (let (result)
+      (while (and (not (plist-get result :tool)) (zerop (forward-line -1)))
+        (when (search-forward "\"type\":\"assistant\"" (line-end-position) t)
+          (when-let* ((entry (ignore-errors
+                               (json-parse-string (buffer-substring (line-beginning-position)
+                                                                    (line-end-position))
+                                                  :object-type 'alist :array-type 'list
+                                                  :null-object nil :false-object nil))))
+            (let ((message (alist-get 'message entry)))
+              (unless (plist-get result :model)
+                (setq result (list :model (alist-get 'model message)
+                                   :effort (alist-get 'effort entry)
+                                   :advisor (alist-get 'advisorModel entry))))
+              (when-let* ((call (car (last (seq-filter (lambda (part)
+                                                         (equal (alist-get 'type part) "tool_use"))
+                                                       (and (listp (alist-get 'content message))
+                                                            (alist-get 'content message)))))))
+                (setq result (append (list :tool (me/spec-runs--tool-text
+                                                  (alist-get 'name call) (alist-get 'input call))
+                                           :time (ignore-errors
+                                                   (encode-time (iso8601-parse
+                                                                 (alist-get 'timestamp entry)))))
+                                     result)))))
+          (beginning-of-line)))
+      result)))
+
+(defun me/spec-runs--last (file)
+  "Return what the session FILE or one of its subagents did last.
+A plist as from `me/spec-runs--last-1'.  The subagent files sit in
+FILE's subagents directory; a /code-review session answers only there.
+Each key comes from the newest file that has it."
+  (let ((files (cons file (ignore-errors
+                            (directory-files (expand-file-name "subagents" (file-name-sans-extension file))
+                                             t "\\.jsonl\\'"))))
+        result)
+    (dolist (one (seq-sort-by #'me/spec-runs--mtime (lambda (a b) (time-less-p b a)) files))
+      (let ((last (me/spec-runs--last-1 one)))
+        (dolist (key '(:model :effort :advisor :tool :time))
+          (unless (plist-get result key)
+            (setq result (plist-put result key (plist-get last key)))))))
+    result))
+
+(defun me/spec-runs--model (id)
+  "Return the model ID claude-sonnet-5-5 as \"sonnet 5.5\"; other ids as they are."
+  (if (and id (string-match "\\`claude-\\([a-z]+\\)-\\([0-9]+\\)-\\([0-9]+\\)" id))
+      (format "%s %s.%s" (match-string 1 id) (match-string 2 id) (match-string 3 id))
+    id))
+
+(defun me/spec-runs--enrich (step)
+  "Return STEP with :model, :effort, :advisor, :tool and :time added.
+They come from its session file (see `me/spec-runs--last'); until the
+session answers, the model, effort and advisor are those of its command
+line.  An evidence check runs no session and gets none of them."
+  (let* ((args (plist-get step :args))
+         (pid (plist-get step :pid))
+         (file (and (not (eq (plist-get step :kind) 'evidence))
+                    (or (gethash pid me/spec-runs--files)
+                        (puthash pid (me/spec-runs--transcript step) me/spec-runs--files))))
+         (last (and file (me/spec-runs--last file)))
+         (flag (lambda (name) (and (not (eq (plist-get step :kind) 'evidence))
+                                   (cadr (member name args))))))
+    (append (list :model (me/spec-runs--model (or (plist-get last :model) (funcall flag "--model")))
+                  :effort (or (plist-get last :effort) (funcall flag "--effort"))
+                  :advisor (me/spec-runs--model (or (plist-get last :advisor) (funcall flag "--advisor")))
+                  :tool (plist-get last :tool)
+                  :time (plist-get last :time))
+            step)))
+
+(defun me/spec-runs ()
+  "Return the steps of the headless OpenSpec runs active now, oldest first.
+A run is a supervisor (supervise.sh) or an autopilot loop (autopilot.sh)
+started by hand; a step is the session or script it runs now.  Each is
+a plist with :kind (see `me/spec-runs--steps'), :change, :feature, :pid,
+:start, and what `me/spec-runs--enrich' adds.  A scan younger than
+`me/spec-runs-interval' seconds is reused."
+  (if (and me/spec-runs--cache
+           (< (float-time (time-since (car me/spec-runs--cache))) me/spec-runs-interval))
+      (cdr me/spec-runs--cache)
+    (let* ((steps (me/spec-runs--build (me/spec-runs--processes)))
+           (live (mapcar (lambda (step) (plist-get step :pid)) steps)))
+      (maphash (lambda (pid _) ;. a pid may come back as another process
+                 (unless (memq pid live) (remhash pid me/spec-runs--files)))
+               me/spec-runs--files)
+      (cdr (setq me/spec-runs--cache
+                 (cons (current-time) (mapcar #'me/spec-runs--enrich steps)))))))
 
 ;;; Embark: actions on an ID in any buffer
 

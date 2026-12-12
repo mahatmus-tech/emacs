@@ -201,6 +201,7 @@ fb has the state phase=stop with reason cap.  Each change has one open task."
     (me-spec-cockpit-tests--populate store)
     (let ((me/spec-cockpit--watch-timer (timer-create)) (draws 0))
       (cl-letf (((symbol-function 'me/spec-agents) (lambda () nil))
+                ((symbol-function 'me/spec-runs) (lambda () nil)) ;. the machine's own runs would redraw it each minute
                 ((symbol-function 'me/spec-org-deliveries) (lambda () nil))
                 ((symbol-function 'me/spec-org-linked) (lambda () nil))
                 ((symbol-function 'me/spec-cockpit--running) (lambda () nil))

@@ -313,6 +313,160 @@ it is what `agent-shell-status' returns there."
                          '(("new" "Título \"novo\"") ("old" "Faz o teste")))))
       (delete-directory home t))))
 
+;;; Headless runs
+
+(defun me-spec-agents-tests--claude (prompt &rest flags)
+  "Return the argument list of a claude -p session with PROMPT and FLAGS."
+  (append (list "/usr/lib/claude-code/claude" "-p" prompt) flags))
+
+(ert-deftest me-spec-runs-classify ()
+  "Scripts and claude -p sessions are told apart by their arguments."
+  (should (equal (me/spec-runs--classify '("bash" "/h/.claude/skills/opsx-supervisor/supervise.sh" "f1" "main"))
+                 '(supervise . "f1")))
+  (should (equal (me/spec-runs--classify '("bash" "/h/.claude/skills/opsx-autopilot/autopilot.sh" "c1" "/w" "main"))
+                 '(autopilot . "c1")))
+  (should (equal (me/spec-runs--classify '("bash" "/h/.claude/skills/opsx-autopilot/verify.sh" "c1" "/w"))
+                 '(evidence . "c1")))
+  (should (equal (me/spec-runs--classify '("bash" "/h/.claude/skills/opsx-autopilot/apply.sh" "c1"))
+                 '(link)))
+  (should (equal (me/spec-runs--classify
+                  (me-spec-agents-tests--claude "/openspec-apply-change c1 --store main" "--model" "sonnet"))
+                 '(apply . "c1")))
+  (should (equal (me/spec-runs--classify
+                  (me-spec-agents-tests--claude "/opsx-autopilot c1 --phase triage --store main --input x"))
+                 '(triage . "c1")))
+  (should (equal (me/spec-runs--classify
+                  (me-spec-agents-tests--claude "/opsx-supervisor f1 --phase verify --store main"))
+                 '(verify . "f1")))
+  (should (equal (me/spec-runs--classify (me-spec-agents-tests--claude "/code-review high a.el b.el"))
+                 '(review)))
+  (should-not (me/spec-runs--classify (me-spec-agents-tests--claude "/review-team-mrs 12")))
+  (should-not (me/spec-runs--classify (me-spec-agents-tests--claude "/opsx-supervisor f1 --phase weird"))))
+
+(ert-deftest me-spec-runs-build ()
+  "A step takes its change and feature from the scripts above it; nested steps drop out."
+  (let* ((start (current-time))
+         (proc (lambda (pid ppid args)
+                 (list :pid pid :ppid ppid :start (time-add start pid) :args args :cwd "/w")))
+         (steps (me/spec-runs--build
+                 (list (funcall proc 10 1 '("bash" "/s/opsx-supervisor/supervise.sh" "f1" "main"))
+                       (funcall proc 11 10 '("bash" "/s/opsx-autopilot/autopilot.sh" "c1" "/w" "main"))
+                       (funcall proc 12 11 '("bash" "/s/opsx-autopilot/apply.sh" "c1" "/w"))
+                       (funcall proc 13 12 (me-spec-agents-tests--claude
+                                            "/openspec-apply-change c1 --store main" "--model" "sonnet"))
+                       (funcall proc 20 1 '("bash" "/s/opsx-autopilot/autopilot.sh" "c2" "/w" "main"))
+                       (funcall proc 21 20 '("bash" "/s/opsx-autopilot/review.sh" "/w" "a.el"))
+                       (funcall proc 22 21 (me-spec-agents-tests--claude "/code-review high a.el"))
+                       (funcall proc 30 5 '("bash" "/s/opsx-supervisor/supervise.sh" "f3" "main"))
+                       (funcall proc 31 30 (me-spec-agents-tests--claude
+                                            "/opsx-supervisor f3 --phase verify --store main"))
+                       (funcall proc 32 31 '("bash" "/s/opsx-autopilot/verify.sh" "c3" "/w"))))))
+    (should (equal (mapcar (lambda (step) (list (plist-get step :pid) (plist-get step :kind)
+                                                (plist-get step :change) (plist-get step :feature)))
+                           steps)
+                   '((13 apply "c1" "f1") (22 review "c2" nil) (31 verify nil "f3"))))))
+
+(ert-deftest me-spec-runs-last ()
+  "The last answer gives model, effort and advisor; the last tool call gives the activity."
+  (let ((file (make-temp-file "me-spec-run" nil ".jsonl")))
+    (unwind-protect
+        (progn
+          (with-temp-file file
+            (insert "{\"type\":\"user\",\"message\":{\"content\":\"<command-args>c1 --store main</command-args>\"}}\n"
+                    "{\"type\":\"assistant\",\"timestamp\":\"2026-12-12T11:27:17.216Z\",\"effort\":\"xhigh\","
+                    "\"advisorModel\":\"claude-opus-5-5\",\"message\":{\"model\":\"claude-sonnet-5-5\","
+                    "\"content\":[{\"type\":\"text\",\"text\":\"ok\"},"
+                    "{\"type\":\"tool_use\",\"name\":\"Edit\",\"input\":{\"file_path\":\"/w/src/a.cljs\"}}]}}\n"
+                    "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"content\":\"done\"}]}}\n"
+                    "{\"type\":\"assistant\",\"timestamp\":\"2026-12-12T11:28:00.000Z\",\"effort\":\"xhigh\","
+                    "\"message\":{\"model\":\"claude-sonnet-5-5\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"x\"}]}}\n"))
+          (let ((last (me/spec-runs--last file)))
+            (should (equal (plist-get last :model) "claude-sonnet-5-5"))
+            (should (equal (plist-get last :effort) "xhigh"))
+            (should-not (plist-get last :advisor)) ;. the newest answer names none
+            (should (equal (plist-get last :tool) "Edit a.cljs"))
+            (should (equal (format-time-string "%FT%T" (plist-get last :time) t) "2026-12-12T11:27:17")))
+          (let ((sub (expand-file-name "subagents/agent-1.jsonl" (file-name-sans-extension file))))
+            (make-directory (file-name-directory sub) t)
+            (with-temp-file sub ;. a /code-review session answers in its subagent
+              (insert "{\"type\":\"assistant\",\"timestamp\":\"2026-12-12T11:30:00.000Z\",\"effort\":\"high\","
+                      "\"message\":{\"model\":\"claude-sonnet-5-5\","
+                      "\"content\":[{\"type\":\"tool_use\",\"name\":\"Grep\",\"input\":{\"pattern\":\"defn\"}}]}}\n"))
+            (set-file-times sub (time-add nil 10))
+            (let ((last (me/spec-runs--last file)))
+              (should (equal (plist-get last :effort) "high"))
+              (should (equal (plist-get last :tool) "Grep defn")))))
+      (delete-directory (file-name-sans-extension file) t)
+      (delete-file file))
+    (should (equal (me/spec-runs--model "claude-opus-5-5") "opus 5.5"))
+    (should (equal (me/spec-runs--model "sonnet") "sonnet"))
+    (should (equal (me/spec-runs--tool-text "Bash" '((command . "make\n  check"))) "Bash make check"))))
+
+(ert-deftest me-spec-runs-transcript ()
+  "A step finds its session file by its slash command's arguments, written since it started."
+  (let* ((home (make-temp-file "me-spec-home" t))
+         (process-environment (cons (concat "HOME=" home) process-environment))
+         (dir (me/spec-agents--sessions-dir "/w/"))
+         (step (list :pid 1 :start (time-subtract nil 60) :cwd "/w"
+                     :args (me-spec-agents-tests--claude "/openspec-apply-change c1 --store main"))))
+    (unwind-protect
+        (progn
+          (make-directory dir t)
+          (with-temp-file (expand-file-name "other.jsonl" dir)
+            (insert "{\"message\":{\"content\":\"<command-args>c2 --store main</command-args>\"}}\n"))
+          (with-temp-file (expand-file-name "old.jsonl" dir)
+            (insert "{\"message\":{\"content\":\"<command-args>c1 --store main</command-args>\"}}\n"))
+          (set-file-times (expand-file-name "old.jsonl" dir) (time-subtract nil 3600))
+          (should-not (me/spec-runs--transcript step))
+          (with-temp-file (expand-file-name "mine.jsonl" dir)
+            (insert "{\"message\":{\"content\":\"<command-args>c1 --store main</command-args>\"}}\n"))
+          (should (equal (file-name-nondirectory (me/spec-runs--transcript step)) "mine.jsonl"))
+          (with-temp-file (expand-file-name "review.jsonl" dir) ;. a built-in command keeps the whole prompt
+            (insert "{\"message\":{\"role\":\"user\",\"content\":\"/code-review high a.el\"}}\n"))
+          (should (equal (file-name-nondirectory
+                          (me/spec-runs--transcript
+                           (plist-put (copy-sequence step) :args
+                                      (me-spec-agents-tests--claude "/code-review high a.el"))))
+                         "review.jsonl")))
+      (delete-directory home t))))
+
+(ert-deftest me-spec-runs-cockpit-section ()
+  "The cockpit shows each run's step, model, effort, time, last call and next step."
+  (let ((me/spec-store (make-temp-file "me-spec-agents" t)))
+    (unwind-protect
+        (progn
+          (make-directory (expand-file-name "features/f1" me/spec-store) t)
+          (with-temp-file (expand-file-name "features/f1/state" me/spec-store)
+            (insert "phase=run\nround=03\nchanges=c1,c2\n"))
+          (cl-letf (((symbol-function 'me/spec-agents) (lambda () nil))
+                    ((symbol-function 'me/spec-runs)
+                     (lambda ()
+                       (list (list :kind 'apply :change "c1" :feature "f1" :pid 13
+                                   :start (time-subtract nil 720)
+                                   :model "sonnet 5.5" :effort "xhigh" :advisor "opus 5.5"
+                                   :tool "Edit a.cljs" :time (time-subtract nil 30))
+                             (list :kind 'plan :feature "f2" :pid 31 :start (time-subtract nil 5)
+                                   :model "opus" :effort nil)))))
+            (with-temp-buffer
+              (me/spec-cockpit-mode)
+              (let ((inhibit-read-only t)
+                    (org-agenda-files nil))
+                (me/spec-cockpit--insert me/spec-store (list :matched nil) '("f1")))
+              (let ((text (buffer-string)))
+                (should (string-match-p "^runs 2 · agents 0" text))
+                (should (string-match-p "^Runs  2" text))
+                (should (string-match-p "^  ◐ coding +c1 +sonnet 5\\.5 · xhigh · advisor opus 5\\.5  12m$" text))
+                (should (string-match-p "^      next evidence check · last Edit a\\.cljs <1m ago · f1 round 03 1/2$" text))
+                (should (string-match-p "^  ◐ planning +f2 +opus  <1m$" text))
+                (should (string-match-p "^      next run the round · starting$" text)))
+              (goto-char (point-min))
+              (re-search-forward "◐ coding")
+              (should (equal (oref (magit-current-section) type) 'change))
+              (should (equal (oref (magit-current-section) value) "c1"))
+              (re-search-forward "◐ planning")
+              (should (equal (oref (magit-current-section) value) "f2")))))
+      (delete-directory me/spec-store t))))
+
 (ert-deftest me-spec-agents-embark-target ()
   "An ID at point is an Embark target; in code only Qn and Dn are."
   (with-temp-buffer
