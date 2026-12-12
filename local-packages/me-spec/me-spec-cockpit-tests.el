@@ -649,5 +649,110 @@ fb has the state phase=stop with reason cap.  Each change has one open task."
       (me/spec-cockpit-prewarm 2))
     (should (equal scheduled '(2 1)))))
 
+;;; Merge requests and closing a delivery
+
+(ert-deftest me-spec-cockpit-mr-parse-and-text ()
+  "The script output gives the unpushed count and the merge request; the row says what waits."
+  (should-not (me/spec-cockpit--mr-parse ""))
+  (should (equal (me/spec-cockpit--mr-parse "unpushed=3\n") '(:unpushed 3 :mr nil)))
+  (should (equal (me/spec-cockpit--mr-parse "unpushed=-1\n") '(:unpushed nil :mr nil)))
+  (let ((data (me/spec-cockpit--mr-parse
+               (concat "unpushed=1\n{\"iid\":12,\"state\":\"opened\",\"draft\":false,\"url\":\"https://g/12\","
+                       "\"notes\":4,\"merge\":\"mergeable\",\"pipeline\":\"success\"}\n"))))
+    (should (equal (plist-get (plist-get data :mr) :url) "https://g/12"))
+    (should (equal (substring-no-properties (me/spec-cockpit--mr-text data))
+                   "MR !12 open · pipeline success · ready to merge · 4 notes · 1 commit not pushed"))
+    (should (me/spec-cockpit--mr-pending-p data)))
+  (should (equal (substring-no-properties (me/spec-cockpit--mr-text '(:unpushed 2 :mr nil)))
+                 "no MR · 2 commits not pushed"))
+  (should (equal (substring-no-properties
+                  (me/spec-cockpit--mr-text
+                   '(:unpushed 0 :mr (:iid 5 :state "opened" :draft t :merge "discussions_not_resolved" :notes 0))))
+                 "MR !5 draft · discussions not resolved"))
+  (let ((merged '(:unpushed 0 :mr (:iid 7 :state "merged" :merge "not_open" :notes 1))))
+    (should (equal (substring-no-properties (me/spec-cockpit--mr-text merged)) "MR !7 merged · 1 notes"))
+    (should-not (me/spec-cockpit--mr-pending-p merged)))
+  (should-not (me/spec-cockpit--mr-pending-p '(:unpushed nil :mr nil)))
+  (should-not (me/spec-cockpit--mr-text nil)))
+
+(ert-deftest me-spec-cockpit-mr-row-keys-and-finished ()
+  "A goal-met feature with work to push stays under Features; o opens, P types the push."
+  (me-spec-cockpit-tests--with-store store
+    (me-spec-cockpit-tests--write
+     store "features/fg/goal.md"
+     (format "# Goal\n\n- Worktree: %s\n- Branch: `feat/g`\n- Changes: `cg`\n" store))
+    (me-spec-cockpit-tests--write store "features/fg/state" "phase=stop\nround=01\nreason=goal-met\n")
+    (me-spec-cockpit-tests--write store "changes/cg/tasks.md" "## 1. Done\n\n- [x] 1.1 It\n")
+    (let ((me/spec-cockpit--mrs (make-hash-table :test 'equal))
+          (target (cons store "feat/g"))
+          opened sent)
+      (puthash target (cons (current-time) '(:unpushed 2 :mr nil)) me/spec-cockpit--mrs)
+      (cl-letf (((symbol-function 'me/spec-agents) (lambda () nil))
+                ((symbol-function 'me/spec-runs) (lambda () nil))
+                ((symbol-function 'me/spec-org-deliveries) (lambda () nil))
+                ((symbol-function 'me/spec-org-linked) (lambda () nil))
+                ((symbol-function 'browse-url) (lambda (url &rest _) (setq opened url)))
+                ((symbol-function 'me/spec-agents--choose) (lambda (&rest _) (list :name "s")))
+                ((symbol-function 'me/spec-agents-send) (lambda (_agent text) (setq sent text))))
+        (with-temp-buffer
+          (me/spec-cockpit-mode)
+          (let ((inhibit-read-only t))
+            (me/spec-cockpit--insert store (list :matched nil) nil))
+          (let ((text (buffer-string)))
+            (should (string-match-p "^Features  1" text))
+            (should-not (string-match-p "^Finished" text))
+            (should (string-match-p "^      no MR · 2 commits not pushed$" text)))
+          (goto-char (point-min))
+          (re-search-forward "no MR")
+          (should-error (me/spec-cockpit-open-mr) :type 'user-error)
+          (me/spec-cockpit-push)
+          (should (equal sent (format "Faz o push do branch feat/g (worktree %s) e abre o MR no GitLab, com a descrição da task ligada (skill org-task)."
+                                      (abbreviate-file-name store))))
+          (puthash target (cons (current-time)
+                                '(:unpushed 0 :mr (:iid 9 :state "opened" :url "https://g/9" :notes 0)))
+                   me/spec-cockpit--mrs)
+          (let ((inhibit-read-only t))
+            (erase-buffer)
+            (me/spec-cockpit--insert store (list :matched nil) nil))
+          (goto-char (point-min))
+          (re-search-forward "^  fg")
+          (me/spec-cockpit-open-mr)
+          (should (equal opened "https://g/9"))
+          (me/spec-cockpit-push)
+          (should (string-match-p "o MR !9 já está aberto" sent))
+          (puthash target (cons (current-time) '(:unpushed 0 :mr (:iid 9 :state "merged" :notes 0)))
+                   me/spec-cockpit--mrs)
+          (let ((inhibit-read-only t))
+            (erase-buffer)
+            (me/spec-cockpit--insert store (list :matched nil) nil))
+          (should (string-match-p "^Finished  1" (buffer-string))))))))
+
+(ert-deftest me-spec-cockpit-close ()
+  "C marks the change's open Org tasks DONE, saves them and types archive plus Notion."
+  (me-spec-cockpit-tests--with-store store
+    (me-spec-cockpit-tests--write store "changes/ca/tasks.md" "## 1. Done\n\n- [x] 1.1 It\n")
+    (let* ((org (me-spec-cockpit-tests--write store "inbox.org" "* TODO One\n* TODO Other\n"))
+           (buffer (find-file-noselect org))
+           (marker (with-current-buffer buffer (point-min-marker)))
+           asked sent)
+      (unwind-protect
+          (cl-letf (((symbol-function 'me/spec-agents) (lambda () nil))
+                    ((symbol-function 'me/spec-runs) (lambda () nil))
+                    ((symbol-function 'me/spec-org-deliveries) (lambda () nil))
+                    ((symbol-function 'me/spec-org-linked) (lambda () (list (list "ca" (cons "TODO One" marker)))))
+                    ((symbol-function 'y-or-n-p) (lambda (prompt) (setq asked prompt) t))
+                    ((symbol-function 'me/spec-agents--choose) (lambda (&rest _) (list :name "s")))
+                    ((symbol-function 'me/spec-agents-send) (lambda (_agent text) (setq sent text))))
+            (with-temp-buffer
+              (me/spec-cockpit-mode)
+              (setq me/spec-cockpit--scope (list :matched nil))
+              (me/spec-cockpit-close "ca")
+              (should (equal asked "Close ca: 1 Org task DONE, then archive and Notion? "))
+              (should (string-prefix-p "* DONE One\n* TODO Other" (with-current-buffer buffer (buffer-string))))
+              (should-not (buffer-modified-p buffer))
+              (should (equal sent (format "/openspec-archive-change ca (depois, use a skill org-task para atualizar no Notion a task \"One\" (%s:1), já marcada DONE no org)"
+                                          (abbreviate-file-name org))))))
+        (kill-buffer buffer)))))
+
 (provide 'me-spec-cockpit-tests)
 ;;; me-spec-cockpit-tests.el ends here

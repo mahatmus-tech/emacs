@@ -206,6 +206,61 @@ or a digit turned into a hyphen."
    (replace-regexp-in-string "[^[:alnum:]]" "-" (directory-file-name (expand-file-name dir)))
    "~/.claude/projects/"))
 
+(defvar me/spec-agents-config-dirs '("~/.claude" "~/.claude-work") ;> the Claude config directories whose sessions/ list the running sessions
+  "Claude config directories whose sessions/ hold one PID.json per running session.")
+
+(defun me/spec-agents--descends-p (pid root)
+  "Return non-nil when process PID is ROOT or runs under it, at most 6 levels down."
+  (let ((depth 0))
+    (while (and pid (/= pid root) (< depth 6))
+      (setq pid (alist-get 'ppid (process-attributes pid))
+            depth (1+ depth)))
+    (eql pid root)))
+
+(defun me/spec-agents--session-file (buffer)
+  "Return the session file of the Claude session in agent BUFFER, or nil.
+Claude Code writes sessions/PID.json under its config directory while a
+session runs, with the session id and directory.  An agent-shell buffer
+knows its session id; for a claude-code-ide terminal the session is the
+one whose process runs under the buffer's process.  Without a match an
+agent-shell session's file is looked for under the buffer's directory."
+  (let* ((id (with-current-buffer buffer
+               (ignore-errors (map-elt (map-elt (agent-shell--state) :session) :id))))
+         (root (and (not id) (get-buffer-process buffer)
+                    (process-id (get-buffer-process buffer))))
+         (cwd (seq-some
+               (lambda (file)
+                 (let-alist (ignore-errors (with-temp-buffer
+                                             (insert-file-contents file)
+                                             (json-parse-buffer :object-type 'alist)))
+                   (when (and .sessionId .cwd
+                              (if id
+                                  (equal .sessionId id)
+                                (me/spec-agents--descends-p
+                                 (string-to-number (file-name-base file)) root)))
+                     (setq id .sessionId)
+                     .cwd)))
+               (and (or id root)
+                    (mapcan (lambda (dir)
+                              (let ((sessions (expand-file-name "sessions" dir)))
+                                (and (file-directory-p sessions)
+                                     (directory-files sessions t "\\`[0-9]+\\.json\\'"))))
+                            me/spec-agents-config-dirs)))))
+    (when id
+      (expand-file-name (concat id ".jsonl")
+                        (me/spec-agents--sessions-dir
+                         (or cwd (buffer-local-value 'default-directory buffer)))))))
+
+(defun me/spec-agents-model (buffer)
+  "Return \"MODEL · EFFORT\" of the last answer of the session in BUFFER, or nil.
+Read from the session file (see `me/spec-agents--session-file'); the
+subagents' files are left out, so a running subagent does not show."
+  (when-let* ((file (me/spec-agents--session-file buffer))
+              ((file-readable-p file))
+              (last (me/spec-runs--last-1 file))
+              (model (plist-get last :model)))
+    (string-join (delq nil (list (me/spec-runs--model model) (plist-get last :effort))) " · ")))
+
 (defun me/spec-agents--session-title (file)
   "Return the title of the session FILE: its AI title, else its first prompt.
 The AI title is the last one in the file; the first prompt is read from

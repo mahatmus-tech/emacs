@@ -18,8 +18,8 @@
 ;; going on now: what each does (planning, coding, evidence check, code
 ;; review, triage, fold, verifying), on which change, with which model,
 ;; effort and advisor, for how long, its last tool call and the next
-;; step.  "Agents" lists the Claude sessions of this Emacs with their state
-;; (see me-spec-agents.el); "Deliveries" the changes with open Org tasks,
+;; step.  "Agents" lists the Claude sessions of this Emacs with their state,
+;; model and effort (see me-spec-agents.el); "Deliveries" the changes with open Org tasks,
 ;; nearest deadline first; "Features" one entry per feature with its
 ;; supervisor status (the phase and the running change while it runs),
 ;; round, open goal items, pending questions, what the autopilot left in
@@ -30,6 +30,11 @@
 ;; goal with nothing left for you, folded too, and so are the "Idle"
 ;; features, those without a supervisor state file.  The feature and changes of the current worktree and
 ;; branch come first and expanded.
+;;
+;; A feature with a worktree and branch, and a delivery of its change,
+;; show their merge request (read with glab in the background) and the
+;; commits not pushed; `o' opens it, `P' asks a session to push and open
+;; it, and `C' closes a delivery: Org tasks DONE, then archive and Notion.
 ;;
 ;; `RET' on an entry shows its rendered source with the me-spec view.  The
 ;; package only reads the store; `g' reads it again, and the buffer is
@@ -311,6 +316,130 @@ ends), with :index and :count, its place in the round."
               (list :change (car (nth current reports))
                     :index (1+ current) :count (length reports))))))
 
+;;; Merge requests
+
+(defvar me/spec-cockpit-mr-interval 300 ;> seconds before a branch's merge request is read from GitLab again; g reads at once
+  "Seconds a merge request read by `me/spec-cockpit--mr' is reused.")
+
+(defvar me/spec-cockpit--mrs (make-hash-table :test 'equal)
+  "What is known of the merge request of each (DIR . BRANCH): (TIME . DATA).
+TIME is when the last read started; DATA comes from
+`me/spec-cockpit--mr-parse' and stays nil until a read ends.")
+
+(defvar me/spec-cockpit--mr-tick 0
+  "Count of the merge request reads that ended; the watch redraws when it changes.")
+
+(defconst me/spec-cockpit--mr-script
+  "set -o pipefail
+case \"$(git remote get-url origin 2> /dev/null)\" in *gitlab*) ;; *) exit 0 ;; esac
+b=\"$1\"
+echo \"unpushed=$(git rev-list --count \"refs/heads/$b\" --not --remotes 2> /dev/null || echo -1)\"
+q=\"projects/:id/merge_requests?source_branch=$(jq -rn --arg b \"$b\" '$b|@uri')&order_by=updated_at&per_page=1\"
+mr=\"$(glab api \"$q\" 2> /dev/null | jq -c '.[0] // empty')\" || exit 1
+[ -n \"$mr\" ] || exit 0
+if [ \"$(jq -r .state <<< \"$mr\")\" = opened ]; then
+  mr=\"$(glab api \"projects/:id/merge_requests/$(jq -r .iid <<< \"$mr\")\" 2> /dev/null)\" || exit 1
+fi
+jq -c '{iid, state, draft, url: .web_url, notes: .user_notes_count, merge: .detailed_merge_status, pipeline: .head_pipeline.status}' <<< \"$mr\""
+  "Bash script that reads the merge request of branch $1, run in its worktree.
+It prints nothing when the remote is not on GitLab.  Else it prints
+unpushed=N, the commits of the branch that are on no remote (-1 without
+the branch), then the newest merge request of the branch as one JSON line
+when there is one.  GitLab's list leaves out the pipeline, so an open
+merge request is read again by its number.  A failed glab call exits 1.")
+
+(defun me/spec-cockpit--mr-parse (output)
+  "Return what OUTPUT of `me/spec-cockpit--mr-script' says, nil when empty.
+The plist holds :unpushed, the local commits on no remote (nil when the
+branch is missing), and :mr, the merge request as a plist (:iid :state
+:draft :url :notes :merge :pipeline), nil when the branch has none."
+  (when (string-match "^unpushed=\\(-?[0-9]+\\)$" output)
+    (let ((unpushed (string-to-number (match-string 1 output)))
+          (json (seq-find (lambda (line) (string-prefix-p "{" line)) (split-string output "\n" t))))
+      (list :unpushed (and (>= unpushed 0) unpushed)
+            :mr (and json (ignore-errors
+                            (json-parse-string json :object-type 'plist
+                                               :null-object nil :false-object nil)))))))
+
+(defun me/spec-cockpit--mr (target)
+  "Return what is known of the merge request of TARGET, a (DIR . BRANCH).
+A plist from `me/spec-cockpit--mr-parse'; nil before the first read ends,
+for a remote that is not on GitLab, or when DIR is gone.  A read older
+than `me/spec-cockpit-mr-interval' seconds starts a new one in the
+background (glab, about a second); when it ends the watch redraws."
+  (let ((entry (gethash target me/spec-cockpit--mrs))
+        (dir (car target)))
+    (when (and dir (cdr target) (file-directory-p dir)
+               (or (null entry)
+                   (> (float-time (time-since (car entry))) me/spec-cockpit-mr-interval)))
+      (puthash target (cons (current-time) (cdr entry)) me/spec-cockpit--mrs)
+      (let ((default-directory (file-name-as-directory dir))
+            (buffer (generate-new-buffer " *me-spec-mr*" t)))
+        (make-process
+         :name "me-spec-mr" :buffer buffer :noquery t :connection-type 'pipe
+         :command (list "bash" "-c" me/spec-cockpit--mr-script "bash" (cdr target))
+         :sentinel (lambda (process _event)
+                     (unless (process-live-p process)
+                       (when (zerop (process-exit-status process)) ;. a failed read keeps what was known
+                         (puthash target
+                                  (cons (car (gethash target me/spec-cockpit--mrs))
+                                        (me/spec-cockpit--mr-parse
+                                         (with-current-buffer buffer (buffer-string))))
+                                  me/spec-cockpit--mrs)
+                         (setq me/spec-cockpit--mr-tick (1+ me/spec-cockpit--mr-tick)))
+                       (kill-buffer buffer))))))
+    (cdr entry)))
+
+(defun me/spec-cockpit--mr-pending-p (data)
+  "Return non-nil when DATA, from `me/spec-cockpit--mr', still waits for you.
+That is commits not pushed, a branch without a merge request, or an open
+merge request; nil when nothing is known."
+  (let ((unpushed (plist-get data :unpushed))
+        (mr (plist-get data :mr)))
+    (or (and unpushed (> unpushed 0))
+        (and unpushed (null mr))
+        (equal (plist-get mr :state) "opened"))))
+
+(defun me/spec-cockpit--mr-text (data)
+  "Return the merge request row of DATA from `me/spec-cockpit--mr', or nil."
+  (when data
+    (let* ((mr (plist-get data :mr))
+           (state (plist-get mr :state))
+           (merge (plist-get mr :merge))
+           (pipeline (plist-get mr :pipeline))
+           (unpushed (plist-get data :unpushed))
+           (parts
+            (if (not mr)
+                (list (me/spec-cockpit--face "no MR" 'warning))
+              (list (me/spec-cockpit--face
+                     (format "MR !%s %s" (plist-get mr :iid)
+                             (cond ((and (equal state "opened") (plist-get mr :draft)) "draft")
+                                   ((equal state "opened") "open")
+                                   (t state)))
+                     (pcase state ("merged" 'success) ("opened" 'font-lock-keyword-face) (_ 'shadow)))
+                    (and pipeline (equal state "opened")
+                         (me/spec-cockpit--face (concat "pipeline " pipeline)
+                                                (pcase pipeline ("success" 'success) ("failed" 'error) (_ 'shadow))))
+                    (and merge (equal state "opened")
+                         (if (equal merge "mergeable")
+                             (me/spec-cockpit--face "ready to merge" 'success)
+                           (me/spec-cockpit--face (string-replace "_" " " merge) 'warning)))
+                    (and (plist-get mr :notes) (> (plist-get mr :notes) 0)
+                         (me/spec-cockpit--face (format "%d notes" (plist-get mr :notes)) 'shadow))))))
+      (when (and unpushed (> unpushed 0))
+        (setq parts (append parts (list (me/spec-cockpit--face
+                                         (format "%d commit%s not pushed" unpushed (if (= unpushed 1) "" "s"))
+                                         'warning)))))
+      (string-join (delq nil parts) (me/spec-cockpit--face " · " 'shadow)))))
+
+(defun me/spec-cockpit--insert-mr (target)
+  "Insert the merge request row of TARGET, a (DIR . BRANCH), when known.
+o opens the merge request, P asks a session to push and open it."
+  (when-let* ((target)
+              (text (me/spec-cockpit--mr-text (me/spec-cockpit--mr target))))
+    (magit-insert-section (mr target)
+      (insert "      " (me/spec-cockpit--fit text 6) "\n"))))
+
 ;;; Buffer
 
 (defconst me/spec-cockpit-buffer-name "*OpenSpec Cockpit*"
@@ -322,6 +451,10 @@ ends), with :index and :count, its place in the round."
 (defvar-local me/spec-cockpit--sprint-end nil
   "Time up to which Deliveries are shown, or nil to show them all.
 Set by `me/spec-cockpit-sprint'; kept across `g'.")
+
+(defvar-local me/spec-cockpit--features nil
+  "Every feature plist of the last draw, from `me/spec-cockpit--feature-data'.
+The merge request keys read the branches of features and changes from it.")
 
 (defvar-local me/spec-cockpit--scope nil
   "Scope of the buffer the cockpit was opened from.
@@ -460,8 +593,11 @@ The bar of COLOR starts at `me/spec-cockpit-bar-column'; TAIL follows."
 
 (defun me/spec-cockpit--feature-data (name dir running)
   "Return the plist of feature NAME read from DIR.
-RUNNING is the list of the features whose supervisor unit is active."
+RUNNING is the list of the features whose supervisor unit is active.
+:target is the (WORKTREE . BRANCH) of goal.md, where the merge request
+comes from, and :changes the changes goal.md lists."
   (let* ((state (me/spec-cockpit--state dir))
+         (info (me/spec--goal (expand-file-name "goal.md" dir)))
          (running-p (member name running))
          (reports (me/spec-cockpit--round dir state))
          (round-time (file-attribute-modification-time ;. the plan phase writes rounds/NN.md when the round starts
@@ -469,6 +605,9 @@ RUNNING is the list of the features whose supervisor unit is active."
                                         (format "rounds/%s.md" (cdr (assoc "round" state))) dir))))
          (live (and running-p (me/spec-cockpit--live state reports))))
     (list :name name
+          :target (and (plist-get info :worktree) (plist-get info :branch) ;. where its merge request comes from
+                       (cons (plist-get info :worktree) (plist-get info :branch)))
+          :changes (plist-get info :changes)
           :goal (me/spec-cockpit--goal dir)
           :pending (me/spec-cockpit--pending dir name)
           :status (me/spec-cockpit--status state running-p)
@@ -522,6 +661,7 @@ The section starts collapsed when HIDE is non-nil."
                                         (plist-get tasks :done) (plist-get tasks :total)
                                         (alist-get 'ok me/spec-cockpit-colors))
                   "\n")))
+      (me/spec-cockpit--insert-mr (plist-get feature :target))
       (dolist (item (plist-get goal :open))
         (magit-insert-section (goal (cons name (plist-get item :id)))
           (insert "      " (me/spec-cockpit--id (plist-get item :id)) " "
@@ -621,11 +761,12 @@ list of (TITLE . MARKER) of the Org headings linked to the change."
           (insert "      " (me/spec-cockpit--face "org  " 'shadow) " "
                   (me/spec-cockpit--org-title (car task)) "\n"))))))
 
-(defun me/spec-cockpit--insert-delivery (delivery)
+(defun me/spec-cockpit--insert-delivery (delivery &optional target)
   "Insert the section of DELIVERY, a plist from `me/spec-org-deliveries'.
 The heading shows the change, its task progress and its nearest due
 date, in the error face when that date has passed; the body lists the
-open linked Org tasks with their dates."
+merge request of TARGET, the change's (DIR . BRANCH), and the open
+linked Org tasks with their dates."
   (let* ((progress (or (plist-get delivery :progress) '(0 . 0)))
          (due (plist-get delivery :due))
          (days (and due (me/spec-cockpit--days due))))
@@ -640,6 +781,7 @@ open linked Org tasks with their dates."
                                          me/spec-cockpit-colors)
                               (if days (me/spec-cockpit--face (car days) (cdr days))
                                 (me/spec-cockpit--face "no date" 'shadow))))
+      (me/spec-cockpit--insert-mr target)
       (dolist (task (plist-get delivery :tasks))
         (magit-insert-section (orgtask (plist-get task :marker))
           (insert "      " (me/spec-cockpit--org-title (plist-get task :title))
@@ -671,9 +813,12 @@ open linked Org tasks with their dates."
                                            (/ (* 100 (car context)) (max 1 (cdr context)))))
                    (if (>= (* 4 (car context)) (* 3 (cdr context))) 'warning 'shadow))
                 (make-string 14 ?\s))
+              (me/spec-cockpit--face ;. model and effort of the session's last answer, from its session file
+               (format "%-18s" (or (me/spec-agents-model (plist-get agent :buffer)) ""))
+               'shadow)
               (me/spec-cockpit--face
                (me/spec-cockpit--fit (abbreviate-file-name (plist-get agent :dir))
-                                     (+ (me/spec-cockpit--bar-column) 14))
+                                     (+ (me/spec-cockpit--bar-column) 32))
                'shadow)
               "\n"))))
 
@@ -784,7 +929,7 @@ SCOPE goes to the Complete section, folded."
                               (= (plist-get tasks :done) (plist-get tasks :total))))))
          (open (seq-remove complete-p changes))
          (complete (seq-filter complete-p changes))
-         (all-features features) ;. a run's feature gives its round, whatever section the feature lands in
+         (all-features (setq me/spec-cockpit--features features)) ;. a run's feature gives its round, whatever section the feature lands in
          (runs (me/spec-runs))
          (linked (me/spec-org-linked))
          (agents (me/spec-agents))
@@ -801,6 +946,8 @@ SCOPE goes to the Complete section, folded."
                           deliveries))
          (finished-p (lambda (feature) ;. its supervisor met the goal and nothing waits for you
                        (and (equal (plist-get feature :status) "stopped: goal-met")
+                            (not (me/spec-cockpit--mr-pending-p ;. a push or an open merge request still waits
+                                  (me/spec-cockpit--mr (plist-get feature :target))))
                             (null (plist-get feature :pending))
                             (null (plist-get (plist-get feature :goal) :open))
                             (not (member (plist-get feature :name) hot-features)))))
@@ -827,7 +974,7 @@ SCOPE goes to the Complete section, folded."
               (me/spec-cockpit--face
                (concat (me/spec-cockpit--fit
                         (concat "RET open · a apply · m mark · A archive · d diff · e edit · y accept · p propose · D deadline"
-                                " · t task · N notion · w worktree · R resume · r/k/h supervisor · s sprint · g refresh")
+                                " · t task · N notion · w worktree · o MR · P push · C close · R resume · r/k/h supervisor · s sprint · g refresh")
                         6)
                        " · ? keys\n")
                'shadow)
@@ -851,7 +998,9 @@ SCOPE goes to the Complete section, folded."
              "Deliveries")
            (length deliveries)
            (and me/spec-cockpit--sprint-end "s: all"))
-          (mapc #'me/spec-cockpit--insert-delivery deliveries)
+          (dolist (delivery deliveries)
+            (me/spec-cockpit--insert-delivery
+             delivery (me/spec-cockpit--change-target (plist-get delivery :change) all-features)))
           (unless deliveries ;. an empty window keeps its heading, so s still shows how to leave it
             (insert (me/spec-cockpit--face "    nothing due in this window\n" 'shadow))))
         (insert "\n"))
@@ -904,13 +1053,15 @@ SCOPE goes to the Complete section, folded."
   "Return what the cockpit shows that can change behind its back.
 The name and state of every agent session; the step, last tool call and
 minutes of every run (so a run redraws at most once a minute when idle,
-and on each new call, seen within `me/spec-runs-interval' seconds); and
+and on each new call, seen within `me/spec-runs-interval' seconds); the
+count of merge request reads that ended; and
 the modification time of every tasks.md of an active change and every
 goal.md, decisions.md, state file and autopilot report of a feature.
 Reading it takes a few milliseconds; drawing the cockpit takes about 140."
   (let ((store (me/spec--store))
         (minutes (lambda (time) (and time (floor (float-time (time-since time)) 60)))))
-    (list (mapcar (lambda (agent) (cons (plist-get agent :name) (plist-get agent :state)))
+    (list me/spec-cockpit--mr-tick
+          (mapcar (lambda (agent) (cons (plist-get agent :name) (plist-get agent :state)))
                   (me/spec-agents))
           (mapcar (lambda (run)
                     (list (plist-get run :pid) (plist-get run :model) (plist-get run :effort)
@@ -941,11 +1092,14 @@ line kept is the one point is on there."
 
 (defun me/spec-cockpit-refresh ()
   "Read the OpenSpec store again and redraw the cockpit.
+Called with g, the merge requests are read again too.
 Folded sections stay folded and point stays on its line number.  Outside
 the cockpit buffer signal a `user-error' and leave the buffer alone."
   (interactive)
   (unless (derived-mode-p 'me/spec-cockpit-mode)
     (user-error "Not in the OpenSpec cockpit"))
+  (when (called-interactively-p 'interactive) ;. g reads every merge request again, in the background
+    (maphash (lambda (_target entry) (setcar entry 0)) me/spec-cockpit--mrs))
   (setq me/spec-cockpit--signature (me/spec-cockpit--signature))
   (let ((inhibit-read-only t)
         (line (line-number-at-pos)))
@@ -1048,6 +1202,9 @@ it instead.  Elsewhere signal a `user-error'."
     (define-key map "N" #'me/spec-cockpit-notion)
     (define-key map "y" #'me/spec-cockpit-accept)
     (define-key map "p" #'me/spec-cockpit-propose-deferred)
+    (define-key map "o" #'me/spec-cockpit-open-mr)
+    (define-key map "P" #'me/spec-cockpit-push)
+    (define-key map "C" #'me/spec-cockpit-close)
     (define-key map "q" #'quit-window)
     map)
   "Keymap of `me/spec-cockpit-mode'.")
@@ -1242,6 +1399,110 @@ On a task the change is its own.  The session is read with
     (when me/spec-cockpit--marked
       (setq me/spec-cockpit--marked nil)
       (me/spec-cockpit-refresh))))
+
+;;;; Merge requests
+
+(defun me/spec-cockpit--change-target (change features)
+  "Return the (DIR . BRANCH) of CHANGE's merge request, or nil.
+The feature among FEATURES whose goal.md lists CHANGE gives its worktree
+and branch; else the worktree `w' made for CHANGE, whose branch has the
+change's name."
+  (or (plist-get (seq-find (lambda (feature) (member change (plist-get feature :changes))) features)
+                 :target)
+      (when-let* ((dir (me/spec-cockpit--worktree-dir change)))
+        (cons (directory-file-name (expand-file-name dir)) change))))
+
+(defun me/spec-cockpit--target-at-point ()
+  "Return the (DIR . BRANCH) of the entry at point, for its merge request.
+A merge request row, a feature or a change, or a line inside one."
+  (let ((section (magit-current-section)))
+    (while (and section (not (memq (oref section type) '(mr feature change delivery))))
+      (setq section (oref section parent)))
+    (or (pcase (and section (oref section type))
+          ('mr (oref section value))
+          ('feature (plist-get (seq-find (lambda (feature)
+                                           (equal (plist-get feature :name) (oref section value)))
+                                         me/spec-cockpit--features)
+                               :target))
+          ((or 'change 'delivery)
+           (me/spec-cockpit--change-target (oref section value) me/spec-cockpit--features)))
+        (user-error "No branch here: a feature's goal.md names one, w makes one for a change"))))
+
+(defun me/spec-cockpit-open-mr ()
+  "Open in the browser the merge request of the entry at point."
+  (interactive)
+  (let* ((target (me/spec-cockpit--target-at-point))
+         (url (plist-get (plist-get (me/spec-cockpit--mr target) :mr) :url)))
+    (if url
+        (browse-url url)
+      (user-error "No merge request known for %s (g reads again)" (cdr target)))))
+
+(defun me/spec-cockpit--push-text (target data)
+  "Return the push request for TARGET, a (DIR . BRANCH), with merge request DATA."
+  (let ((mr (plist-get data :mr)))
+    (if (equal (plist-get mr :state) "opened")
+        (format "Faz o push dos commits novos do branch %s (worktree %s); o MR !%s já está aberto."
+                (cdr target) (abbreviate-file-name (car target)) (plist-get mr :iid))
+      (format "Faz o push do branch %s (worktree %s) e abre o MR no GitLab, com a descrição da task ligada (skill org-task)."
+              (cdr target) (abbreviate-file-name (car target))))))
+
+(defun me/spec-cockpit-push ()
+  "Type a request to push the branch at point and open its merge request.
+When the merge request is already open the request only pushes.  The
+session is read with `me/spec-agents--choose', those in the worktree
+first; nothing is submitted."
+  (interactive)
+  (let ((target (me/spec-cockpit--target-at-point)))
+    (me/spec-agents-send (me/spec-agents--choose "Push in session: " (file-name-as-directory (car target)))
+                         (me/spec-cockpit--push-text target (me/spec-cockpit--mr target)))))
+
+(defun me/spec-cockpit--close-text (change places)
+  "Return the close request of CHANGE whose Org tasks at PLACES went DONE.
+PLACES are (TITLE FILE LINE); the request archives CHANGE, then asks the
+org-task skill to update those tasks in Notion."
+  (concat (me/spec-cockpit--archive-text (list change))
+          (if places
+              (format " (depois, use a skill org-task para atualizar no Notion %s, já marcada%s DONE no org)"
+                      (mapconcat (lambda (place)
+                                   (format "a task \"%s\" (%s:%d)" (nth 0 place)
+                                           (abbreviate-file-name (nth 1 place)) (nth 2 place)))
+                                 places " e ")
+                      (if (cdr places) "s" ""))
+            "")))
+
+(defun me/spec-cockpit-close (change)
+  "Close the delivery of CHANGE: its Org tasks DONE, then archive and Notion.
+Ask first, and say so when the merge request is not known to be merged.
+Then mark the open Org tasks linked to CHANGE DONE and save their files,
+and type into a session you pick /openspec-archive-change with the
+request to update those tasks in Notion with the org-task skill; nothing
+is submitted."
+  (interactive (list (me/spec-cockpit--change-at-point)))
+  (let* ((markers (seq-filter #'me/spec-org--open-p
+                              (mapcar #'cdr (cdr (assoc change (me/spec-org-linked))))))
+         (target (me/spec-cockpit--change-target change me/spec-cockpit--features))
+         (data (and target (me/spec-cockpit--mr target)))
+         (mr (plist-get data :mr))
+         (note (cond ((or (null target) (equal (plist-get mr :state) "merged")) "")
+                     (mr (format "MR !%s is %s, not merged.  " (plist-get mr :iid) (plist-get mr :state)))
+                     (data "No MR for this branch.  ")
+                     (t "MR not read yet.  "))))
+    (unless (y-or-n-p (format "%sClose %s: %d Org task%s DONE, then archive%s? "
+                              note change (length markers) (if (= (length markers) 1) "" "s")
+                              (if markers " and Notion" "")))
+      (user-error "Nothing closed"))
+    (let ((places (mapcar (lambda (marker)
+                            (org-with-point-at marker
+                              (let ((place (list (substring-no-properties (org-get-heading t t t t))
+                                                 (buffer-file-name (buffer-base-buffer))
+                                                 (line-number-at-pos))))
+                                (org-todo "DONE")
+                                (save-buffer)
+                                place)))
+                          markers)))
+      (me/spec-cockpit-refresh) ;. before the send, which shows the session's buffer
+      (me/spec-agents-send (me/spec-agents--choose "Close in session: ")
+                           (me/spec-cockpit--close-text change places)))))
 
 ;;;; Supervisor
 

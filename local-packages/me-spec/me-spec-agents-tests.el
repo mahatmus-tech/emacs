@@ -467,6 +467,32 @@ it is what `agent-shell-status' returns there."
               (should (equal (oref (magit-current-section) value) "f2")))))
       (delete-directory me/spec-store t))))
 
+(ert-deftest me-spec-agents-model ()
+  "An agent-shell session's model and effort come from its session file."
+  (let* ((home (make-temp-file "me-spec-home" t))
+         (process-environment (cons (concat "HOME=" home) process-environment))
+         (config (expand-file-name "config" home))
+         (me/spec-agents-config-dirs (list config))
+         (dir (me/spec-agents--sessions-dir "/w/"))
+         (buffer (generate-new-buffer "agent")))
+    (unwind-protect
+        (progn
+          (make-directory (expand-file-name "sessions" config) t)
+          (make-directory dir t)
+          (with-temp-file (expand-file-name "sessions/4242.json" config)
+            (insert "{\"pid\":4242,\"sessionId\":\"abc\",\"cwd\":\"/w\"}"))
+          (with-temp-file (expand-file-name "abc.jsonl" dir)
+            (insert "{\"type\":\"assistant\",\"effort\":\"high\",\"message\":{\"model\":\"claude-opus-5-5\",\"content\":[]}}\n"))
+          (cl-letf (((symbol-function 'agent-shell--state)
+                     (lambda () (list (cons :session (list (cons :id "abc")))))))
+            (should (equal (me/spec-agents-model buffer) "opus 5.5 · high")))
+          (cl-letf (((symbol-function 'agent-shell--state) (lambda () nil)))
+            (should-not (me/spec-agents-model buffer))) ;. no id and no process: nothing to show
+          (should (me/spec-agents--descends-p (emacs-pid) (emacs-pid)))
+          (should (me/spec-agents--descends-p (emacs-pid) (alist-get 'ppid (process-attributes (emacs-pid))))))
+      (kill-buffer buffer)
+      (delete-directory home t))))
+
 (ert-deftest me-spec-agents-embark-target ()
   "An ID at point is an Embark target; in code only Qn and Dn are."
   (with-temp-buffer
