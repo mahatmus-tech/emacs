@@ -784,7 +784,12 @@ linked Org tasks with their dates."
       (me/spec-cockpit--insert-mr target)
       (dolist (task (plist-get delivery :tasks))
         (magit-insert-section (orgtask (plist-get task :marker))
-          (insert "      " (me/spec-cockpit--org-title (plist-get task :title))
+          (insert "      "
+                  (let ((title (me/spec-cockpit--org-title (plist-get task :title))))
+                    (if (plist-get task :due) ; the title stops short of the date column
+                        (truncate-string-to-width title (- (me/spec-cockpit--bar-column) 8)
+                                                  nil nil "…")
+                      title))
                   (if-let* ((d (plist-get task :due)))
                       (concat (me/spec-cockpit--align (me/spec-cockpit--bar-column))
                               (me/spec-cockpit--face (format-time-string "%m-%d" d) 'shadow))

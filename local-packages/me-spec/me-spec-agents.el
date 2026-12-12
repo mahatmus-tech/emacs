@@ -217,30 +217,63 @@ or a digit turned into a hyphen."
             depth (1+ depth)))
     (eql pid root)))
 
+(defvar claude-code-ide-mcp--sessions)
+(declare-function claude-code-ide-mcp-session-buffer "claude-code-ide-mcp-server" (session))
+(declare-function claude-code-ide-mcp-session-port "claude-code-ide-mcp-server" (session))
+
+(defun me/spec-agents--ide-port (buffer)
+  "Return the MCP port of the claude-code-ide session in BUFFER, or nil."
+  (when (boundp 'claude-code-ide-mcp--sessions)
+    (catch 'found
+      (maphash (lambda (_id session)
+                 (when (eq (claude-code-ide-mcp-session-buffer session) buffer)
+                   (throw 'found (claude-code-ide-mcp-session-port session))))
+               claude-code-ide-mcp--sessions)
+      nil)))
+
+(defun me/spec-agents--port-p (pid port)
+  "Non-nil when process PID is an interactive Claude on MCP PORT.
+claude-code-ide exports CLAUDE_CODE_SSE_PORT to the CLI it starts; the
+headless sessions started from it inherit the variable but also set
+CLAUDE_UNATTENDED, so they do not count."
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (insert "\0")
+    (and (ignore-errors
+           (insert-file-contents-literally (format "/proc/%d/environ" pid))
+           t)
+         (progn (goto-char (point-min)) t) ;. the variable may be the first one, right after the added NUL
+         (search-forward (format "\0CLAUDE_CODE_SSE_PORT=%d\0" port) nil t)
+         (progn (goto-char (point-min))
+                (not (search-forward "\0CLAUDE_UNATTENDED=" nil t))))))
+
 (defun me/spec-agents--session-file (buffer)
   "Return the session file of the Claude session in agent BUFFER, or nil.
 Claude Code writes sessions/PID.json under its config directory while a
 session runs, with the session id and directory.  An agent-shell buffer
 knows its session id; for a claude-code-ide terminal the session is the
-one whose process runs under the buffer's process.  Without a match an
-agent-shell session's file is looked for under the buffer's directory."
+one whose process runs under the buffer's process or, when the terminal
+has no process id (ghostel), the one on its MCP port.  Without a match
+an agent-shell session's file is looked for under the buffer's
+directory."
   (let* ((id (with-current-buffer buffer
                (ignore-errors (map-elt (map-elt (agent-shell--state) :session) :id))))
          (root (and (not id) (get-buffer-process buffer)
                     (process-id (get-buffer-process buffer))))
+         (port (and (not (or id root)) (me/spec-agents--ide-port buffer)))
          (cwd (seq-some
                (lambda (file)
                  (let-alist (ignore-errors (with-temp-buffer
                                              (insert-file-contents file)
                                              (json-parse-buffer :object-type 'alist)))
                    (when (and .sessionId .cwd
-                              (if id
-                                  (equal .sessionId id)
-                                (me/spec-agents--descends-p
-                                 (string-to-number (file-name-base file)) root)))
+                              (let ((pid (string-to-number (file-name-base file))))
+                                (cond (id (equal .sessionId id))
+                                      (root (me/spec-agents--descends-p pid root))
+                                      (t (me/spec-agents--port-p pid port)))))
                      (setq id .sessionId)
                      .cwd)))
-               (and (or id root)
+               (and (or id root port)
                     (mapcan (lambda (dir)
                               (let ((sessions (expand-file-name "sessions" dir)))
                                 (and (file-directory-p sessions)
@@ -491,10 +524,19 @@ pattern, the skill, the description or the URL."
 :model and :effort are those of its last answer and :advisor the model
 it consults; :tool is its last tool call, from
 `me/spec-runs--tool-text', and :time when that call was made.  Only the
-last 256 KB of FILE are read."
+last 256 KB of FILE are read, or the last 4 MB when those hold no
+answer: screenshots a turn read can fill 256 KB."
+  (let ((size (file-attribute-size (file-attributes file))))
+    (seq-some (lambda (window)
+                (let ((result (me/spec-runs--last-window file size window)))
+                  (and (plist-member result :model) result)))
+              (if (> size 262144) '(262144 4194304) '(262144)))))
+
+(defun me/spec-runs--last-window (file size window)
+  "Return what the last WINDOW bytes of FILE, SIZE bytes long, show.
+A plist as from `me/spec-runs--last-1'."
   (with-temp-buffer
-    (let ((size (file-attribute-size (file-attributes file))))
-      (insert-file-contents file nil (max 0 (- size 262144)) size))
+    (insert-file-contents file nil (max 0 (- size window)) size)
     (goto-char (point-max))
     (let (result)
       (while (and (not (plist-get result :tool)) (zerop (forward-line -1)))

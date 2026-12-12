@@ -274,6 +274,26 @@ fb has the state phase=stop with reason cap.  Each change has one open task."
         (with-current-buffer buffer (set-buffer-modified-p nil))
         (kill-buffer buffer)))))
 
+(ert-deftest me-spec-cockpit-delivery-long-title ()
+  "A long task title with a date stops before the date column."
+  (me-spec-cockpit-tests--with-store store
+    (cl-letf (((symbol-function 'me/spec-agents) (lambda () nil))
+              ((symbol-function 'me/spec-org-linked) (lambda () nil))
+              ((symbol-function 'me/spec-org-deliveries)
+               (lambda () (list (list :change "ca" :progress '(0 . 1) :due (encode-time '(0 0 0 14 12 2026))
+                                      :tasks (list (list :title (concat "INBOX " (make-string 200 ?x))
+                                                         :due (encode-time '(0 0 0 14 12 2026)))))))))
+      (with-temp-buffer
+        (me/spec-cockpit-mode)
+        (setq me/spec-cockpit--scope (list :matched nil))
+        (let ((inhibit-read-only t))
+          (me/spec-cockpit--insert store (list :matched nil) nil))
+        (goto-char (point-min))
+        (re-search-forward "^      INBOX x")
+        (let ((line (buffer-substring (line-beginning-position) (line-end-position))))
+          (should (string-match-p "x… 12-14\\'" line))
+          (should (<= (string-width (car (split-string line "… "))) (- (me/spec-cockpit--bar-column) 3))))))))
+
 (ert-deftest me-spec-cockpit-finished-and-supervisor ()
   "A feature whose goal was met moves to Finished; r, h work on its lines."
   (me-spec-cockpit-tests--with-store store

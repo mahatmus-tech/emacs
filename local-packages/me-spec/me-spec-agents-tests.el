@@ -402,6 +402,20 @@ it is what `agent-shell-status' returns there."
     (should (equal (me/spec-runs--model "sonnet") "sonnet"))
     (should (equal (me/spec-runs--tool-text "Bash" '((command . "make\n  check"))) "Bash make check"))))
 
+(ert-deftest me-spec-runs-last-past-images ()
+  "An answer before 256 KB of tool results, such as screenshots, still gives the model."
+  (let ((file (make-temp-file "me-spec-run" nil ".jsonl")))
+    (unwind-protect
+        (progn
+          (with-temp-file file
+            (insert "{\"type\":\"assistant\",\"effort\":\"xhigh\",\"message\":{\"model\":\"claude-opus-5-5\","
+                    "\"content\":[{\"type\":\"tool_use\",\"name\":\"Read\",\"input\":{\"file_path\":\"/t/a.png\"}}]}}\n"
+                    "{\"type\":\"user\",\"message\":{\"content\":\"" (make-string 300000 ?A) "\"}}\n"))
+          (let ((last (me/spec-runs--last-1 file)))
+            (should (equal (plist-get last :model) "claude-opus-5-5"))
+            (should (equal (plist-get last :tool) "Read a.png"))))
+      (delete-file file))))
+
 (ert-deftest me-spec-runs-transcript ()
   "A step finds its session file by its slash command's arguments, written since it started."
   (let* ((home (make-temp-file "me-spec-home" t))
@@ -490,6 +504,51 @@ it is what `agent-shell-status' returns there."
             (should-not (me/spec-agents-model buffer))) ;. no id and no process: nothing to show
           (should (me/spec-agents--descends-p (emacs-pid) (emacs-pid)))
           (should (me/spec-agents--descends-p (emacs-pid) (alist-get 'ppid (process-attributes (emacs-pid))))))
+      (kill-buffer buffer)
+      (delete-directory home t))))
+
+(ert-deftest me-spec-agents-model-terminal-port ()
+  "A terminal without a process id finds its session by its MCP port, not a headless child's."
+  (let* ((home (make-temp-file "me-spec-home" t))
+         (process-environment (cons (concat "HOME=" home) process-environment))
+         (config (expand-file-name "config" home))
+         (me/spec-agents-config-dirs (list config))
+         (dir (me/spec-agents--sessions-dir "/w/"))
+         (buffer (generate-new-buffer "claude: w"))
+         (start (lambda (&rest env)
+                  (let ((process-environment (append env process-environment))
+                        (default-directory "/")) ;. HOME is the temporary one: ~ no longer resolves
+                    (let ((process (make-process :name "me-spec-sleep" :command '("sleep" "30") :noquery t))
+                          (tries 0))
+                      (while (and (< tries 200) ;. until the child has exec'd: before that it shows Emacs's own environment
+                                  (not (string-match-p "sleep" (with-temp-buffer
+                                                                  (ignore-errors
+                                                                    (insert-file-contents-literally
+                                                                     (format "/proc/%d/cmdline" (process-id process))))
+                                                                  (buffer-string)))))
+                        (setq tries (1+ tries))
+                        (sleep-for 0.01))
+                      process))))
+         (interactive (funcall start "CLAUDE_CODE_SSE_PORT=43474"))
+         (headless (funcall start "CLAUDE_CODE_SSE_PORT=43474" "CLAUDE_UNATTENDED=1")))
+    (unwind-protect
+        (progn
+          (should (me/spec-agents--port-p (process-id interactive) 43474))
+          (should-not (me/spec-agents--port-p (process-id interactive) 43475))
+          (should-not (me/spec-agents--port-p (process-id headless) 43474))
+          (make-directory (expand-file-name "sessions" config) t)
+          (make-directory dir t)
+          (with-temp-file (expand-file-name (format "sessions/%d.json" (process-id headless)) config)
+            (insert "{\"sessionId\":\"child\",\"cwd\":\"/w\"}"))
+          (with-temp-file (expand-file-name (format "sessions/%d.json" (process-id interactive)) config)
+            (insert "{\"sessionId\":\"main\",\"cwd\":\"/w\"}"))
+          (with-temp-file (expand-file-name "main.jsonl" dir)
+            (insert "{\"type\":\"assistant\",\"effort\":\"medium\",\"message\":{\"model\":\"claude-opus-5-5\",\"content\":[]}}\n"))
+          (cl-letf (((symbol-function 'agent-shell--state) (lambda () nil))
+                    ((symbol-function 'me/spec-agents--ide-port) (lambda (_buffer) 43474)))
+            (should (equal (me/spec-agents-model buffer) "opus 5.5 · medium"))))
+      (delete-process interactive)
+      (delete-process headless)
       (kill-buffer buffer)
       (delete-directory home t))))
 
