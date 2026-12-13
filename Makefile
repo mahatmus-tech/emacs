@@ -18,8 +18,11 @@ check-init:
 	@grep -q '^INIT OK' /tmp/init-check.log
 
 # Byte-compile (warnings are errors), checkdoc and ERT for each local package.
+# Every package and every step runs, also after a failure, so one run of the
+# CI shows all that is wrong; the exit status still says that something failed.
 check-packages:
-	@for p in $(PACKAGES); do \
-	  $(MAKE) -C local-packages/$$p test compile checkdoc LOADPATH="$(LOADPATH)" || exit 1; \
-	done
-	@rm -f local-packages/*/*.elc
+	@status=0; for p in $(PACKAGES); do \
+	  $(MAKE) -k -C local-packages/$$p test compile checkdoc LOADPATH="$(LOADPATH)" || status=1; \
+	done; \
+	rm -f local-packages/*/*.elc; \
+	exit $$status

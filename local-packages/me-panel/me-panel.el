@@ -34,6 +34,7 @@
 ;;; Code:
 
 (require 'magit-section)
+(require 'image) ;. [fix]: not loaded in an Emacs without a window system, where `image-compute-scaling-factor' was void
 (require 'imenu)
 (require 'eldoc)
 (require 'seq)
