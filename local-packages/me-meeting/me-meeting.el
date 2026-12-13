@@ -39,6 +39,7 @@
 (require 'me-task)
 
 (declare-function me/org-file "custom" (relative))
+(declare-function me/panel-mode "me-panel" (&optional arg))
 
 (defvar me/meeting-template-file "roam/resources/meeting-template.org" ;> the meeting note skeleton, relative to `me/org-directory'
   "Template of a meeting note, relative to `me/org-directory'.
@@ -312,7 +313,9 @@ argument ASK, ask for the first day of the period."
         (insert text)
         (org-mode)
         (goto-char (point-min))
-        (view-mode 1))
+        (view-mode 1)
+        (when (require 'me-panel nil t) ;. the tab line of the panels and v to the next one; optional, so the package stands alone
+          (me/panel-mode 1)))
       (pop-to-buffer (current-buffer)))))
 
 (provide 'me-meeting)

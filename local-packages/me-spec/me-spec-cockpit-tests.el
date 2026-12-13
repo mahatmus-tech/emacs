@@ -193,7 +193,9 @@ fb has the state phase=stop with reason cap.  Each change has one open task."
         (delete-other-windows)
         (set-window-buffer (split-window) (current-buffer))
         (me-spec-cockpit-tests--insert store)
-        (should (string-prefix-p "Cockpit" (buffer-string)))))))
+        (should (string-prefix-p " Cockpit" header-line-format)) ;. the totals are in the header line
+        (should (< (string-match "^Features" (buffer-string))
+                   (string-match "^Changes" (buffer-string))))))))
 
 (ert-deftest me-spec-cockpit-watch ()
   "The watch redraws a shown cockpit only when a store file changed."
@@ -627,7 +629,7 @@ fb has the state phase=stop with reason cap.  Each change has one open task."
         (let ((inhibit-read-only t))
           (me/spec-cockpit--insert store nil nil))
         (let ((text (buffer-string)))
-          (should (string-match-p "questions 1 ·" text))
+          (should (string-match-p "questions 1 ·" header-line-format)) ;. the totals count every question
           (should (string-match-p "^Features  1$" text))
           (should (string-match-p "^Idle  1  no supervisor state · 1 questions$" text)))
         (should (oref (me-spec-cockpit-tests--section 'idle nil) hidden))))))
@@ -773,6 +775,71 @@ fb has the state phase=stop with reason cap.  Each change has one open task."
               (should (equal sent (format "/openspec-archive-change ca (depois, use a skill org-task para atualizar no Notion a task \"One\" (%s:1), já marcada DONE no org)"
                                           (abbreviate-file-name org))))))
         (kill-buffer buffer)))))
+
+(ert-deftest me-spec-cockpit-keys-and-menu ()
+  "Every key of the cockpit is in its menu, and p is left to the sections."
+  (should (eq (lookup-key me/spec-cockpit-mode-map "p") 'magit-section-backward)) ;. the previous entry, as n is the next
+  (should (eq (lookup-key me/spec-cockpit-mode-map "?") 'me/spec-cockpit-menu))
+  (map-keymap-internal ;. the mode's own keys, not those of its parent
+   (lambda (_key command)
+     (unless (memq command '(me/spec-cockpit-menu quit-window)) ;. q closes the menu itself
+       (should (transient-get-suffix 'me/spec-cockpit-menu command))))
+   me/spec-cockpit-mode-map))
+
+(ert-deftest me-spec-cockpit-refresh-follows-the-entry ()
+  "After a redraw point is on the same change, though a line was added above it."
+  (me-spec-cockpit-tests--with-store store
+    (me-spec-cockpit-tests--populate store)
+    (cl-letf (((symbol-function 'me/spec-runs) (lambda () nil))
+              ((symbol-function 'me/spec-agents) (lambda () nil)))
+      (with-temp-buffer
+        (me/spec-cockpit-mode)
+        (me/spec-cockpit-refresh)
+        (goto-char (point-min))
+        (re-search-forward "^Changes")
+        (magit-section-forward)
+        (let ((change (oref (magit-current-section) value))
+              (line (line-number-at-pos)))
+          (me-spec-cockpit-tests--write store "features/aaa-new/state" "phase=stop\nround=01\n")
+          (me/spec-cockpit-refresh)
+          (should (equal (oref (magit-current-section) value) change))
+          (should (> (line-number-at-pos) line)))))))
+
+(ert-deftest me-spec-cockpit-yours-and-focus ()
+  "A change with only user tasks left has its own section; F keeps what waits."
+  (me-spec-cockpit-tests--with-store store
+    (me-spec-cockpit-tests--populate store)
+    (me-spec-cockpit-tests--write store "changes/cy/tasks.md"
+                                  "## 1. T\n\n- [x] 1.1 Done\n- [ ] 1.2 (user) Look at it\n")
+    (me-spec-cockpit-tests--write store "changes/cm/tasks.md"
+                                  "## 1. T\n\n- [ ] 1.1 Code\n- [ ] 1.2 (user) Check\n")
+    (cl-letf (((symbol-function 'me/spec-agents) (lambda () nil))
+              ((symbol-function 'me/spec-runs) (lambda () nil))
+              ((symbol-function 'me/spec-org-deliveries) (lambda () nil))
+              ((symbol-function 'me/spec-org-linked) (lambda () nil)))
+      (with-temp-buffer
+        (me/spec-cockpit-mode)
+        (me/spec-cockpit-refresh)
+        (let ((text (buffer-string)))
+          (should (string-match-p "changes open 3 · yours 1 · " header-line-format))
+          (should-not (string-match-p "focus" header-line-format))
+          (should (string-match-p "^Changes  3$" text))
+          (should (string-match-p "^Waiting for you  1  only your tasks left$" text))
+          (should (string-match-p "^      G1    Open one$" text)))
+        (should (oref (me-spec-cockpit-tests--section 'yours nil) hidden))
+        (me/spec-cockpit-focus)
+        (let ((text (buffer-string)))
+          (should (string-match-p "focus: what waits for you" header-line-format))
+          (should (string-match-p "^Features  1" text)) ;. fa has a question; fb has nothing for the user
+          (should (string-match-p "^      Q1    Pending thing\\?$" text))
+          (should-not (string-match-p "G1    Open one" text))
+          (should (string-match-p "^Changes  1$" text))
+          (should (string-match-p "^      1\\.2   you Check$" text))
+          (should-not (string-match-p "1\\.1   Code" text))
+          (should (string-match-p "^      1\\.2   you Look at it$" text)))
+        (should-not (oref (me-spec-cockpit-tests--section 'yours nil) hidden))
+        (me/spec-cockpit-focus)
+        (should (string-match-p "^Changes  3$" (buffer-string)))))))
 
 (provide 'me-spec-cockpit-tests)
 ;;; me-spec-cockpit-tests.el ends here

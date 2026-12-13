@@ -102,5 +102,47 @@ backed by proj.org.  The history file is agenda/history.csv in the root."
   (should-not (me/dashboard--finished-p 0 0))
   (should-not (me/dashboard--finished-p 2 3)))
 
+(ert-deftest me-dashboard-keys-are-in-the-menu ()
+  "Every key of the dashboard is in the menu ? opens."
+  (map-keymap-internal ;. the mode's own keys, not those of its parent
+   (lambda (_key command)
+     (unless (memq command '(me/dashboard-menu quit-window)) ;. q closes the menu itself
+       (should (transient-get-suffix 'me/dashboard-menu command))))
+   me/dashboard-mode-map))
+
+(ert-deftest me-dashboard-area-filter ()
+  "The area filter keeps the named areas and leaves the data alone without one."
+  (let ((data '(:today "2020-01-01" :areas ((:label "Work") (:label "Home")))))
+    (with-temp-buffer
+      (should (eq (me/dashboard--visible data) data))
+      (setq me/dashboard--areas '("Home"))
+      (should (equal (plist-get (me/dashboard--visible data) :areas) '((:label "Home"))))
+      (should (equal (length (plist-get data :areas)) 2)))))
+
+(ert-deftest me-dashboard-activity ()
+  "Closed days come from the file and its archive; the heatmap has a cell per day."
+  (let* ((dir (make-temp-file "me-dashboard-activity" t))
+         (file (expand-file-name "work.org" dir)))
+    (unwind-protect
+        (progn
+          (with-temp-file file
+            (insert "* DONE a\n  CLOSED: [2020-01-07 Tue 10:00]\n* TODO b\n"
+                    "* DONE c\nCLOSED: [2020-01-07 Tue 11:00] SCHEDULED: <2020-01-01 Wed>\n"))
+          (with-temp-file (concat file "_archive")
+            (insert "* DONE old\n  CLOSED: [2019-12-30 Mon 09:00]\n"))
+          (should (equal (sort (me/dashboard--closed-days file) #'string<)
+                         '("2019-12-30" "2020-01-07" "2020-01-07")))
+          (let* ((counts (me/dashboard--activity
+                          (list (list :closed-days (me/dashboard--closed-days file)))))
+                 (heatmap (me/dashboard--heatmap-svg counts "2020-01-08" '("2020-01-06" . "2020-01-19") 2))
+                 (cells (cdr heatmap)))
+            (should (equal (gethash (me/dashboard--day-number "2020-01-07") counts) 2))
+            (should (equal (length cells) 10)) ;. Monday 2019-12-30 to Wednesday 2020-01-08
+            (should (equal (car cells) '(0 0 11 "2019-12-30: 1 closed")))
+            (should (equal (nth 8 cells) '(13 13 11 "2020-01-07: 2 closed")))
+            (should (equal (me/dashboard--sprint-counts counts '("2020-01-06" . "2020-01-19") 2)
+                           '(1 2)))))
+      (delete-directory dir t))))
+
 (provide 'me-dashboard-tests)
 ;;; me-dashboard-tests.el ends here

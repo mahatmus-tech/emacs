@@ -829,6 +829,10 @@
 (use-package org-appear ;> show the emphasis markers (*bold*, =code=) while point is inside the text; org-hide-emphasis-markers is on
   :hook (org-mode . org-appear-mode))
 
+(use-package me-panel ;> what the panels (dashboard, board, cockpit, daily) share: tab line of the panels, header line of totals, j jump, v next panel, section index for imenu
+  :straight nil ;. local package — local-packages/me-panel
+  :load-path "local-packages/me-panel") ;. no trigger: this only puts the directory on the load path; the panels require it on first use
+
 (use-package me-dashboard ;> project dashboard: milestones, risk, burn-up — buffer (C-c D), HTML block and agenda view D
   :straight nil ;. local package — local-packages/me-dashboard
   :load-path "local-packages/me-dashboard" ;. the package directory, not the file

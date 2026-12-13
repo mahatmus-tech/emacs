@@ -3,8 +3,9 @@ PKG      := me-dashboard
 # The package has two files: the dashboard and the task board (me-board.el).
 FILES    := me-dashboard.el me-board.el
 TESTS    := me-dashboard-tests.el me-board-tests.el
-# The board reads the agenda files with me-meeting, which requires me-task.
-DEPS     := -L . -L ../me-meeting -L ../me-task
+# The board reads the agenda files with me-meeting, which requires me-task;
+# every panel shares its tabs, keys and header line through me-panel.
+DEPS     := -L . -L ../me-meeting -L ../me-task -L ../me-panel
 # Extra -L flags for dependencies that are not on the default load path,
 # e.g. LOADPATH="-L ~/.emacs.d/straight/build/magit-section".
 LOADPATH ?=

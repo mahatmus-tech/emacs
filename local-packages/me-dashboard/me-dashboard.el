@@ -45,6 +45,8 @@
 (require 'org-element)
 (require 'svg)
 (require 'magit-section)
+(require 'transient)
+(require 'me-panel)
 
 (defgroup me-dashboard nil
   "Project dashboard over Org agenda files."
@@ -210,6 +212,20 @@ CLOSED14 is the project's count of tasks closed in the last 14 days."
                                    (me/dashboard--day-number (me/dashboard--today))))))
                (if (> remaining (* (/ closed14 14.0) days)) 'risk 'ok))))))
 
+(defun me/dashboard--closed-days (file) ;> the day of every CLOSED line of FILE and of its archive: what the activity heatmap counts
+  "Return the day, \"YYYY-MM-DD\", of every CLOSED line of FILE and its archive.
+The files are read from disk as text, the archive too (FILE_archive), so
+a task archived after it was closed still counts."
+  (let (days)
+    (dolist (source (list file (concat file "_archive")))
+      (when (file-exists-p source)
+        (with-temp-buffer
+          (insert-file-contents source)
+          (while (re-search-forward
+                  "^[ \t]*CLOSED: \\[\\([0-9]\\{4\\}-[0-9][0-9]-[0-9][0-9]\\)" nil t)
+            (push (match-string 1) days)))))
+    days))
+
 (defun me/dashboard--project (label file &rest props) ;> scan FILE and wrap it as a project plist labelled LABEL; nil when the file is missing
   "Return a project plist labelled LABEL for FILE.
 Return nil when FILE is missing or has nothing to show.  PROPS are extra
@@ -221,7 +237,8 @@ keys merged into the plist."
                                  (append m (list :project label :risk (me/dashboard--risk m closed14))))
                                (plist-get scan :milestones))))
       (when (or (> (plist-get scan :total) 0) milestones)
-        (append (list :label label :file file) props (plist-put (copy-sequence scan) :milestones milestones))))))
+        (append (list :label label :file file :closed-days (me/dashboard--closed-days file))
+                props (plist-put (copy-sequence scan) :milestones milestones))))))
 
 (defvar me/dashboard--rows-cache nil
   "(FILE MTIME . ROWS) of the last read of the history file.")
@@ -473,6 +490,62 @@ default to 100 and 24.  COLOR draws the line; COLORS is the palette."
 
 ;; ---- dashboard totals and cross-cutting groups: one definition for the buffer and the HTML block
 
+(defconst me/dashboard-heatmap-weeks 16 ;> weeks the activity heatmap goes back, the current one included
+  "Number of weeks, columns, of the activity heatmap.")
+
+(defun me/dashboard--activity (projects) ;> hash: absolute day number → tasks closed that day, over PROJECTS and their archives
+  "Return a hash table from absolute day number to tasks closed that day.
+It counts the :closed-days of every project plist of PROJECTS."
+  (let ((counts (make-hash-table)))
+    (dolist (project projects)
+      (dolist (day (plist-get project :closed-days))
+        (let ((number (me/dashboard--day-number day)))
+          (puthash number (1+ (gethash number counts 0)) counts))))
+    counts))
+
+(defun me/dashboard--heatmap-svg (counts today &optional sprint weeks) ;> a square per day, a column per week with Monday on top, greener with more tasks closed; the sprint's days outlined
+  "Return (SVG . CELLS), the heatmap of COUNTS up to the day TODAY.
+COUNTS is the hash table of `me/dashboard--activity'.  The grid has
+WEEKS columns (`me/dashboard-heatmap-weeks' by default), the last one
+the week of TODAY; a day of SPRINT, a (FIRST . LAST) pair of days, has
+an outline and TODAY a stronger one.  CELLS is a list of (X Y SIZE
+TEXT), the place of each day in SVG and its \"YYYY-MM-DD: N closed\"."
+  (let* ((weeks (or weeks me/dashboard-heatmap-weeks))
+         (cell 11) (step 13)
+         (last (me/dashboard--day-number today))
+         (first (- last (% (+ last 6) 7) (* 7 (1- weeks)))) ;. the Monday WEEKS - 1 weeks before this week's
+         (lo (and sprint (me/dashboard--day-number (car sprint))))
+         (hi (and sprint (me/dashboard--day-number (cdr sprint))))
+         (palette (me/dashboard--palette))
+         (color (cdr (assq 'done me/dashboard-risk-colors)))
+         (svg (svg-create (- (* weeks step) 2) (- (* 7 step) 2)))
+         cells)
+    (cl-loop for day from first to last
+             for n = (gethash day counts 0)
+             for x = (* step (/ (- day first) 7))
+             for y = (* step (% (- day first) 7))
+             do (apply #'svg-rectangle svg x y cell cell :rx 2
+                       :fill (if (> n 0) color (plist-get palette :track))
+                       :fill-opacity (cond ((= n 0) 1) ((= n 1) 0.35) ((= n 2) 0.55) ((< n 5) 0.8) (t 1))
+                       (cond ((= day last)
+                              (list :stroke (plist-get palette :fg) :stroke-width 1.5))
+                             ((and lo (<= lo day hi))
+                              (list :stroke (plist-get palette :fg) :stroke-width 1 :stroke-opacity 0.45))))
+                (push (list x y cell (format "%s: %d closed" (me/dashboard--day-string day) n)) cells))
+    (cons svg (nreverse cells))))
+
+(defun me/dashboard--sprint-counts (counts sprint &optional sprints) ;> tasks closed in each of the last SPRINTS sprints, oldest first, the current one last
+  "Return the tasks closed in each of the last SPRINTS (6) sprints.
+COUNTS is the hash table of `me/dashboard--activity' and SPRINT the
+\(FIRST . LAST) days of the current sprint.  Oldest first."
+  (let ((first (me/dashboard--day-number (car sprint)))
+        (length (1+ (- (me/dashboard--day-number (cdr sprint))
+                       (me/dashboard--day-number (car sprint))))))
+    (mapcar (lambda (back)
+              (cl-loop for day from (- first (* back length)) below (- first (* (1- back) length))
+                       sum (gethash day counts 0)))
+            (number-sequence (1- (or sprints 6)) 0 -1))))
+
 (defun me/dashboard--projects (data) ;> flat list of every project plist of DATA
   "Return all the projects of the dashboard DATA, area by area."
   (mapcan (lambda (a) (copy-sequence (plist-get a :projects))) (plist-get data :areas)))
@@ -539,10 +612,6 @@ no front claims."
 (defvar-local me/dashboard--targets nil ;> buffer-local hash: section value (string) → marker or file, read by RET
   "Where each dashboard row jumps to.")
 
-(defun me/dashboard--image (svg) ;> a one-character string showing SVG inline
-  "Return a space displaying the svg object SVG as an image."
-  (propertize " " 'display (svg-image svg :ascent 'center)))
-
 (defun me/dashboard--risk-face (risk) ;> face for a risk state
   "Return the face used for the risk state RISK."
   (pcase risk ('late 'error) ('risk 'warning) ('done 'shadow) (_ 'success)))
@@ -559,13 +628,9 @@ no front claims."
 (defconst me/dashboard-bar-column 48 ;> text column where every front/milestone bar starts — :align-to keeps it straight whatever the glyph widths
   "Column of the progress bars in the dashboard buffer.")
 
-(defun me/dashboard--align (column) ;> a space that stretches to COLUMN
-  "Return a space string displayed up to COLUMN."
-  (propertize " " 'display `(space :align-to ,column)))
-
 (defun me/dashboard--bar-image (done total color &optional height) ;> bar image, 120 px wide
   "Return the inline bar of DONE/TOTAL in COLOR, HEIGHT pixels tall."
-  (me/dashboard--image
+  (me/panel-image
    (me/dashboard--bar-svg done total 120 (or height 10) color (plist-get (me/dashboard--palette) :track))))
 
 (defun me/dashboard--line (indent title done total color &optional tail face) ;> "  title ····· [bar]  13/21  tail", bar at a fixed column
@@ -573,9 +638,9 @@ no front claims."
 It holds TITLE in FACE, a progress bar in COLOR at the bar column,
 DONE/TOTAL, then TAIL."
   (concat (make-string indent ?\s)
-          (propertize (truncate-string-to-width title (- me/dashboard-bar-column indent 2) nil nil "…")
+          (propertize (me/panel-fit title (- me/dashboard-bar-column indent 2))
                       'face (or face 'default) 'font-lock-face (or face 'default))
-          (me/dashboard--align me/dashboard-bar-column)
+          (me/panel-align me/dashboard-bar-column)
           (me/dashboard--bar-image done total color)
           (format " %3d/%-3d" done total)
           (if tail (concat "  " tail) "")))
@@ -601,12 +666,18 @@ It holds LABEL in FACE, a bar for DONE/TOTAL in COLOR, then STATS."
 (defun me/dashboard--milestone-line (m indent) ;> milestone row: ◆ title, bar, deadline, days left, risk
   "Return the buffer row for the milestone plist M, indented by INDENT."
   (let* ((risk (plist-get m :risk))
-         (tail (concat (me/dashboard--deadline-text m)
-                       (pcase risk ('risk " · AT RISK") ('late " · LATE") ('done " · done") (_ "")))))
+         (face (me/dashboard--risk-face risk))
+         (tail (concat (propertize (concat (me/dashboard--deadline-text m)
+                                           (pcase risk ((or 'risk 'late) " · ") ('done " · done") (_ "")))
+                                   'face face)
+                       (pcase risk ;. the two states that ask for you are badges
+                         ('risk (me/panel-badge "AT RISK" face))
+                         ('late (me/panel-badge "LATE" face))
+                         (_ "")))))
     (me/dashboard--line indent (concat "◆ " (plist-get m :title))
                         (plist-get m :done) (plist-get m :total)
                         (me/dashboard--risk-color risk)
-                        (propertize tail 'face (me/dashboard--risk-face risk)))))
+                        tail)))
 
 (defun me/dashboard--insert-project (project) ;> project section: signals, next action, fronts with their milestones
   "Insert the section of PROJECT."
@@ -647,43 +718,90 @@ It holds LABEL in FACE, a bar for DONE/TOTAL in COLOR, then STATS."
 							     nil)
 						  (insert (me/dashboard--milestone-line m 4) "\n")))
 			  (when-let* ((series (me/dashboard--sparkline-svg (me/dashboard--history label))))
-			    (insert "    " (propertize "burn-up " 'face 'shadow) (me/dashboard--image series) "\n")))))
+			    (insert "    " (propertize "burn-up " 'face 'shadow) (me/panel-image series) "\n")))))
 
-(defun me/dashboard--insert-header (data) ;> totals line and sprint line at the top of the buffer
-  "Insert the title and totals of DATA."
+(defvar-local me/dashboard--areas nil ;> labels of the areas the buffer shows (a); nil shows all
+  "Labels of the areas this dashboard buffer shows; nil shows every area.")
+
+(defun me/dashboard--visible (data) ;> DATA cut down to the areas of the filter, so totals, timeline and tags follow it
+  "Return DATA with only the areas named in `me/dashboard--areas'.
+Without a filter return DATA itself."
+  (if me/dashboard--areas
+      (plist-put (copy-sequence data) :areas
+                 (seq-filter (lambda (area) (member (plist-get area :label) me/dashboard--areas))
+                             (plist-get data :areas)))
+    data))
+
+(defun me/dashboard--header (data) ;> title, sprint and totals in the header line: they stay in place while the buffer scrolls
+  "Show the title, the sprint and the totals of DATA in the header line."
   (let ((totals (me/dashboard--totals (me/dashboard--projects data)))
         (sprint (plist-get data :sprint)))
-    (insert (propertize "Dashboard" 'face 'bold) "  "
-            (propertize (plist-get data :today) 'face 'shadow)
-            (if sprint (format "   sprint %s → %s" (car sprint) (cdr sprint)) "")
-            "\n"
-            (propertize
-             (format "open milestones %d · at risk or late %d · closed in sprint %d · waiting %d · no next action %d\n\n"
-                     (plist-get totals :open) (plist-get totals :risk) (plist-get totals :sprint)
-                     (plist-get totals :wait) (plist-get totals :no-next))
-             'face 'shadow))))
+    (me/panel-header
+     (propertize "Dashboard" 'face 'bold) "  " (plist-get data :today)
+     (and sprint (format "   sprint %s → %s" (car sprint) (cdr sprint)))
+     (format "   open milestones %d · " (plist-get totals :open))
+     (propertize (format "at risk or late %d" (plist-get totals :risk)) ;. the count that asks for you stands out
+                 'face (and (> (plist-get totals :risk) 0) 'warning)) ;. [fix]: not `default', which `text-scale-adjust' remaps: the count would be bigger than the rest of the header
+     (format " · closed in sprint %d · waiting %d · no next action %d"
+             (plist-get totals :sprint) (plist-get totals :wait) (plist-get totals :no-next))
+     (and me/dashboard--areas ;. a filter is on: the numbers above are of these areas only
+          (concat "   " (propertize (concat "areas: " (string-join me/dashboard--areas ", "))
+                                    'face 'warning)))
+     "   " (propertize "? keys" 'face 'bold))))
 
 (defun me/dashboard--insert-timeline (data) ;> timeline image plus the undated milestones listed underneath
   "Insert the timeline section of DATA."
   (let* ((milestones (mapcan (lambda (p) (copy-sequence (plist-get p :milestones)))
                              (me/dashboard--projects data)))
-         (image (me/dashboard--timeline-svg milestones 880 (plist-get data :today) (plist-get data :sprint)))
+         (image (me/dashboard--timeline-svg milestones (min 880 (* 10 (- (me/panel-columns) 4))) ;. 10 px of an image are about one character, at any text scale: a narrow window gets a narrower timeline
+                                             (plist-get data :today) (plist-get data :sprint)))
          (undated (seq-filter (lambda (m) (and (null (plist-get m :deadline))
                                                (not (eq (plist-get m :risk) 'done))))
                               milestones)))
     (when (or image undated)
       (magit-insert-section (timeline "timeline" nil)
-			    (magit-insert-heading (propertize "Timeline" 'face 'me/dashboard-area 'font-lock-face 'me/dashboard-area))
-			    (when image (insert "  " (me/dashboard--image image) "\n"))
+			    (magit-insert-heading (propertize (concat (me/panel-icon ?\U000f066c) "Timeline") ;. nf-md-chart_gantt
+						      'face 'me/dashboard-area 'font-lock-face 'me/dashboard-area))
+			    (when image (insert "  " (me/panel-image image) "\n"))
 			    (dolist (m undated)
 			      (insert (propertize "  no deadline: " 'face 'shadow) (plist-get m :title) "\n"))
 			    (insert "\n")))))
+
+(defun me/dashboard--heatmap-image (svg cells) ;> the heatmap as an image whose squares answer the mouse: a tooltip with the day and its count
+  "Return a space displaying SVG, with a tooltip for each of CELLS.
+CELLS is the list `me/dashboard--heatmap-svg' returns with SVG."
+  (me/panel-image svg (mapcar (pcase-lambda (`(,x ,y ,size ,text))
+                                `((rect . ((,x . ,y) . (,(+ x size) . ,(+ y size))))
+                                  ,text (help-echo ,text)))
+                              cells)))
+
+(defun me/dashboard--insert-activity (data) ;> heatmap of the tasks closed per day, and the count of each of the last sprints
+  "Insert the activity section of DATA: the heatmap and the sprint counts."
+  (let* ((counts (me/dashboard--activity (me/dashboard--projects data)))
+         (sprint (plist-get data :sprint)))
+    (when (> (hash-table-count counts) 0)
+      (pcase-let ((`(,svg . ,cells) (me/dashboard--heatmap-svg counts (plist-get data :today) sprint)))
+        (magit-insert-section (activity "activity" nil)
+          (magit-insert-heading
+            (propertize (concat (me/panel-icon ?\U000f00ef) "Activity") ;. nf-md-calendar_check
+                        'face 'me/dashboard-area 'font-lock-face 'me/dashboard-area)
+            (propertize (format "  tasks closed per day, %d weeks" me/dashboard-heatmap-weeks)
+                        'face 'shadow))
+          (insert "  " (me/dashboard--heatmap-image svg cells) "\n")
+          (when sprint
+            (let ((closed (me/dashboard--sprint-counts counts sprint)))
+              (insert (propertize "  closed per sprint  " 'face 'shadow)
+                      (mapconcat #'number-to-string (butlast closed) " · ")
+                      (propertize " · now " 'face 'shadow)
+                      (propertize (number-to-string (car (last closed))) 'face 'bold)
+                      "\n")))
+          (insert "\n"))))))
 
 (defun me/dashboard--insert-crosscutting (data) ;> one section per cross-cutting tag listing its active tasks
   "Insert the cross-cutting tag sections of DATA."
   (dolist (group (me/dashboard--crosscutting data))
     (magit-insert-section (tag (format "tag|%s" (car group)) nil)
-			  (magit-insert-heading (propertize (format "#%s" (car group)) 'face 'bold)
+			  (magit-insert-heading (propertize (concat (me/panel-icon ?\U000f04fc) (format "#%s" (car group))) 'face 'bold) ;. nf-md-tag_outline
 						(propertize (format "  %d tasks" (length (cdr group))) 'face 'shadow))
 			  (dolist (task (cdr group))
 			    (magit-insert-section (task (me/dashboard--target (format "task|%s|%s" (car group) (plist-get task :title))
@@ -697,12 +815,13 @@ It holds LABEL in FACE, a bar for DONE/TOTAL in COLOR, then STATS."
   (interactive)
   (let* ((inhibit-read-only t)
          (ident (and (magit-current-section) (magit-section-ident (magit-current-section))))
-         (data (or data (me/dashboard-data))))
+         (data (me/dashboard--visible (or data (me/dashboard-data))))) ;. the daily snapshot was taken before, over every area
     (clrhash me/dashboard--targets)
     (erase-buffer)
     (magit-insert-section (dashboard nil nil)
-			  (me/dashboard--insert-header data)
+			  (me/dashboard--header data)
 			  (me/dashboard--insert-timeline data)
+			  (me/dashboard--insert-activity data)
 			  (dolist (area (plist-get data :areas))
 			    (let ((projects (plist-get area :projects)))
 			      (magit-insert-section (area (format "area|%s" (plist-get area :label)) nil)
@@ -728,6 +847,18 @@ It holds LABEL in FACE, a bar for DONE/TOTAL in COLOR, then STATS."
     (when-let* ((section (and ident (magit-get-section ident))))
       (goto-char (oref section start)))))
 
+(defun me/dashboard-filter-area () ;> a: show only some areas (hide Home before sharing the screen), as the checkboxes of the HTML page do
+  "Ask for the areas to show, separated by commas; an empty answer shows all.
+The totals, the timeline and the tag sections follow the areas shown."
+  (interactive)
+  (let ((data (me/dashboard-data)))
+    (setq me/dashboard--areas
+          (completing-read-multiple
+           "Areas (empty = all): "
+           (mapcar (lambda (area) (plist-get area :label)) (plist-get data :areas))
+           nil t))
+    (me/dashboard-refresh data)))
+
 (defun me/dashboard-visit () ;> RET: open the org heading (or file) behind the row in the other window
   "Show the org heading of the dashboard row at point in another window."
   (interactive)
@@ -742,14 +873,39 @@ It holds LABEL in FACE, a bar for DONE/TOTAL in COLOR, then STATS."
           ((stringp target) (find-file-other-window target))
           (t (user-error "Nothing to visit here")))))
 
+(transient-define-prefix me/dashboard-menu () ;> ? in the dashboard: its keys in a menu
+  "Show the keys of the dashboard."
+  [["Dashboard"
+    ("RET" "open the heading" me/dashboard-visit)
+    ("g" "refresh" me/dashboard-refresh)
+    ("a" "areas to show" me/dashboard-filter-area)
+    ("e" "export to HTML" me/dashboard-export)
+    ("b" "task board" me/board)]
+   ["Panel"
+    ("j" "jump to a section" me/panel-jump)
+    ("v" "next panel" me/panel-next)
+    ("n" "next entry" magit-section-forward)
+    ("p" "previous entry" magit-section-backward)
+    ("^" "parent" magit-section-up)
+    ("TAB" "fold" magit-section-toggle)
+    ("<backtab>" "fold all" magit-section-cycle-global)]]) ;. no q row: in a menu q closes the menu, as in Magit
+
 (define-derived-mode me/dashboard-mode magit-section-mode "Dashboard" ;> read-only panel of projects, milestones and risk
-  "Major mode of the `*Dashboard*' buffer."
-  (setq-local me/dashboard--targets (make-hash-table :test 'equal)))
+  "Major mode of the `*Dashboard*' buffer.
+? shows the keys in a menu (`me/dashboard-menu'); the totals stay in the
+header line.  a shows only some areas (`me/dashboard-filter-area').
+n and p go to the next and the previous entry, j to an area and v to
+the next panel (`me/panel-mode')."
+  (setq-local me/dashboard--targets (make-hash-table :test 'equal)
+              me/panel-redraw-function #'me/dashboard-refresh) ;. the bars and the columns follow the font: draw again when the text scale changes
+  (me/panel-mode 1))
 
 (keymap-set me/dashboard-mode-map "g" #'me/dashboard-refresh)
 (keymap-set me/dashboard-mode-map "RET" #'me/dashboard-visit)
 (keymap-set me/dashboard-mode-map "e" #'me/dashboard-export)
+(keymap-set me/dashboard-mode-map "a" #'me/dashboard-filter-area)
 (keymap-set me/dashboard-mode-map "q" #'quit-window)
+(keymap-set me/dashboard-mode-map "?" #'me/dashboard-menu)
 (autoload 'me/board "me-board" nil t) ;> the task board lives in me-board.el of this package
 (keymap-set me/dashboard-mode-map "b" #'me/board) ;. D in the board comes back here
 

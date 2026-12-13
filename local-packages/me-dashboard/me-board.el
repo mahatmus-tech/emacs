@@ -42,6 +42,8 @@
 (require 'xml)
 (require 'subr-x)
 (require 'magit-section)
+(require 'transient)
+(require 'me-panel)
 (require 'me-dashboard)
 (require 'me-meeting)
 
@@ -452,26 +454,52 @@ Set `font-lock-face' too: font-lock refontifies a section buffer from it."
                      org-todo-keywords)))
     (org-get-todo-face state)))
 
+(defvar me/board-state-icons ;> Nerd Font character of a lane, by its TODO keyword; a keyword not listed has none
+  '(("INBOX" . ?\U000f0687) ;. nf-md-inbox
+    ("TODO" . ?\U000f0130) ;. nf-md-checkbox_blank_circle_outline
+    ("NEXT" . ?\U000f0ce0) ;. nf-md-arrow_right_circle_outline
+    ("WAIT" . ?\U000f051f) ;. nf-md-timer_sand
+    ("DONE" . ?\U000f05e1) ;. nf-md-check_circle_outline
+    ("CANCELED" . ?\U000f015a)) ;. nf-md-close_circle_outline
+  "Icon of each lane of the board: an alist of (KEYWORD . CHARACTER).")
+
+(defun me/board--marks (card)
+  "Return the icons of what CARD has: a merge request, a ticket, a task file.
+Each has its value as tooltip.  Empty where icons cannot be drawn."
+  (mapconcat (lambda (mark)
+               (if-let* ((value (plist-get card (car mark)))
+                         (icon (me/panel-icon (cdr mark) 'shadow))
+                         ((not (string-empty-p icon))))
+                   (propertize icon 'help-echo value)
+                 ""))
+             '((:mr . ?\U000f062d) ;. nf-md-source_merge
+               (:url . ?\U000f0339) ;. nf-md-link_variant
+               (:task-file . ?\U000f09ee)) ;. nf-md-file_document_outline
+             ""))
+
 (defun me/board--line (card width)
   "Return the buffer line of CARD for a window WIDTH columns wide.
-Columns: the team's ID, the title, the day, the tags.  The property
-`me-board-card' of the line holds the card."
+Columns: the team's ID, the title, the day, the tags, then an icon for
+its merge request, its ticket and its task file (`me/board--marks').
+The property `me-board-card' of the line holds the card."
   (let* ((day (me/board--when card))
          (column (max 40 (- width 38))))
     (propertize
      (concat "    "
              (me/board--face (format "%-9s" (or (plist-get card :ref) "·")) 'font-lock-constant-face)
-             (me/board--face (truncate-string-to-width (me/board--title card) (- column 15) nil nil "…")
+             (me/board--face (me/panel-fit (me/board--title card) (- column 15))
                              (if (plist-get card :done) 'shadow 'default))
-             (me/dashboard--align column)
+             (me/panel-align column)
              (if day (me/board--face (car day) (if (cdr day) 'error 'shadow)) "")
-             (me/dashboard--align (+ column 20))
+             (me/panel-align (+ column 20))
              (me/board--face (string-join (me/board--local-tags card) " ") 'font-lock-comment-face)
+             (let ((marks (me/board--marks card)))
+               (if (string-empty-p marks) "" (concat "  " marks)))
              "\n")
      'me-board-card card)))
 
 (defun me/board--filters-text (filters)
-  "Return the header line that names the active FILTERS."
+  "Return the text of the header line that names the active FILTERS."
   (let ((active (seq-filter #'cdr
                             `(("sprint" . ,(pcase (plist-get filters :sprint)
                                              ('nil nil) (0 "atual") (-1 "anterior")
@@ -491,27 +519,24 @@ Columns: the team's ID, the title, the day, the tags.  The property
 One section per keyword; inside it, one section per project."
   (let* ((shown (seq-filter (lambda (card) (me/board--match-p card filters)) cards))
          (sprint (me/board--sprint-range (or (plist-get filters :sprint) 0))))
+    (me/panel-header ;. stays in place while the board scrolls
+     (propertize "Board" 'face 'bold) "  " (format-time-string "%Y-%m-%d")
+     (and sprint (plist-get filters :sprint)
+          (format "   sprint %s → %s" (car sprint) (cdr sprint)))
+     (format "   %d tasks · abertas %d · fechadas %d   " (length shown)
+             (seq-count (lambda (card) (not (plist-get card :done))) shown)
+             (seq-count (lambda (card) (plist-get card :done)) shown))
+     (me/board--filters-text filters)
+     "   " (propertize "? teclas" 'face 'bold))
     (magit-insert-section (board nil nil)
-      (insert (me/board--face "Board" 'bold) "  "
-              (me/board--face (format-time-string "%Y-%m-%d") 'shadow)
-              (if (and sprint (plist-get filters :sprint))
-                  (format "   sprint %s → %s" (car sprint) (cdr sprint))
-                "")
-              "\n"
-              (me/board--face
-               (format "%d tasks · abertas %d · fechadas %d\n" (length shown)
-                       (seq-count (lambda (card) (not (plist-get card :done))) shown)
-                       (seq-count (lambda (card) (plist-get card :done)) shown))
-               'shadow)
-              (me/board--filters-text filters) "\n"
-              (me/board--face "s sprint · [ ] sprint anterior/seguinte · k estado · t tag · d período · / texto · c limpar · RET abrir · h página · e HTML · g reler\n"
-                              'shadow))
       (dolist (lane (me/board--lanes shown))
         (when (or (null (plist-get filters :state)) (equal (car lane) (plist-get filters :state)))
-          (insert "\n")
+          (unless (bobp) (insert "\n"))
           (magit-insert-section (lane (car lane) nil)
             (magit-insert-heading
-              (concat (me/board--face (car lane) (if (cdr lane) (me/board--state-face (car lane)) 'shadow))
+              (concat (me/board--face (concat (me/panel-icon (cdr (assoc (car lane) me/board-state-icons)))
+                                              (car lane))
+                                      (if (cdr lane) (me/board--state-face (car lane)) 'shadow))
                       (me/board--face (format "  %d" (length (cdr lane))) 'shadow)))
             (dolist (group (seq-group-by (lambda (card) (plist-get card :project)) (cdr lane)))
               (magit-insert-section (project (concat (car lane) "|" (car group)) nil)
@@ -524,14 +549,13 @@ One section per keyword; inside it, one section per project."
 
 (defun me/board-refresh ()
   "Read the agenda files again and redraw the board.
-Folded sections stay folded and point stays on its line."
+Folded sections stay folded and point stays on its task, or on its line
+number when a filter hid the task."
   (interactive)
-  (let ((inhibit-read-only t)
-        (line (line-number-at-pos)))
-    (erase-buffer)
-    (me/board--insert (me/board-cards) me/board--filters (window-width))
-    (goto-char (point-min))
-    (forward-line (1- line))))
+  (let ((inhibit-read-only t))
+    (me/panel-keeping-point
+      (erase-buffer)
+      (me/board--insert (me/board-cards) me/board--filters (me/panel-columns)))))
 
 (defun me/board--set (key value)
   "Set the filter KEY to VALUE (an empty string clears it) and redraw."
@@ -663,12 +687,50 @@ An empty answer leaves that side open."
     (define-key map "/" #'me/board-filter-text)
     (define-key map "c" #'me/board-filter-clear)
     (define-key map "D" #'me/dashboard)
+    (define-key map "?" #'me/board-menu)
     map)
   "Keymap of `me/board-mode'.")
 
+(defun me/board--card-p ()
+  "Return non-nil when the current line is a task."
+  (get-text-property (line-beginning-position) 'me-board-card))
+
+(transient-define-prefix me/board-menu ()
+  "Show the keys of the board; those that need a task are dimmed off one."
+  [["Filtros"
+    ("s" "sprint" me/board-filter-sprint)
+    ("[" "sprint anterior" me/board-sprint-previous)
+    ("]" "sprint seguinte" me/board-sprint-next)
+    ("k" "estado" me/board-filter-state)
+    ("t" "tag" me/board-filter-tag)
+    ("d" "período" me/board-filter-period)
+    ("/" "texto" me/board-filter-text)
+    ("c" "limpar os filtros" me/board-filter-clear)]
+   ["Task"
+    ("RET" "abrir" me/board-visit :inapt-if-not me/board--card-p)
+    ("h" "página HTML" me/board-task-html :inapt-if-not me/board--card-p)
+    ""
+    "Board"
+    ("e" "exportar o board em HTML" me/board-export)
+    ("g" "reler" me/board-refresh)
+    ("D" "dashboard" me/dashboard)]
+   ["Painel"
+    ("j" "ir a uma seção" me/panel-jump)
+    ("v" "próximo painel" me/panel-next)
+    ("n" "próxima linha" magit-section-forward)
+    ("p" "linha anterior" magit-section-backward)
+    ("^" "seção acima" magit-section-up)
+    ("TAB" "dobrar" magit-section-toggle)
+    ("<backtab>" "dobrar tudo" magit-section-cycle-global)]]) ;. no q row: in a menu q closes the menu, as in Magit
+
 (define-derived-mode me/board-mode magit-section-mode "Board"
   "Major mode of the task board buffer.
-TAB folds the section at point: a keyword or a project.")
+TAB folds the section at point: a keyword or a project.  ? shows the
+keys in a menu (`me/board-menu'); the totals and the active filters stay
+in the header line.  n and p go to the next and the previous line, j to
+a keyword and v to the next panel (`me/panel-mode')."
+  (setq-local me/panel-redraw-function #'me/board-refresh) ;. the columns follow the font: draw again when the text scale changes
+  (me/panel-mode 1))
 
 ;;;###autoload
 (defun me/board ()

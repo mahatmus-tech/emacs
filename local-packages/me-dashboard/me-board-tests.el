@@ -123,19 +123,20 @@ Bind `root'.  The second sprint starts today, so yesterday is the previous one.
     (should (derived-mode-p 'me/board-mode))
     (should buffer-read-only)
     (let ((text (buffer-string)))
-      (should (string-match-p "^Board  [0-9-]+   sprint [0-9-]+ → [0-9-]+$" text))
-      (should (string-match-p "^3 tasks · abertas 2 · fechadas 1$" text))
-      (should (string-match-p "^Filtros: sprint=atual$" text))
+      (should (string-match-p ;. the totals and the filters are in the header line
+               "\\` Board  [0-9-]+   sprint [0-9-]+ → [0-9-]+   3 tasks · abertas 2 · fechadas 1   Filtros: sprint=atual   "
+               header-line-format))
+      (should (string-prefix-p "TODO  1\n" text)) ;. the first keyword, with no blank line above it
       (should (string-match-p "^NEXT  1\n  work  1\n    ID-7     Em andamento [0-9][0-9]-[0-9][0-9] · em 3d renovacao$" text))
       (should (string-match-p "^TODO  1\n  work  1\n    ·        Sem data *$" text))
       (should (string-match-p "^WAIT  0$" text))
       (should-not (string-match-p "Arquivada ontem" text)))
     (me/board-sprint-previous)
-    (should (string-match-p "^Filtros: sprint=anterior$" (buffer-string)))
+    (should (string-match-p "   Filtros: sprint=anterior   " header-line-format))
     (should (string-match-p "^DONE  1\n  work  1\n    ·        Arquivada ontem" (buffer-string)))
     (should-error (me/board-sprint-previous) :type 'user-error)
     (me/board-sprint-next)
-    (should (string-match-p "^Filtros: sprint=atual$" (buffer-string)))
+    (should (string-match-p "   Filtros: sprint=atual   " header-line-format))
     (should-error (me/board-sprint-next) :type 'user-error)
     (let ((labels (mapcar #'car (me/board--sprint-choices (me/board-cards)))))
       (should (equal (length labels) 3))
@@ -144,12 +145,12 @@ Bind `root'.  The second sprint starts today, so yesterday is the previous one.
       (should (equal (nth 2 labels) "todas"))
       (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) (nth 1 labels))))
         (me/board-filter-sprint))
-      (should (string-match-p "^Filtros: sprint=anterior$" (buffer-string)))
+      (should (string-match-p "   Filtros: sprint=anterior   " header-line-format))
       (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) "")))
         (me/board-filter-sprint))
-      (should (string-match-p "^Filtros: nenhum$" (buffer-string))))
+      (should (string-match-p "   Filtros: nenhum   " header-line-format)))
     (me/board-filter-clear)
-    (should (string-match-p "^Filtros: nenhum$" (buffer-string)))
+    (should (string-match-p "   Filtros: nenhum   " header-line-format))
     (should (string-match-p "^DONE  2$" (buffer-string)))
     (goto-char (point-min))
     (search-forward "Em andamento")
@@ -199,6 +200,23 @@ Bind `root'.  The second sprint starts today, so yesterday is the previous one.
       (goto-char (point-min))
       (search-forward "Sem data")
       (should-error (me/task-html) :type 'user-error))))
+
+(ert-deftest me-board-keys-and-menu ()
+  "Every key of the board is in its menu, and a filter keeps point on its task."
+  (map-keymap-internal ;. the mode's own keys, not those of its parent
+   (lambda (_key command)
+     (unless (memq command '(me/board-menu quit-window)) ;. q closes the menu itself
+       (should (transient-get-suffix 'me/board-menu command))))
+   me/board-mode-map)
+  (me-board-tests--with-root
+    (me/board)
+    (set-buffer "*Board*")
+    (goto-char (point-min))
+    (search-forward "Em andamento")
+    (beginning-of-line)
+    (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) "NEXT")))
+      (me/board-filter-state)) ;. the TODO lane above it goes away
+    (should (looking-at-p "    ID-7     Em andamento"))))
 
 (provide 'me-board-tests)
 ;;; me-board-tests.el ends here
