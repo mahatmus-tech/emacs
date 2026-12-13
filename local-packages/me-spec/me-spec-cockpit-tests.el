@@ -357,7 +357,7 @@ fb has the state phase=stop with reason cap.  Each change has one open task."
           (me/spec-cockpit-visit))
         (should (equal (plist-get item :id) "Q1"))
         (goto-char (point-min))
-        (re-search-forward "^  ca  ")
+        (re-search-forward "^  ca ") ;. one space: the bar after it is an image only where Emacs has SVG support
         (cl-letf (((symbol-function 'me/spec--show-file)
                    (lambda (_title f) (setq file f))))
           (me/spec-cockpit-visit))

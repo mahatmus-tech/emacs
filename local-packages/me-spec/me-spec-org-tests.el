@@ -304,7 +304,7 @@
             (org-agenda-files nil))
         (me/spec-cockpit--insert store (list :matched t :changes '("ca")) nil))
       (goto-char (point-min))
-      (re-search-forward "^  ca  ")
+      (re-search-forward "^  ca ") ;. one space: the bar after it is an image only where Emacs has SVG support
       (let (created)
         (cl-letf (((symbol-function 'me/spec-org-create-task)
                    (lambda (change) (setq created change)))

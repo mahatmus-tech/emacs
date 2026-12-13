@@ -13,8 +13,10 @@ compile:
 	$(EMACS) -Q --batch -L . -L ../me-task $(LOADPATH) --eval '(setq byte-compile-error-on-warn t)' -f batch-byte-compile $(PKG).el
 	rm -f $(PKG).elc
 
+# The verb check is off, as it is by default from Emacs 31 on: it flags
+# plain sentences ("the one Org uses"), and only on the older versions.
 checkdoc:
-	@out=$$($(EMACS) -Q --batch --eval '(checkdoc-file "$(PKG).el")' 2>&1); \
+	@out=$$($(EMACS) -Q --batch --eval '(progn (setq checkdoc-verb-check-experimental-flag nil) (checkdoc-file "$(PKG).el"))' 2>&1); \
 	  echo "$$out"; \
 	  if echo "$$out" | grep -q '^$(PKG).el:[0-9]'; then exit 1; fi
 

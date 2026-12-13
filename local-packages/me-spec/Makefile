@@ -17,9 +17,11 @@ compile:
 	$(EMACS) -Q --batch -L . -L ../me-panel $(LOADPATH) --eval '(setq byte-compile-error-on-warn t)' -f batch-byte-compile $(FILES)
 	rm -f *.elc
 
+# The verb check is off, as it is by default from Emacs 31 on: it flags
+# plain sentences ("the one Org uses"), and only on the older versions.
 checkdoc:
 	@for f in $(FILES); do \
-	  out=$$($(EMACS) -Q --batch --eval "(checkdoc-file \"$$f\")" 2>&1); \
+	  out=$$($(EMACS) -Q --batch --eval "(progn (setq checkdoc-verb-check-experimental-flag nil) (checkdoc-file \"$$f\"))" 2>&1); \
 	  echo "$$out"; \
 	  if echo "$$out" | grep -q "^$$f:[0-9]"; then exit 1; fi; \
 	done

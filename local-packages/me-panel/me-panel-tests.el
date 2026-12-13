@@ -131,7 +131,11 @@
                  '(space :align-to (48 . width))))
   (with-temp-buffer
     (should (= (me/panel-columns) 120)) ;. no window
-    (cl-letf (((symbol-function 'me/panel-scale) (lambda () 2.0)))
+    (cl-letf (((symbol-function 'image-type-available-p) #'ignore))
+      (should (equal (me/panel-image (svg-create 20 10)) ""))) ;. an Emacs without SVG support, as the one of the CI
+    (cl-letf (((symbol-function 'me/panel-scale) (lambda () 2.0))
+              ((symbol-function 'image-type-available-p) #'always)
+              ((symbol-function 'svg-image) (lambda (_svg &rest props) (cons 'image props))))
       (let ((image (get-text-property
                     0 'display
                     (me/panel-image (svg-create 20 10)

@@ -265,14 +265,17 @@ It is the scale Emacs gives images on this display, times how much
   "Return a space that displays the svg object SVG, centred on its line.
 The image grows with the buffer's font (`me/panel-scale').  MAP is an
 image map of rect areas, in pixels of SVG; it is left out without a
-graphic display."
-  (require 'svg)
-  (let ((scale (me/panel-scale)))
-    (propertize
-     " " 'display
-     (apply #'svg-image svg :ascent 'center :scale scale
-            (and map (display-graphic-p) ;. [fix]: `create-image' measures an image that has a map, and signals without a window system
-                 (list :map (me/panel--scale-map map scale))))))) ;. [fix]: Emacs reads an image map in the pixels of the image as drawn, scale included
+graphic display.  In an Emacs built without SVG support return \"\":
+the panel then has its text and numbers, not its drawings."
+  (if (not (image-type-available-p 'svg)) ;. [fix]: `svg-image' signals there, and the whole panel failed to draw
+      ""
+    (require 'svg)
+    (let ((scale (me/panel-scale)))
+      (propertize
+       " " 'display
+       (apply #'svg-image svg :ascent 'center :scale scale
+              (and map (display-graphic-p) ;. [fix]: `create-image' measures an image that has a map, and signals without a window system
+                   (list :map (me/panel--scale-map map scale)))))))) ;. [fix]: Emacs reads an image map in the pixels of the image as drawn, scale included
 
 (defvar-local me/panel-redraw-function nil
   "Function that draws the panel of the current buffer again, or nil.
