@@ -245,11 +245,14 @@ scaled up.  Without a window, return 120."
         (save-excursion (window-max-chars-per-line window)) ;. it selects the window, which moves point to the window's point: a redraw in a window that is not selected would insert at the top
       120)))
 
+(defvar image-scaling-factor) ;. void in an Emacs without a window system, see `me/panel-scale'
+
 (defun me/panel-scale ()
   "Return the scale an image of the current buffer is drawn with.
 It is the scale Emacs gives images on this display, times how much
 `text-scale-adjust' grew the buffer's font."
-  (* (image-compute-scaling-factor image-scaling-factor)
+  (* (image-compute-scaling-factor
+      (if (boundp 'image-scaling-factor) image-scaling-factor 1)) ;. [fix]: from Emacs 30 on the variable belongs to the image code, which an Emacs without a window system does not have
      (/ (float (default-font-width)) (max 1 (frame-char-width)))))
 
 (declare-function svg-image "svg" (svg &rest props))
