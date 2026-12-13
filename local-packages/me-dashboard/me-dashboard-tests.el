@@ -144,5 +144,21 @@ backed by proj.org.  The history file is agenda/history.csv in the root."
                            '(1 2)))))
       (delete-directory dir t))))
 
+(ert-deftest me-dashboard-snapshot-once-a-day ()
+  "The snapshot command writes today's rows once, without the dashboard."
+  (me-dashboard-tests--with-config "* Front\n** TODO a\n** DONE b\n"
+    (let ((file (me/org-file me/dashboard-history-file))
+          (scans 0))
+      (me/dashboard-snapshot)
+      (should (file-exists-p file))
+      (let ((text (with-temp-buffer (insert-file-contents file) (buffer-string))))
+        (should (string-match-p (format "^%s,[^,\n]+,1,2,[0-9]+$" (me/dashboard--today)) text))
+        (cl-letf* ((data (symbol-function 'me/dashboard-data))
+                   ((symbol-function 'me/dashboard-data)
+                    (lambda () (setq scans (1+ scans)) (funcall data))))
+          (me/dashboard-snapshot)) ;. today is there: no scan, no new row
+        (should (= scans 0))
+        (should (equal text (with-temp-buffer (insert-file-contents file) (buffer-string))))))))
+
 (provide 'me-dashboard-tests)
 ;;; me-dashboard-tests.el ends here

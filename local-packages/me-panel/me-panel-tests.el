@@ -145,13 +145,35 @@
       (me/panel-mode 1)
       (run-hooks 'text-scale-mode-hook)
       (run-hooks 'text-scale-mode-hook) ;. two steps of the wheel, one redraw
-      (should (timerp me/panel--rescale-timer))
+      (should (timerp me/panel--redraw-timer))
       (should (= (length (seq-filter (lambda (timer)
                                        (eq (timer--function timer) #'me/panel--redraw))
                                      timer-idle-list))
                  1))
-      (timer-event-handler me/panel--rescale-timer)
+      (timer-event-handler me/panel--redraw-timer)
       (should (= drawn 1)))))
+
+(ert-deftest me-panel-redraws-when-it-no-longer-fits ()
+  "A panel is drawn again for another width or theme, not for the same width."
+  (with-temp-buffer
+    (setq me/panel-redraw-function #'ignore)
+    (save-window-excursion
+      (set-window-buffer (selected-window) (current-buffer))
+      (me/panel-header "x") ;. a drawing notes the width and the scale it was made for
+      (me/panel--refit (selected-window))
+      (should-not me/panel--redraw-timer)
+      (setq me/panel--drawn '(10 . 1.0)) ;. as if the window had been narrower
+      (me/panel--refit (selected-window))
+      (should (timerp me/panel--redraw-timer))
+      (cancel-timer me/panel--redraw-timer)
+      (setq me/panel--redraw-timer nil)
+      (me/panel--theme-changed)
+      (should (timerp me/panel--redraw-timer))
+      (cancel-timer me/panel--redraw-timer))
+    (let ((me/panel-redraw-function nil)
+          (me/panel--redraw-timer nil))
+      (me/panel--theme-changed) ;. a buffer without a redraw function is left alone
+      (should-not me/panel--redraw-timer))))
 
 (provide 'me-panel-tests)
 ;;; me-panel-tests.el ends here

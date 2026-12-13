@@ -218,5 +218,13 @@ Bind `root'.  The second sprint starts today, so yesterday is the previous one.
       (me/board-filter-state)) ;. the TODO lane above it goes away
     (should (looking-at-p "    ID-7     Em andamento"))))
 
+(ert-deftest me-board-period-reads-org-dates ()
+  "A side of the period is a date as Org reads one; empty leaves it open."
+  (should (equal (me/board--read-day "") ""))
+  (should (equal (me/board--read-day "  ") ""))
+  (should (equal (me/board--read-day "2026-12-01") "2026-12-01"))
+  (should (equal (me/board--read-day "+0d") (format-time-string "%Y-%m-%d")))
+  (should (equal (me/board--read-day "01-01") (format-time-string "%Y-01-01")))) ;. this year, also when the day is past
+
 (provide 'me-board-tests)
 ;;; me-board-tests.el ends here

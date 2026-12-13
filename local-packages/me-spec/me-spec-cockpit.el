@@ -503,9 +503,6 @@ The order inside each group is kept."
 (defvar-local me/spec-cockpit--marked nil
   "Names of the changes marked with `m' for `A'.")
 
-(defvar-local me/spec-cockpit--column nil
-  "Bar column the cockpit buffer was last drawn with.")
-
 (defvar me/spec-cockpit--draw-width nil
   "Width of the cockpit window during a redraw, measured once.")
 
@@ -995,7 +992,6 @@ features whose supervisor unit is active.  The features and changes of
 SCOPE come first and expanded, the others follow collapsed; when SCOPE
 matched nothing every entry is collapsed.  A complete change outside
 SCOPE goes to the Complete section, folded."
-  (setq me/spec-cockpit--column (me/spec-cockpit--bar-column))
   (let* ((me/spec-cockpit--draw-width (me/spec-cockpit--width))
          (features-dir (expand-file-name "features" store))
          (changes-dir (expand-file-name "changes" store))
@@ -1870,27 +1866,15 @@ autopilot works on with its task bar; each change of the last round has
 an autopilot line with its open questions, findings outside the diff and
 decisions taken without you.
 The buffer never writes to the store; t writes only the Org task file.
-It is drawn again when its window gets wider or narrower, so the bars
-keep fitting (`me/spec-cockpit--refit'), and when a session changes
-state or a store file changes (`me/spec-cockpit--watch')."
-  (setq-local me/panel-redraw-function #'me/spec-cockpit-refresh) ;. the bars and the columns follow the font: draw again when the text scale changes
+It is drawn again when its window gets wider or narrower or its font
+another size, so the rows keep fitting (`me/panel-mode'), and when a
+session changes state or a store file changes (`me/spec-cockpit--watch')."
+  (setq-local me/panel-redraw-function #'me/spec-cockpit-refresh) ;. the rows are cut and the bars scaled for one width and one font
   (me/panel-mode 1)
-  (add-hook 'window-size-change-functions #'me/spec-cockpit--refit nil t)
   (unless (timerp me/spec-cockpit--watch-timer)
     (setq me/spec-cockpit--watch-timer
           (run-at-time me/spec-cockpit-watch-interval me/spec-cockpit-watch-interval
                        #'me/spec-cockpit--watch))))
-
-(defun me/spec-cockpit--refit (window)
-  "Draw the cockpit in WINDOW again when its bar column changed.
-The redraw runs from a timer, outside the redisplay that runs this hook."
-  (run-at-time 0 nil
-               (lambda ()
-                 (when (window-live-p window)
-                   (with-selected-window window ;. so point, and the line kept, is the window's
-                     (when (and (derived-mode-p 'me/spec-cockpit-mode)
-                                (not (eql me/spec-cockpit--column (me/spec-cockpit--bar-column))))
-                       (me/spec-cockpit-refresh)))))))
 
 ;;;###autoload
 (defun me/spec-cockpit-prewarm (&optional step)

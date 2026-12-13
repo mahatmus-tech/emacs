@@ -628,12 +628,25 @@ Without a sprint filter, start from the current sprint."
                                        (seq-uniq (seq-mapcat (lambda (card) (plist-get card :tags))
                                                              (me/board-cards))))))
 
+(defun me/board--read-day (answer)
+  "Return the day, \"YYYY-MM-DD\", that ANSWER names, or \"\" when it is empty.
+ANSWER is read as Org reads a date: a whole date, 12-01, +1w, -3d.  A
+date without its year or month is of this year or month, not the next:
+a period looks back more often than ahead."
+  (if (string-blank-p answer)
+      ""
+    (let ((org-read-date-prefer-future nil))
+      (org-read-date nil nil answer))))
+
 (defun me/board-filter-period ()
   "Ask for the first and the last day of the period.
-An empty answer leaves that side open."
+Each answer is a date as Org reads one (`me/board--read-day'); an empty
+answer leaves that side open."
   (interactive)
-  (let ((from (read-string "De (YYYY-MM-DD, vazio = sem limite): " (plist-get me/board--filters :from)))
-        (to (read-string "Até (YYYY-MM-DD, vazio = sem limite): " (plist-get me/board--filters :to))))
+  (let ((from (me/board--read-day (read-string "De (data, +1w, -3d; vazio = sem limite): "
+                                          (plist-get me/board--filters :from))))
+        (to (me/board--read-day (read-string "Até (data, +1w, -3d; vazio = sem limite): "
+                                        (plist-get me/board--filters :to)))))
     (setq me/board--filters (plist-put me/board--filters :from (if (equal from "") nil from)))
     (me/board--set :to to)))
 
@@ -729,7 +742,7 @@ TAB folds the section at point: a keyword or a project.  ? shows the
 keys in a menu (`me/board-menu'); the totals and the active filters stay
 in the header line.  n and p go to the next and the previous line, j to
 a keyword and v to the next panel (`me/panel-mode')."
-  (setq-local me/panel-redraw-function #'me/board-refresh) ;. the columns follow the font: draw again when the text scale changes
+  (setq-local me/panel-redraw-function #'me/board-refresh) ;. the columns are placed for one width and one font
   (me/panel-mode 1))
 
 ;;;###autoload

@@ -838,7 +838,10 @@
   :load-path "local-packages/me-dashboard" ;. the package directory, not the file
   :commands (me/dashboard me/dashboard-export me/org-agenda-dashboard-entries
              me/org-agenda-dashboard-setup me/org-agenda-toggle-group
-             me/org-agenda-milestone-prefix org-dblock-write:me-dashboard)) ;. autoloads only: nothing loads until C-c D, the first agenda or an export
+             me/org-agenda-milestone-prefix org-dblock-write:me-dashboard
+             me/dashboard-snapshot) ;. autoloads only: nothing loads until C-c D, the first agenda, an export or the idle timer below
+  :init
+  (run-with-idle-timer 600 t #'me/dashboard-snapshot)) ;. the burn-up had a hole for each day the dashboard stayed closed; after 10 idle minutes, the first call of a day scans the agenda and writes the rows, the others only look at the history file
 
 (use-package me-task ;> task files for agenda headings: open or create one (C-c n t); template shared with the org-task Claude skill
   :straight nil ;. local package — local-packages/me-task

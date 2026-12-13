@@ -28,8 +28,8 @@
 ;;   on the row it was on;
 ;; - `me/panel-align', `me/panel-image' and `me/panel-columns', a column,
 ;;   an image and a line width that follow the buffer's font, and the
-;;   redraw of a panel when `text-scale-adjust' changes that font
-;;   (`me/panel-redraw-function').
+;;   redraw of a panel when that font, the width of its window or the
+;;   theme changes (`me/panel-redraw-function').
 
 ;;; Code:
 
@@ -225,7 +225,8 @@ An `eldoc-documentation-functions' member."
 ;; column number in a display space and the pixels of an image follow the
 ;; frame's font, not the buffer's, so a panel drawn with them comes apart
 ;; when its text grows.  The functions below follow the buffer's font, and
-;; `me/panel-mode' draws the panel again when the scale changes.
+;; `me/panel-mode' draws the panel again when the scale changes, as it
+;; does when the window gets another width or the theme other colours.
 
 (defun me/panel-align (column)
   "Return a space displayed up to COLUMN of the text area.
@@ -275,32 +276,53 @@ graphic display."
 
 (defvar-local me/panel-redraw-function nil
   "Function that draws the panel of the current buffer again, or nil.
-`me/panel-mode' calls it, in the panel's window, after the text scale of
-the buffer changed: the columns and the images depend on the font.")
+`me/panel-mode' calls it, in the panel's window, when what the drawing
+was made for changed: the text scale of the buffer, the width of its
+window, the font of the frame or the theme.")
 
-(defvar-local me/panel--rescale-timer nil
-  "Timer of the redraw that follows a change of the text scale.")
+(defvar-local me/panel--drawn nil
+  "The (COLUMNS . SCALE) the panel of the current buffer was drawn for.")
+
+(defvar-local me/panel--redraw-timer nil
+  "Timer of the redraw that `me/panel--redraw-soon' asked for.")
 
 (defun me/panel--redraw (buffer)
   "Draw the panel of BUFFER again with its `me/panel-redraw-function'."
   (when (buffer-live-p buffer)
     (if-let* ((window (get-buffer-window buffer t)))
-        (with-selected-window window (funcall me/panel-redraw-function))
+        (with-selected-window window (funcall me/panel-redraw-function)) ;. so point, and the row kept, is the window's
       (with-current-buffer buffer (funcall me/panel-redraw-function)))))
 
-(defun me/panel--rescaled ()
-  "Draw the panel again once the text scale of its buffer settles.
-A turn of the wheel changes the scale several times and a redraw reads
-the panel's files, so it waits for 0.2 s without input."
+(defun me/panel--redraw-soon (&rest _)
+  "Draw the panel of the current buffer again after 0.2 s without input.
+A turn of the wheel changes the text scale several times, a drag changes
+the width of a window many times, and a redraw reads the panel's files."
   (when me/panel-redraw-function
-    (when (timerp me/panel--rescale-timer)
-      (cancel-timer me/panel--rescale-timer))
-    (setq me/panel--rescale-timer
+    (when (timerp me/panel--redraw-timer)
+      (cancel-timer me/panel--redraw-timer))
+    (setq me/panel--redraw-timer
           (run-with-idle-timer 0.2 nil #'me/panel--redraw (current-buffer)))))
+
+(defun me/panel--refit (window)
+  "Draw the panel in WINDOW again when it no longer fits the window.
+That is when the characters that fit a line or the scale of the images
+changed since the last drawing: the window got wider or narrower, or
+the frame got another font.  For `window-size-change-functions'."
+  (with-current-buffer (window-buffer window)
+    (unless (equal me/panel--drawn (cons (me/panel-columns) (me/panel-scale)))
+      (me/panel--redraw-soon))))
+
+(defun me/panel--theme-changed (&rest _)
+  "Draw every panel again: the colours of its images come from the theme.
+For `enable-theme-functions'."
+  (dolist (buffer (buffer-list))
+    (with-current-buffer buffer
+      (me/panel--redraw-soon))))
 
 (defun me/panel-header (&rest parts)
   "Show the strings PARTS, joined, in the header line of the current buffer.
 A nil part is left out and a percent sign shows as itself."
+  (setq me/panel--drawn (cons (me/panel-columns) (me/panel-scale))) ;. every panel sets its header while it draws: the moment to note what the drawing was made for
   (setq header-line-format
         (replace-regexp-in-string "%" "%%" (apply #'concat " " (delq nil parts)) t t)))
 
@@ -317,12 +339,16 @@ The tab line has one tab per panel of `me/panel-list'; \\`v' goes to the
 next panel and \\`j' to a top-level section.  In a panel made of
 sections, imenu lists every section and the echo area shows the whole
 text of a row that is cut.  A panel that sets `me/panel-redraw-function'
-is drawn again when `text-scale-adjust' changes the size of its font."
+is drawn again when the size of its font, the width of its window or
+the theme changes."
   :lighter nil
   (if (not me/panel-mode)
       (progn (tab-line-mode -1)
-             (remove-hook 'text-scale-mode-hook #'me/panel--rescaled t))
-    (add-hook 'text-scale-mode-hook #'me/panel--rescaled nil t)
+             (remove-hook 'text-scale-mode-hook #'me/panel--redraw-soon t)
+             (remove-hook 'window-size-change-functions #'me/panel--refit t))
+    (add-hook 'text-scale-mode-hook #'me/panel--redraw-soon nil t)
+    (add-hook 'window-size-change-functions #'me/panel--refit nil t)
+    (add-hook 'enable-theme-functions #'me/panel--theme-changed) ;. global, and added once: it only reaches the buffers that have a redraw function
     (setq-local tab-line-tabs-function #'me/panel--tabs
                 tab-line-close-button-show nil
                 tab-line-new-button-show nil)

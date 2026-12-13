@@ -299,6 +299,17 @@ AREAS is the list from `me/dashboard-data'.  Do nothing while
                               (apply #'concat (nreverse lines)))
                       nil file t 'silent)))))
 
+(defun me/dashboard-snapshot () ;> today's history rows without opening the dashboard: for an idle timer, so the burn-up has no hole on a day the dashboard stayed closed
+  "Append today's history rows when the history file has none for today.
+Meant for a repeating idle timer: the agenda files are scanned once a
+day, the other calls only look at the history file.  An error is only
+logged.  See `me/dashboard--snapshot'."
+  (interactive)
+  (with-demoted-errors "Dashboard snapshot: %S"
+    (when (and me/dashboard-history-file (null me/dashboard-today)
+               (not (assoc (me/dashboard--today) (me/dashboard--history-rows))))
+      (me/dashboard--snapshot (plist-get (me/dashboard-data) :areas)))))
+
 (defun me/dashboard--history (project) ;> last 30 snapshots (one per day it was opened) of (date done total) for PROJECT, oldest first
   "Return the burn-up series of PROJECT (a label) from the snapshot file."
   (let ((label (replace-regexp-in-string "," " " project))
@@ -897,7 +908,7 @@ header line.  a shows only some areas (`me/dashboard-filter-area').
 n and p go to the next and the previous entry, j to an area and v to
 the next panel (`me/panel-mode')."
   (setq-local me/dashboard--targets (make-hash-table :test 'equal)
-              me/panel-redraw-function #'me/dashboard-refresh) ;. the bars and the columns follow the font: draw again when the text scale changes
+              me/panel-redraw-function #'me/dashboard-refresh) ;. the bars are scaled for one font and the timeline made for one width
   (me/panel-mode 1))
 
 (keymap-set me/dashboard-mode-map "g" #'me/dashboard-refresh)
@@ -917,11 +928,11 @@ the next panel (`me/panel-mode')."
   (require 'svg)
   (let ((buffer (get-buffer-create "*Dashboard*")))
     (with-current-buffer buffer
-      (unless (derived-mode-p 'me/dashboard-mode) (me/dashboard-mode))
-      (let ((data (me/dashboard-data)))
-        (me/dashboard--snapshot (plist-get data :areas)) ;. a snapshot per day: opening the dashboard is the trigger, `g' is not
-        (me/dashboard-refresh data)))
-    (pop-to-buffer-same-window buffer)))
+      (unless (derived-mode-p 'me/dashboard-mode) (me/dashboard-mode)))
+    (pop-to-buffer-same-window buffer) ;. before the drawing, which is made for the width of its window
+    (let ((data (me/dashboard-data)))
+      (me/dashboard--snapshot (plist-get data :areas)) ;. a snapshot per day: opening the dashboard is the trigger, `g' is not
+      (me/dashboard-refresh data))))
 
 (defun me/org-milestone-finished-p (milestone) ;> true when it has TODO descendants and every one is done
   "Return non-nil when the milestone plist MILESTONE is finished."
