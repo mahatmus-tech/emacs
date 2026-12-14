@@ -9,7 +9,7 @@
 ;; C-c C-o            → edit the block at point in a popup over the panel; C-c C-c returns
 ;; M-g o / M-g i      → jump to a heading or a package by name (consult-outline / imenu)
 ;; RET on a note link → describe that symbol; [fix]/[perf]/[hack]/[todo] are badges
-;; C-c w              → open a tab per repo in me/workspace-default-repos
+;; C-c w              → open a tab per repo in me/workspace-default-repos, then the agenda tab
 ;; C-c e              → open init.el (this file)
 ;;;; Conventions
 ;; ;;; Name    section (level 1, shown collapsed on open) — init-panel draws the rule and icon
@@ -1059,7 +1059,7 @@
                #'me/org-html-inline-images))
 ;;; Keybinds
 ;;;; Settings
-(keymap-global-set "C-c w"   'me/setup-workspaces) ;> open a tab for each repo in me/workspace-default-repos
+(keymap-global-set "C-c w"   'me/setup-workspaces) ;> open a tab for each repo in me/workspace-default-repos, then an "agenda" tab with the d view
 (keymap-global-set "C-c o"   'me/open-project-workspace) ;> open a new repo in an isolated tab (magit + dirvish side panel)
 (keymap-global-set "C-c t"   'me/open-terminal) ;> terminal rooted at the project
 (keymap-global-set "C-c r"   'me/claude-review-branch) ;> claude code-review current branch

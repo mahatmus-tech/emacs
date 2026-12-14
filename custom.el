@@ -7,6 +7,7 @@
 (defvar auth-sources)
 (defvar dirvish-side-auto-expand)
 (defvar font-lock-beg)
+(defvar org-agenda-window-setup) ;. let-bound in me/open-agenda-workspace: undeclared, lexical-binding would make it a local
 (defvar org-ellipsis)
 (defvar org-fold-core-style)
 (defvar org-gcal-client-id)
@@ -452,20 +453,31 @@ Return the tabspace name, or nil when REPO-DIR is not a directory."
                                        ;. buffer stays "local" forever unless the reset runs again once we're done
       name)))
 
-(defun me/setup-workspaces () ;> one tab per repo in me/workspace-default-repos
-  "Open a tabspace for each repo in `me/workspace-default-repos'."
+(defun me/open-agenda-workspace () ;> "agenda" tab: today's agenda view ("d") alone in the window
+  "Open the agenda tabspace showing the \"d\" agenda view.
+Reuse the tab when it exists and rebuild the view there."
+  (let ((new? (not (member "agenda" (tabspaces--list-tabspaces)))))
+    (tabspaces-switch-or-create-workspace "agenda")
+    (delete-other-windows)
+    (let ((org-agenda-window-setup 'current-window)) ;. default reorganize-frame would split the tab
+      (org-agenda nil "d"))
+    (when new? ;. same [fix] as me/open-repo-workspace: drop the buffer tab-new inherited
+      (tabspaces-reset-buffer-list))))
+
+(defun me/setup-workspaces () ;> one tab per repo in me/workspace-default-repos, then the agenda tab
+  "Open a tabspace for each repo in `me/workspace-default-repos'.
+Then open the agenda tab, see `me/open-agenda-workspace', and select it."
   (interactive)
   (require 'dirvish-side)
   (require 'forge)
   (require 'magit)
-  (let (first-name skipped)
+  (let (skipped)
     (dolist (repo me/workspace-default-repos)
-      (if-let* ((name (me/open-repo-workspace repo)))
-          (unless first-name (setq first-name name))
+      (unless (me/open-repo-workspace repo)
         (push repo skipped)))
     (when skipped
       (message "Workspaces: skipped missing %s" (string-join (nreverse skipped) ", ")))
-    (when first-name (tabspaces-switch-or-create-workspace first-name))))
+    (me/open-agenda-workspace))) ;. last, so the day starts on the agenda; the repo tabs sit to its left
 
 (defun me/open-project-workspace (project-dir) ;> open a new repo in an isolated tab (Magit + Dirvish side panel)
   "Open PROJECT-DIR in a new tabspace with magit and a dirvish side panel."

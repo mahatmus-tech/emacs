@@ -139,7 +139,7 @@ Each repo gets its own tab with an isolated buffer list, its own Dirvish side pa
 
 | Key   | Command                   | Does                                                               |
 |-------+---------------------------+--------------------------------------------------------------------|
-| =C-c w= | ~me/setup-workspaces~       | Opens one tab per repo listed in ~me/workspace-default-repos~        |
+| =C-c w= | ~me/setup-workspaces~       | Opens one tab per repo listed in ~me/workspace-default-repos~, then an =agenda= tab with the =d= view, and selects it |
 | =C-c o= | ~me/open-project-workspace~ | Prompts for any directory under =~/repos/= and opens it the same way |
 | =C-c t= | ~me/open-terminal~          | Opens a =ghostel= terminal named after the current project           |
 
@@ -147,7 +147,7 @@ Dirvish scopes its sessions per tab, so every tab keeps its own side panel with 
 
 In the side panel =RET= and a mouse click expand a directory in place and open a file in the main window. The panel width can be dragged with the mouse, and hovering a name that the width cuts off shows it whole. The sidebar follows the current buffer's file.
 
-Tabs survive restarts: =tabspaces-session= writes every tab's buffer list to =var/tabspaces-session.eld= on exit, and =C-c W= (~tabspaces-restore-session~) brings them back on demand, never automatically, because Emacs is also launched for one-off system files. Only buffers come back, window layouts are deliberately dropped (they fight Dirvish's side windows), each Dirvish side panel is rebuilt from its directory once startup is over, terminals (=ghostel=, Claude) are skipped rather than resurrected as empty shells, and you land on the first saved tab. =C-c w= still works on a restored tab (it just re-adds Magit + the panel).
+Tabs survive restarts: =tabspaces-session= writes every tab's buffer list to =var/tabspaces-session.eld= on exit, and =C-c W= (~tabspaces-restore-session~) brings them back on demand, never automatically, because Emacs is also launched for one-off system files. Only buffers come back, window layouts are deliberately dropped (they fight Dirvish's side windows), each Dirvish side panel is rebuilt from its directory once startup is over, terminals (=ghostel=, Claude) are skipped rather than resurrected as empty shells, and you land on the first saved tab. =C-c w= still works on a restored tab (it just re-adds Magit + the panel, and rebuilds the agenda view in the =agenda= tab).
 
 ** Clojure
 [[https://github.com/clojure-emacs/clojure-ts-mode][clojure-ts-mode]] (tree-sitter, Emacs 30) is the editing mode, =clojure-mode= stays installed as CIDER's dependency, and =major-mode-remap-alist= redirects =.clj/.cljs/.cljc/.edn= to the =-ts-= variants lazily. Grammars (=clojure=, =regex=, =markdown-inline=) are compiled into =tree-sitter/= on first use; that needs a C compiler. Cider for the REPL/jack-in workflow, Eglot (+ eglot-booster for faster JSON parsing) for LSP-backed navigation/completion, with diagnostics in the built-in Flymake (=M-g f= lists them via consult). See the =:init= block of the =cider= package in =init.el= for the full list of tuned Cider defaults (each has a =;.= comment explaining the choice).
@@ -334,7 +334,7 @@ The right end of the tab bar counts the sessions of every tab: =● N= waiting f
 
 | Key             | Command                     | Does                                                          |
 |-----------------+-----------------------------+---------------------------------------------------------------|
-| =C-c w=           | ~me/setup-workspaces~         | Open a tab per repo in ~me/workspace-default-repos~             |
+| =C-c w=           | ~me/setup-workspaces~         | Open a tab per repo in ~me/workspace-default-repos~, then the =agenda= tab |
 | =C-c W=           | ~tabspaces-restore-session~   | Reopen last session's tabs (buffers + side panels)            |
 | =C-c o=           | ~me/open-project-workspace~   | Open a new repo in an isolated tab                            |
 | =C-c t=           | ~me/open-terminal~            | Terminal for the current project; a prefix argument starts a new one |
