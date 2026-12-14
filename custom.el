@@ -3,6 +3,7 @@
 ;; This file loads before straight bootstraps, so none of these packages
 ;; exist yet; the declarations only tell the byte-compiler they will.
 (eval-when-compile (require 'cl-lib)) ;. cl-loop below must expand at compile time
+(defvar appt-timer)
 (defvar auth-sources)
 (defvar dirvish-side-auto-expand)
 (defvar font-lock-beg)
@@ -53,10 +54,12 @@
 (declare-function magit-status-setup-buffer "magit-status")
 (declare-function make-calfw-event "calfw")
 (declare-function make-calfw-source "calfw")
+(declare-function appt-activate "appt")
 (declare-function notifications-notify "notifications")
 (declare-function omarchy--lookup-theme "omarchy")
 (declare-function org-add-props "org-macs")
 (declare-function org-agenda-files "org")
+(declare-function org-agenda-to-appt "org-agenda")
 (declare-function org-archive-subtree "org-archive")
 (declare-function org-at-item-p "org-list")
 (declare-function org-capture-get "org-capture")
@@ -2343,6 +2346,31 @@ It comes from `me/org-agenda-categories' and `me/gcal-calendars'."
                  (define-key map (kbd "q") #'bury-buffer)
                  (define-key map (kbd "SPC") #'calfw-org-open-agenda-day) ;. that day's org-agenda
                  map)))
+
+(defun me/appt-refresh () ;> load today's timed agenda entries into appt; turns appt on the first time
+  "Rebuild the appointment list from today's timed agenda entries.
+Turn `appt' checking on when it is off.  The list is replaced, not
+added to, so an edited or deleted entry drops its old reminder."
+  (require 'appt)
+  (unless appt-timer
+    (let ((inhibit-message t)) (appt-activate 1))) ;. silences its "Appointment reminders enabled (no diary file found)"
+  (let ((inhibit-message t)) ;. "No event to add" on an empty day
+    (org-agenda-to-appt t)))
+
+(defun me/appt-notify (minutes _now text) ;> appt reminder as a desktop notification, not a split window
+  "Send a desktop notification for appointments due in MINUTES.
+MINUTES and TEXT are strings, or lists of strings when several
+appointments are due at once; this is `appt-disp-window-function'."
+  (ignore-errors ;. no D-Bus session: the mode line still shows the countdown
+    (require 'notifications)
+    (require 'xml) ;. xml-escape-string below; not preloaded
+    (cl-loop for min in (ensure-list minutes)
+             for msg in (ensure-list text)
+             do (notifications-notify
+                 :title (if (equal min "0") "Now" (format "In %s min" min))
+                 :body (xml-escape-string ;. markup servers read the body as markup
+                        (replace-regexp-in-string "[ \t]+:[[:alnum:]_@#%:]+:[ \t]*\\'" "" msg)) ;. org-agenda-to-appt keeps the padded tags ("…   :gcal::")
+                 :urgency (if (equal min "0") 'critical 'normal)))))
 
 ;;; Org HTML Export
 (defvar me/ox-html-themes-dir ;> where per-theme CSS/asset folders live

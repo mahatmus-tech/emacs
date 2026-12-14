@@ -119,7 +119,14 @@
     "r" #'winner-redo))
 ;;;; Performance
 (setq read-process-output-max (* 4 1024 1024)) ;> 4MB — improves LSP throughput
-(add-hook 'after-init-hook #'global-so-long-mode) ;> [fix]: files with 50k-char lines (minified, logs) freeze font-lock — so-long disables it there
+(add-hook 'after-init-hook #'global-so-long-mode) ;> [perf]: files with 50k-char lines (minified, logs) freeze font-lock — so-long disables it there
+
+(use-package gcmh ;> intelligent GC — high threshold during work, low when idle
+  :hook (after-init . gcmh-mode)
+  :custom
+  (gcmh-idle-delay 5)
+  (gcmh-high-cons-threshold (* 256 1024 1024))
+  (gcmh-low-cons-threshold  (* 16  1024 1024)))
 ;;; Stability
 ;;;; Bug Fixes
 (use-package transient ;> force straight's transient before Emacs 30 built-in (0.7.2.2 lacks transient--set-layout)
@@ -127,13 +134,6 @@
 
 (use-package compat ;> load early to prevent "void function" errors
   :demand t) ;. no :straight (:type built-in): packages need a newer compat than Emacs ships
-;;;; Performance
-(use-package gcmh ;> intelligent GC — high threshold during work, low when idle
-  :hook (after-init . gcmh-mode)
-  :custom
-  (gcmh-idle-delay 5)
-  (gcmh-high-cons-threshold (* 256 1024 1024))
-  (gcmh-low-cons-threshold  (* 16  1024 1024)))
 
 ;;; Visuals
 ;;;; Icons
@@ -958,6 +958,17 @@
   (org-gcal-fetch-file-alist ;. (calendar-id . file) from me/gcal-calendars (custom.el); token store + cache dirs are set by no-littering
    (mapcar (lambda (c) (cons (car c) (cadr c))) me/gcal-calendars))
   (org-gcal-cancelled-todo-keyword "CANCELED")) ;. our keyword has one L; the default "CANCELLED" isn't in org-todo-keywords
+
+(use-package appt ;> desktop notification before each timed agenda entry of the day (SCHEDULED/plain timestamp with a time, gcal events)
+  :straight (:type built-in)
+  :init
+  (run-with-idle-timer 60 t #'me/appt-refresh) ;. first idle minute loads it; each later idle minute rereads today's entries, so edits, C-c g syncs and a new day show up without a hook per source
+  :custom
+  (appt-message-warning-time 10) ;. first reminder 10 min before; APPT_WARNTIME on an entry overrides it
+  (appt-display-interval 5) ;. then at 5 and at 0 min — a factor of the warning time, so the last one lands on time
+  (appt-display-diary nil) ;. no diary file here; don't pop the diary at activation or midnight
+  (appt-disp-window-function #'me/appt-notify) ;. notifications-notify instead of splitting a window
+  (appt-delete-window-function #'ignore)) ;. no window to delete
 
 (use-package org-roam ;> linked notes under roam/ with a backlinks buffer
   :after org
