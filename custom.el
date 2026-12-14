@@ -368,9 +368,9 @@ Ignore its arguments so it can sit on `enable-theme-functions'."
       family)))
 
 (defvar me/prose-font-families ;> preference order for Org prose; the first one the display has wins
-  '("Atkinson Hyperlegible" "iA Writer Quattro S")
-  "Proportional font families for Org prose, best first.
-The second is the fallback.  Override in `local.el'; see local.el.example.")
+  '("GeistMono Nerd Font")
+  "Font families for Org prose, best first.
+Override in `local.el'; see local.el.example.")
 
 (defvar me/prose-font-scale 1.05 ;> Org prose size relative to the editor font; code and tables in Org cancel it (`me/org-reading-setup')
   "Height of the `variable-pitch' face, relative to the editor font.")
@@ -396,7 +396,7 @@ Ignore its arguments so it can sit on `enable-theme-functions'."
         (message "Prose font: none of %S installed, Org buffers stay monospace" me/prose-font-families)
         nil)
        (t
-        (set-face-attribute 'variable-pitch nil :family family :weight 'regular :height me/prose-font-scale) ;. Regular: under variable-pitch-mode `default' is remapped here, so it would inherit Light, which Atkinson lacks; relative height, so the scale follows the editor size
+        (set-face-attribute 'variable-pitch nil :family family :weight 'regular :height me/prose-font-scale) ;. Regular: under variable-pitch-mode `default' is remapped here, so it would inherit Light; relative height, so the scale follows the editor size
         (set-face-attribute 'fixed-pitch nil :family (face-attribute 'default :family) :weight me/editor-font-weight :height 1.0) ;. copied from default, so call it after me/set-editor-font; explicit weight, else tables and code in Org inherit Regular from the remapped default
         family)))))
 
