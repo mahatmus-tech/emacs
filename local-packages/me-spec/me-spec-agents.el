@@ -11,12 +11,12 @@
 
 ;;; Commentary:
 
-;; One list of the agent sessions open in this Emacs, whatever their front
-;; end: claude-code-ide terminals and agent-shell buffers.  Each has a
-;; state: `waiting' (asks for input or permission) and `finished' (ended
+;; One list of the claude-code-ide sessions open in this Emacs.  Each has
+;; a state: `waiting' (asks for input or permission) and `finished' (ended
 ;; its turn while not looked at) come from the claude-attention marks of
-;; the host configuration; `busy' and `idle' from agent-shell.  The list
-;; puts the sessions that need the user first.
+;; the host configuration; `busy' (a turn runs) and `idle' from the end of
+;; its Claude session file, which also gives the model, the effort and the
+;; context used.  The list puts the sessions that need the user first.
 ;;
 ;; `me/spec-agents-send' types a text into a session's input without
 ;; submitting it, so the user reads it and presses RET.  The cockpit shows
@@ -24,11 +24,12 @@
 ;; `me/spec-agents-comment' sends a comment on the line or region at point,
 ;; in a file or in a Magit diff hunk, the way a review comment goes back to
 ;; the agent that wrote the code.
-;; `me/spec-agents-resume' reopens a past session of a directory in
-;; agent-shell, read from Claude Code's session store.  On an OpenSpec ID
-;; in any buffer, Embark offers to show, visit or send it to a session
+;; `me/spec-agents-resume' reopens a past session of a directory in a new
+;; claude-code-ide terminal, read from Claude Code's session store.
+;; `me/spec-agents-last-reply' shows the last answer of a session rendered
+;; as Org, to read and copy it outside the terminal.  On an OpenSpec ID in
+;; any buffer, Embark offers to show, visit or send it to a session
 ;; (`me/spec-embark-target', `me/spec-embark-id-map').
-;; Both front ends are optional: without one, its sessions are not listed.
 ;;
 ;; `me/spec-runs' lists the headless sessions of the supervisor and the
 ;; autopilot that run now, read from the process list: the step (planning,
@@ -39,7 +40,6 @@
 ;;; Code:
 
 (require 'seq)
-(require 'map)
 (require 'iso8601)
 (require 'me-spec)
 
@@ -47,22 +47,8 @@
 (defvar claude-code-ide-mcp--sessions)
 (declare-function claude-code-ide-mcp-session-buffer "claude-code-ide-mcp" (session))
 (declare-function claude-code-ide--terminal-send-string "claude-code-ide" (string))
-(declare-function agent-shell-buffers "agent-shell" ())
-(declare-function agent-shell-status "agent-shell" ())
-(declare-function agent-shell-insert "agent-shell" (&rest args)) ;. keyword arguments
-(declare-function agent-shell--state "agent-shell" ())
-(declare-function agent-shell--start "agent-shell" (&rest args)) ;. keyword arguments
-(declare-function agent-shell-anthropic-make-claude-code-config "agent-shell-anthropic" ())
-
-(defun me/spec-agents--context ()
-  "Return (USED . SIZE) context tokens of the agent-shell buffer at hand, or nil.
-agent-shell keeps them in the :usage of its state after each turn; that
-state has no public reader, so a change there yields nil, not an error."
-  (ignore-errors
-    (let* ((usage (map-elt (agent-shell--state) :usage))
-           (used (map-elt usage :context-used))
-           (size (map-elt usage :context-size)))
-      (and (natnump used) (natnump size) (> size 0) (cons used size)))))
+(defvar claude-code-ide-cli-extra-flags)
+(declare-function claude-code-ide "claude-code-ide" ())
 
 (defun me/spec-agents--claude-buffers ()
   "Return the live terminal buffers of the claude-code-ide sessions."
@@ -75,54 +61,40 @@ state has no public reader, so a change there yields nil, not an error."
                claude-code-ide-mcp--sessions)
       (nreverse buffers))))
 
-(defun me/spec-agents--shell-buffers ()
-  "Return the agent-shell buffers, most recently used first."
-  (when (fboundp 'agent-shell-buffers)
-    (seq-filter #'buffer-live-p (agent-shell-buffers))))
-
 (defun me/spec-agents--rank (state)
   "Return the sort rank of STATE: the sessions that need the user first."
   (pcase state ('waiting 0) ('finished 1) ('busy 2) (_ 3)))
 
 (defun me/spec-agents ()
-  "Return the agent sessions of this Emacs, those that need the user first.
-Each is a plist (:buffer BUFFER :name NAME :kind KIND :dir DIR :state
-STATE).  KIND is `claude' (a claude-code-ide terminal) or `shell' (an
-agent-shell buffer); DIR is the buffer's `default-directory'.  STATE is
-`waiting' or `finished' from `me/claude-attention-buffers' (`waiting' too
-when an agent-shell turn waits for a permission), `busy' while
-an agent-shell turn runs, else `idle'.  An agent-shell session also has
-:context (USED . SIZE), its context tokens, once a turn reported them."
-  (let ((agents
-         (append
-          (mapcar (lambda (buffer)
-                    (list :buffer buffer :name (buffer-name buffer) :kind 'claude
-                          :dir (buffer-local-value 'default-directory buffer)
-                          :state (or (alist-get buffer
-                                                (bound-and-true-p
-                                                 me/claude-attention-buffers)
-                                                nil nil #'eq)
-                                     'idle)))
-                  (me/spec-agents--claude-buffers))
-          (mapcar (lambda (buffer)
-                    (list :buffer buffer :name (buffer-name buffer) :kind 'shell
-                          :dir (buffer-local-value 'default-directory buffer)
-                          :context (with-current-buffer buffer (me/spec-agents--context))
-                          :state (pcase (with-current-buffer buffer
-                                          (ignore-errors (agent-shell-status)))
-                                   ('busy 'busy)
-                                   ('blocked 'waiting) ;. a permission or a question waits for the user
-                                   (_ 'idle))))
-                  (me/spec-agents--shell-buffers)))))
-    (seq-sort-by (lambda (agent) (me/spec-agents--rank (plist-get agent :state)))
-                 #'< agents)))
+  "Return the claude-code-ide sessions of this Emacs, most urgent first.
+Each is a plist (:buffer BUFFER :name NAME :kind claude :dir DIR :state
+STATE :model MODEL :context CONTEXT).  DIR is the buffer's
+`default-directory'.  STATE is `waiting' or `finished' from
+`me/claude-attention-buffers', else `busy' while the session file shows
+a turn running, else `idle'.  MODEL is \"MODEL · EFFORT\" and CONTEXT
+\(USED . SIZE) context tokens, from the session's last answer (see
+`me/spec-agents--last'); each is nil before the first answer."
+  (seq-sort-by
+   (lambda (agent) (me/spec-agents--rank (plist-get agent :state)))
+   #'<
+   (mapcar (lambda (buffer)
+             (let ((last (me/spec-agents--last buffer)))
+               (list :buffer buffer :name (buffer-name buffer) :kind 'claude
+                     :dir (buffer-local-value 'default-directory buffer)
+                     :state (or (alist-get buffer (bound-and-true-p me/claude-attention-buffers)
+                                           nil nil #'eq)
+                                (and (plist-get last :busy) 'busy)
+                                'idle)
+                     :model (plist-get last :model)
+                     :context (plist-get last :context))))
+           (me/spec-agents--claude-buffers))))
 
 (defun me/spec-agents--choose (prompt &optional file)
   "Read an agent session with PROMPT and return its plist.
 When FILE is given, the sessions whose directory holds it come first.
 Signal a `user-error' when no session is open."
   (let* ((agents (or (me/spec-agents)
-                     (user-error "No Claude session is open (C-c k or C-c K)")))
+                     (user-error "No Claude session is open (C-c k)")))
          (agents (if file
                      (seq-sort-by (lambda (agent)
                                     (if (string-prefix-p (file-name-as-directory
@@ -150,10 +122,8 @@ Signal a `user-error' when no session is open."
   "Type TEXT into the input of AGENT, a plist from `me/spec-agents', and show it.
 TEXT is not submitted: the user reads it and presses RET."
   (let ((buffer (plist-get agent :buffer)))
-    (pcase (plist-get agent :kind)
-      ('claude (with-current-buffer buffer
-                 (claude-code-ide--terminal-send-string text)))
-      ('shell (agent-shell-insert :text text :shell-buffer buffer :no-focus t)))
+    (with-current-buffer buffer
+      (claude-code-ide--terminal-send-string text))
     (pop-to-buffer buffer)))
 
 (declare-function magit-current-section "magit-section" ())
@@ -250,17 +220,14 @@ CLAUDE_UNATTENDED, so they do not count."
 (defun me/spec-agents--session-file (buffer)
   "Return the session file of the Claude session in agent BUFFER, or nil.
 Claude Code writes sessions/PID.json under its config directory while a
-session runs, with the session id and directory.  An agent-shell buffer
-knows its session id; for a claude-code-ide terminal the session is the
-one whose process runs under the buffer's process or, when the terminal
-has no process id (ghostel), the one on its MCP port.  Without a match
-an agent-shell session's file is looked for under the buffer's
-directory."
-  (let* ((id (with-current-buffer buffer
-               (ignore-errors (map-elt (map-elt (agent-shell--state) :session) :id))))
-         (root (and (not id) (get-buffer-process buffer)
+session runs, with the session id and directory.  The session of a
+claude-code-ide terminal is the one whose process runs under the
+buffer's process or, when the terminal has no process id (ghostel), the
+one on its MCP port."
+  (let* (id
+         (root (and (get-buffer-process buffer)
                     (process-id (get-buffer-process buffer))))
-         (port (and (not (or id root)) (me/spec-agents--ide-port buffer)))
+         (port (and (not root) (me/spec-agents--ide-port buffer)))
          (cwd (seq-some
                (lambda (file)
                  (let-alist (ignore-errors (with-temp-buffer
@@ -268,12 +235,11 @@ directory."
                                              (json-parse-buffer :object-type 'alist)))
                    (when (and .sessionId .cwd
                               (let ((pid (string-to-number (file-name-base file))))
-                                (cond (id (equal .sessionId id))
-                                      (root (me/spec-agents--descends-p pid root))
+                                (cond (root (me/spec-agents--descends-p pid root))
                                       (t (me/spec-agents--port-p pid port)))))
                      (setq id .sessionId)
                      .cwd)))
-               (and (or id root port)
+               (and (or root port)
                     (mapcan (lambda (dir)
                               (let ((sessions (expand-file-name "sessions" dir)))
                                 (and (file-directory-p sessions)
@@ -284,15 +250,42 @@ directory."
                         (me/spec-agents--sessions-dir
                          (or cwd (buffer-local-value 'default-directory buffer)))))))
 
-(defun me/spec-agents-model (buffer)
-  "Return \"MODEL · EFFORT\" of the last answer of the session in BUFFER, or nil.
-Read from the session file (see `me/spec-agents--session-file'); the
-subagents' files are left out, so a running subagent does not show."
+(defvar me/spec-agents-context-size nil ;> the tokens a session may use before it compacts; nil reads autoCompactWindow
+  "Context tokens a Claude session may use, the SIZE of its context gauge.
+nil means the autoCompactWindow of the Claude settings, else 1000000.")
+
+(defun me/spec-agents--context-size ()
+  "Return `me/spec-agents-context-size', or autoCompactWindow, or 1000000."
+  (or me/spec-agents-context-size
+      (let ((window (alist-get 'autoCompactWindow
+                               (ignore-errors
+                                 (with-temp-buffer
+                                   (insert-file-contents
+                                    (expand-file-name "settings.json"
+                                                      (or (getenv "CLAUDE_CONFIG_DIR") "~/.claude")))
+                                   (json-parse-buffer :object-type 'alist))))))
+        (and (natnump window) (> window 0) window))
+      1000000))
+
+(defun me/spec-agents--last (buffer)
+  "Return what the session file of agent BUFFER shows last, as a plist.
+:model is \"MODEL · EFFORT\" of the last answer, :context (USED . SIZE)
+its context tokens and :busy non-nil while a turn runs (see
+`me/spec-runs--last-1').  nil without a session file.  The subagents'
+files are left out, so a running subagent does not show."
   (when-let* ((file (me/spec-agents--session-file buffer))
               ((file-readable-p file))
-              (last (me/spec-runs--last-1 file))
-              (model (plist-get last :model)))
-    (string-join (delq nil (list (me/spec-runs--model model) (plist-get last :effort))) " · ")))
+              (last (me/spec-runs--last-1 file)))
+    (list :model (when-let* ((model (plist-get last :model)))
+                   (string-join (delq nil (list (me/spec-runs--model model) (plist-get last :effort)))
+                                " · "))
+          :context (when-let* ((tokens (plist-get last :tokens)))
+                     (cons tokens (me/spec-agents--context-size)))
+          :busy (plist-get last :busy))))
+
+(defun me/spec-agents-model (buffer)
+  "Return \"MODEL · EFFORT\" of the last answer of the session in BUFFER, or nil."
+  (plist-get (me/spec-agents--last buffer) :model))
 
 (defun me/spec-agents--session-title (file)
   "Return the title of the session FILE: its AI title, else its first prompt.
@@ -338,7 +331,7 @@ Each is (ID TITLE TIME)."
 
 ;;;###autoload
 (defun me/spec-agents-resume (dir)
-  "Resume a past Claude session of DIR in a new agent-shell buffer.
+  "Resume a past Claude session of DIR in a new claude-code-ide terminal.
 The sessions are read from Claude Code's own store, newest first, shown
 with their date and title or first prompt."
   (interactive (list (project-prompt-project-dir)))
@@ -356,14 +349,58 @@ with their date and title or first prompt."
                         '(metadata (display-sort-function . identity))
                       (complete-with-action action alist string predicate)))
                   nil t)))
-    (require 'agent-shell-anthropic)
-    (let ((default-directory (file-name-as-directory (expand-file-name dir))))
-      ;; What `agent-shell-resume-session' does, with the Claude config of
-      ;; C-c K: that command asks which agent when none is preferred.
-      (agent-shell--start :config (agent-shell-anthropic-make-claude-code-config)
-                          :session-id (cdr (assoc choice alist))
-                          :new-session t
-                          :cwd default-directory))))
+    (require 'claude-code-ide)
+    (let ((default-directory (file-name-as-directory (expand-file-name dir)))
+          ;; `claude-code-ide-resume' only opens the CLI's own picker; the
+          ;; extra flags reach the command line of the instance it starts.
+          (claude-code-ide-cli-extra-flags
+           (string-trim (concat claude-code-ide-cli-extra-flags " --resume "
+                                (shell-quote-argument (cdr (assoc choice alist)))))))
+      (claude-code-ide))))
+
+(defun me/spec-agents--reply (file)
+  "Return the text of the last answer in session FILE, or nil.
+The answer is every text part of the assistant entries after the last
+prompt the user typed, in order.  Only the last 4 MB of FILE are read."
+  (with-temp-buffer
+    (let ((size (file-attribute-size (file-attributes file)))
+          parts done)
+      (insert-file-contents file nil (max 0 (- size 4194304)) size)
+      (goto-char (point-max))
+      (while (and (not done) (zerop (forward-line -1)))
+        (when (re-search-forward "\"type\":\"\\(assistant\\|user\\)\"" (line-end-position) t)
+          (when-let* ((entry (ignore-errors
+                               (json-parse-string (buffer-substring (line-beginning-position)
+                                                                    (line-end-position))
+                                                  :object-type 'alist :array-type 'list
+                                                  :null-object nil :false-object nil))))
+            (let ((content (alist-get 'content (alist-get 'message entry))))
+              (pcase (alist-get 'type entry)
+                ("assistant"
+                 (dolist (part (reverse (and (listp content) content)))
+                   (when (equal (alist-get 'type part) "text")
+                     (push (alist-get 'text part) parts))))
+                ("user"
+                 (when (and parts (not (alist-get 'isMeta entry)) ;. a tool result or a caveat is no prompt
+                            (or (stringp content)
+                                (seq-some (lambda (part) (equal (alist-get 'type part) "text")) content)))
+                   (setq done t))))))
+          (beginning-of-line)))
+      (and parts (string-join parts "\n\n")))))
+
+;;;###autoload
+(defun me/spec-agents-last-reply (agent)
+  "Show the last answer of AGENT's session rendered as Org, to read or copy.
+Interactively, the session of the current buffer, else one you pick."
+  (interactive
+   (list (or (seq-find (lambda (agent) (eq (plist-get agent :buffer) (current-buffer)))
+                       (me/spec-agents))
+             (me/spec-agents--choose "Last answer of session: "))))
+  (let* ((file (or (me/spec-agents--session-file (plist-get agent :buffer))
+                   (user-error "No session file for %s" (plist-get agent :name))))
+         (text (or (and (file-readable-p file) (me/spec-agents--reply file))
+                   (user-error "No answer yet in %s" (plist-get agent :name)))))
+    (me/spec--show (me/spec--render (format "Last answer: %s" (plist-get agent :name)) text file 1))))
 
 ;;; Headless runs
 
@@ -521,16 +558,40 @@ pattern, the skill, the description or the URL."
 
 (defun me/spec-runs--last-1 (file)
   "Return what the session FILE did last, as a plist.
-:model and :effort are those of its last answer and :advisor the model
-it consults; :tool is its last tool call, from
-`me/spec-runs--tool-text', and :time when that call was made.  Only the
-last 256 KB of FILE are read, or the last 4 MB when those hold no
-answer: screenshots a turn read can fill 256 KB."
+:model and :effort are those of its last answer, :tokens the context
+tokens that answer read and :advisor the model it consults; :tool is its
+last tool call, from `me/spec-runs--tool-text', and :time when that call
+was made.  :busy is non-nil while a turn runs (see
+`me/spec-runs--turn').  Only the last 256 KB of FILE are read, or the
+last 4 MB when those hold no answer: screenshots a turn read can fill
+256 KB."
   (let ((size (file-attribute-size (file-attributes file))))
     (seq-some (lambda (window)
                 (let ((result (me/spec-runs--last-window file size window)))
                   (and (plist-member result :model) result)))
               (if (> size 262144) '(262144 4194304) '(262144)))))
+
+(defun me/spec-runs--turn (entry)
+  "Return `busy' or `idle' for session ENTRY, or nil when it tells neither.
+An answer that calls a tool, a tool result and a prompt mean a turn
+runs; an answer that ends the turn, the turn's duration line and an
+interrupt mean none does.  Caveats and local command output tell
+neither."
+  (let ((content (alist-get 'content (alist-get 'message entry))))
+    (pcase (alist-get 'type entry)
+      ("assistant" (if (equal (alist-get 'stop_reason (alist-get 'message entry)) "tool_use")
+                       'busy
+                     'idle))
+      ("system" (and (equal (alist-get 'subtype entry) "turn_duration") 'idle))
+      ("user"
+       (let ((text (if (stringp content)
+                       content
+                     (alist-get 'text (seq-find (lambda (part) (equal (alist-get 'type part) "text"))
+                                                content)))))
+         (cond ((alist-get 'isMeta entry) nil)
+               ((and text (string-prefix-p "[Request interrupted" text)) 'idle)
+               ((and (stringp content) (string-prefix-p "<" content)) nil) ;. a slash command's echo or output
+               (t 'busy)))))))
 
 (defun me/spec-runs--last-window (file size window)
   "Return what the last WINDOW bytes of FILE, SIZE bytes long, show.
@@ -538,29 +599,40 @@ A plist as from `me/spec-runs--last-1'."
   (with-temp-buffer
     (insert-file-contents file nil (max 0 (- size window)) size)
     (goto-char (point-max))
-    (let (result)
+    (let (result turn)
       (while (and (not (plist-get result :tool)) (zerop (forward-line -1)))
-        (when (search-forward "\"type\":\"assistant\"" (line-end-position) t)
+        (when (re-search-forward "\"type\":\"\\(assistant\\|user\\)\"\\|\"subtype\":\"turn_duration\""
+                                 (line-end-position) t)
           (when-let* ((entry (ignore-errors
                                (json-parse-string (buffer-substring (line-beginning-position)
                                                                     (line-end-position))
                                                   :object-type 'alist :array-type 'list
                                                   :null-object nil :false-object nil))))
-            (let ((message (alist-get 'message entry)))
-              (unless (plist-get result :model)
-                (setq result (list :model (alist-get 'model message)
-                                   :effort (alist-get 'effort entry)
-                                   :advisor (alist-get 'advisorModel entry))))
-              (when-let* ((call (car (last (seq-filter (lambda (part)
-                                                         (equal (alist-get 'type part) "tool_use"))
-                                                       (and (listp (alist-get 'content message))
-                                                            (alist-get 'content message)))))))
-                (setq result (append (list :tool (me/spec-runs--tool-text
-                                                  (alist-get 'name call) (alist-get 'input call))
-                                           :time (ignore-errors
-                                                   (encode-time (iso8601-parse
-                                                                 (alist-get 'timestamp entry)))))
-                                     result)))))
+            (unless turn ;. the newest entry that tells it
+              (when (setq turn (me/spec-runs--turn entry))
+                (setq result (plist-put result :busy (eq turn 'busy)))))
+            (when (equal (alist-get 'type entry) "assistant")
+              (let ((message (alist-get 'message entry)))
+                (unless (plist-get result :model)
+                  (let ((usage (alist-get 'usage message)))
+                    (setq result (append (list :model (alist-get 'model message)
+                                               :effort (alist-get 'effort entry)
+                                               :advisor (alist-get 'advisorModel entry)
+                                               :tokens (and usage
+                                                            (+ (or (alist-get 'input_tokens usage) 0)
+                                                               (or (alist-get 'cache_creation_input_tokens usage) 0)
+                                                               (or (alist-get 'cache_read_input_tokens usage) 0))))
+                                         result))))
+                (when-let* ((call (car (last (seq-filter (lambda (part)
+                                                           (equal (alist-get 'type part) "tool_use"))
+                                                         (and (listp (alist-get 'content message))
+                                                              (alist-get 'content message)))))))
+                  (setq result (append (list :tool (me/spec-runs--tool-text
+                                                    (alist-get 'name call) (alist-get 'input call))
+                                             :time (ignore-errors
+                                                     (encode-time (iso8601-parse
+                                                                   (alist-get 'timestamp entry)))))
+                                       result))))))
           (beginning-of-line)))
       result)))
 

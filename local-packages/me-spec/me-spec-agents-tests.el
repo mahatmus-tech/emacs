@@ -14,61 +14,49 @@
 
 (defmacro me-spec-agents-tests--with-agents (spec &rest body)
   "Run BODY with fake agent buffers.
-SPEC is a list of (NAME KIND DIR STATE): KIND is `claude' or `shell'; for
-a Claude buffer STATE goes to `me/claude-attention-buffers', for a shell
-it is what `agent-shell-status' returns there."
+SPEC is a list of (NAME DIR STATE BUSY): STATE goes to
+`me/claude-attention-buffers'; BUSY is what the session file shows."
   (declare (indent 1))
   `(let* ((made (mapcar (lambda (entry)
                           (let ((buffer (get-buffer-create (nth 0 entry))))
                             (with-current-buffer buffer
-                              (setq default-directory (nth 2 entry)))
+                              (setq default-directory (nth 1 entry)))
                             (cons buffer entry)))
                         ,spec))
           (me/claude-attention-buffers
-           (delq nil (mapcar (lambda (m) (and (eq (nth 2 m) 'claude) (nth 4 m)
-                                              (cons (car m) (nth 4 m))))
+           (delq nil (mapcar (lambda (m) (and (nth 3 m) (cons (car m) (nth 3 m))))
                              made))))
      (unwind-protect
          (cl-letf (((symbol-function 'me/spec-agents--claude-buffers)
-                    (lambda () (mapcar #'car (seq-filter (lambda (m) (eq (nth 2 m) 'claude)) made))))
-                   ((symbol-function 'me/spec-agents--shell-buffers)
-                    (lambda () (mapcar #'car (seq-filter (lambda (m) (eq (nth 2 m) 'shell)) made))))
-                   ((symbol-function 'agent-shell-status)
-                    (lambda () (nth 3 (cdr (assq (current-buffer) made))))))
+                    (lambda () (mapcar #'car made)))
+                   ((symbol-function 'me/spec-agents--last)
+                    (lambda (buffer) (list :busy (nth 4 (assq buffer made))))))
            ,@body)
        (mapc (lambda (m) (kill-buffer (car m))) made))))
 
 (ert-deftest me-spec-agents-list ()
-  "Agents come from both front ends, those that need the user first."
+  "Agents need the user first; a mark wins over a running turn."
   (me-spec-agents-tests--with-agents
-      '(("claude: a" claude "/tmp/a/" nil)
-        ("claude: b" claude "/tmp/b/" finished)
-        ("Claude @ c" shell "/tmp/c/" busy)
-        ("claude: d" claude "/tmp/d/" waiting)
-        ("Claude @ e" shell "/tmp/e/" blocked))
+      '(("claude: a" "/tmp/a/" nil nil)
+        ("claude: b" "/tmp/b/" finished nil)
+        ("claude: c" "/tmp/c/" nil t)
+        ("claude: d" "/tmp/d/" waiting t))
     (let ((agents (me/spec-agents)))
       (should (equal (mapcar (lambda (a) (plist-get a :name)) agents)
-                     '("claude: d" "Claude @ e" "claude: b" "Claude @ c" "claude: a")))
+                     '("claude: d" "claude: b" "claude: c" "claude: a")))
       (should (equal (mapcar (lambda (a) (plist-get a :state)) agents)
-                     '(waiting waiting finished busy idle)))
-      (should (equal (plist-get (car agents) :dir) "/tmp/d/"))
-      (should (equal (plist-get (nth 1 agents) :kind) 'shell)))))
+                     '(waiting finished busy idle)))
+      (should (equal (plist-get (car agents) :dir) "/tmp/d/")))))
 
 (ert-deftest me-spec-agents-send ()
   "Text goes to the agent's input without a submit."
-  (let ((buffer (get-buffer-create "claude: send")) sent inserted)
+  (let ((buffer (get-buffer-create "claude: send")) sent)
     (unwind-protect
         (cl-letf (((symbol-function 'claude-code-ide--terminal-send-string)
                    (lambda (text) (setq sent (cons (current-buffer) text))))
-                  ((symbol-function 'agent-shell-insert)
-                   (lambda (&rest args) (setq inserted args)))
                   ((symbol-function 'pop-to-buffer) #'ignore))
           (me/spec-agents-send (list :buffer buffer :kind 'claude) "/x one")
-          (should (equal sent (cons buffer "/x one")))
-          (me/spec-agents-send (list :buffer buffer :kind 'shell) "/x two")
-          (should (equal (plist-get inserted :text) "/x two"))
-          (should-not (plist-get inserted :submit))
-          (should (eq (plist-get inserted :shell-buffer) buffer)))
+          (should (equal sent (cons buffer "/x one"))))
       (kill-buffer buffer))))
 
 (ert-deftest me-spec-agents-propose-from-task ()
@@ -99,8 +87,8 @@ it is what `agent-shell-status' returns there."
   (let ((me/spec-store (make-temp-file "me-spec-agents" t)))
     (unwind-protect
         (me-spec-agents-tests--with-agents
-            '(("claude: d" claude "/tmp/d/" waiting)
-              ("Claude @ c" shell "/tmp/c/" busy))
+            '(("claude: d" "/tmp/d/" waiting nil)
+              ("claude: c" "/tmp/c/" nil t))
           (with-temp-buffer
             (me/spec-cockpit-mode)
             (let ((inhibit-read-only t)
@@ -109,7 +97,7 @@ it is what `agent-shell-status' returns there."
             (let ((text (buffer-string)))
               (should (string-match "^Agents" text))
               (should (string-match-p "^  ● waiting   claude: d +/tmp/d/$" text))
-              (should (string-match-p "^  ◐ busy      Claude @ c +/tmp/c/$" text)))
+              (should (string-match-p "^  ◐ busy      claude: c +/tmp/c/$" text)))
             (goto-char (point-min))
             (re-search-forward "claude: d")
             (let (shown)
@@ -124,8 +112,8 @@ it is what `agent-shell-status' returns there."
 (ert-deftest me-spec-agents-choose-prefers-project ()
   "A session whose directory holds the file comes first."
   (me-spec-agents-tests--with-agents
-      '(("claude: x" claude "/tmp/x/" waiting)
-        ("claude: y" claude "/tmp/y/" nil))
+      '(("claude: x" "/tmp/x/" waiting nil)
+        ("claude: y" "/tmp/y/" nil nil))
     (let (offered)
       (cl-letf (((symbol-function 'completing-read)
                  (lambda (_prompt table &rest _)
@@ -489,30 +477,54 @@ it is what `agent-shell-status' returns there."
       (delete-directory me/spec-store t))))
 
 (ert-deftest me-spec-agents-model ()
-  "An agent-shell session's model and effort come from its session file."
-  (let* ((home (make-temp-file "me-spec-home" t))
-         (process-environment (cons (concat "HOME=" home) process-environment))
-         (config (expand-file-name "config" home))
-         (me/spec-agents-config-dirs (list config))
-         (dir (me/spec-agents--sessions-dir "/w/"))
-         (buffer (generate-new-buffer "agent")))
+  "Model, effort, context and turn state come from the session file."
+  (let* ((file (make-temp-file "me-spec-session" nil ".jsonl"))
+         (buffer (generate-new-buffer "agent"))
+         (me/spec-agents-context-size 200000)
+         (write (lambda (&rest lines)
+                  (with-temp-file file
+                    (dolist (line lines) (insert line "\n"))))))
     (unwind-protect
-        (progn
-          (make-directory (expand-file-name "sessions" config) t)
-          (make-directory dir t)
-          (with-temp-file (expand-file-name "sessions/4242.json" config)
-            (insert "{\"pid\":4242,\"sessionId\":\"abc\",\"cwd\":\"/w\"}"))
-          (with-temp-file (expand-file-name "abc.jsonl" dir)
-            (insert "{\"type\":\"assistant\",\"effort\":\"high\",\"message\":{\"model\":\"claude-opus-5-5\",\"content\":[]}}\n"))
-          (cl-letf (((symbol-function 'agent-shell--state)
-                     (lambda () (list (cons :session (list (cons :id "abc")))))))
-            (should (equal (me/spec-agents-model buffer) "opus 5.5 · high")))
-          (cl-letf (((symbol-function 'agent-shell--state) (lambda () nil)))
-            (should-not (me/spec-agents-model buffer))) ;. no id and no process: nothing to show
+        (cl-letf (((symbol-function 'me/spec-agents--session-file) (lambda (_buffer) file)))
+          (funcall write
+                   "{\"type\":\"user\",\"message\":{\"content\":\"go\"}}"
+                   "{\"type\":\"assistant\",\"effort\":\"high\",\"message\":{\"model\":\"claude-opus-5-5\",\"stop_reason\":\"tool_use\",\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":1000,\"cache_read_input_tokens\":49000},\"content\":[{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{\"command\":\"ls\"}}]}}")
+          (let ((last (me/spec-agents--last buffer)))
+            (should (equal (plist-get last :model) "opus 5.5 · high"))
+            (should (equal (plist-get last :context) '(50002 . 200000)))
+            (should (plist-get last :busy)))
+          (should (equal (me/spec-agents-model buffer) "opus 5.5 · high"))
+          (funcall write ;. the answer ended the turn, then the duration line
+                   "{\"type\":\"assistant\",\"message\":{\"model\":\"claude-opus-5-5\",\"stop_reason\":\"end_turn\",\"content\":[{\"type\":\"text\",\"text\":\"done\"}]}}"
+                   "{\"type\":\"system\",\"subtype\":\"turn_duration\"}")
+          (should-not (plist-get (me/spec-agents--last buffer) :busy))
+          (funcall write ;. a /model after the turn: its output tells nothing
+                   "{\"type\":\"assistant\",\"message\":{\"model\":\"claude-opus-5-5\",\"stop_reason\":\"end_turn\",\"content\":[]}}"
+                   "{\"type\":\"user\",\"message\":{\"content\":\"<local-command-stdout>ok</local-command-stdout>\"}}")
+          (should-not (plist-get (me/spec-agents--last buffer) :busy))
+          (funcall write ;. Esc during a tool call
+                   "{\"type\":\"assistant\",\"message\":{\"model\":\"claude-opus-5-5\",\"stop_reason\":\"tool_use\",\"content\":[]}}"
+                   "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"[Request interrupted by user for tool use]\"}]}}")
+          (should-not (plist-get (me/spec-agents--last buffer) :busy))
           (should (me/spec-agents--descends-p (emacs-pid) (emacs-pid)))
           (should (me/spec-agents--descends-p (emacs-pid) (alist-get 'ppid (process-attributes (emacs-pid))))))
       (kill-buffer buffer)
-      (delete-directory home t))))
+      (delete-file file))))
+
+(ert-deftest me-spec-agents-reply ()
+  "The last answer joins the text parts after the last typed prompt."
+  (let ((file (make-temp-file "me-spec-session" nil ".jsonl")))
+    (unwind-protect
+        (progn
+          (with-temp-file file
+            (insert "{\"type\":\"user\",\"message\":{\"content\":\"one\"}}\n"
+                    "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"old\"}]}}\n"
+                    "{\"type\":\"user\",\"message\":{\"content\":\"two\"}}\n"
+                    "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"# A\"},{\"type\":\"tool_use\",\"name\":\"Bash\"}]}}\n"
+                    "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"content\":\"x\"}]}}\n"
+                    "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"B\"}]}}\n"))
+          (should (equal (me/spec-agents--reply file) "# A\n\nB")))
+      (delete-file file))))
 
 (ert-deftest me-spec-agents-model-terminal-port ()
   "A terminal without a process id finds its session by its MCP port, not a headless child's."
@@ -551,8 +563,7 @@ it is what `agent-shell-status' returns there."
             (insert "{\"sessionId\":\"main\",\"cwd\":\"/w\"}"))
           (with-temp-file (expand-file-name "main.jsonl" dir)
             (insert "{\"type\":\"assistant\",\"effort\":\"medium\",\"message\":{\"model\":\"claude-opus-5-5\",\"content\":[]}}\n"))
-          (cl-letf (((symbol-function 'agent-shell--state) (lambda () nil))
-                    ((symbol-function 'me/spec-agents--ide-port) (lambda (_buffer) 43474)))
+          (cl-letf (((symbol-function 'me/spec-agents--ide-port) (lambda (_buffer) 43474)))
             (should (equal (me/spec-agents-model buffer) "opus 5.5 · medium"))))
       (delete-process interactive)
       (delete-process headless)

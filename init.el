@@ -473,19 +473,6 @@
               (when (string-prefix-p "claude:" (buffer-name))
                 (display-line-numbers-mode -1)))))
 
-(use-package agent-shell ;> Claude as a native Emacs buffer over ACP (rendered Markdown, foldable tool calls, permission buttons), beside claude-code-ide; needs the claude-agent-acp npm adapter
-  :straight t ;. MELPA recipe; shell-maker and acp come with it
-  :bind ("C-c K" . agent-shell-anthropic-start-claude-code) ;. next to C-c k (claude-code-ide menu): the same Claude, other front end
-  :hook (agent-shell-mode . (lambda () (display-line-numbers-mode -1))) ;. a chat, not code: the gutter numbered every rendered line
-  :custom
-  (agent-shell-show-welcome-message nil) ;. the banner and the folded capability lists filled the first screen of every session
-  (agent-shell-session-restore-verbosity 'last) ;. a resumed session (R in the cockpit) shows its last turn, so you see where it stopped; the default showed only the title
-  (agent-shell-anthropic-claude-environment '("CLAUDE_AGENT_SHELL=1")) ;. tells the claude-attention hook to skip it: the buffer shows its own busy state
-  (agent-shell-mcp-servers ;. claude-code-ide's emacs-tools (xref, imenu, tree-sitter, project info), registered per agent-shell buffer (custom.el)
-   (list `((name . "emacs-tools")
-           (type . "http")
-           (url . ,(lambda () (me/agent-shell-emacs-tools-url)))))))
-
 (use-package server ;> emacsclient socket: the claude-attention hook (~/.claude/hooks) reaches this Emacs through it to mark the tab of a Claude session that waits or finished
   :straight nil ;. built-in
   :hook (after-init . (lambda ()

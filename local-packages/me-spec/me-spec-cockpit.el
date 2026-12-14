@@ -870,7 +870,7 @@ linked Org tasks with their dates."
                 (concat (me/panel-align (+ (me/spec-cockpit--bar-column) 7))
                         (make-string 14 ?\s)))
               (me/spec-cockpit--face ;. model and effort of the session's last answer, from its session file
-               (format "%-18s" (or (me/spec-agents-model (plist-get agent :buffer)) ""))
+               (format "%-18s" (or (plist-get agent :model) ""))
                'shadow)
               (me/spec-cockpit--face
                (me/spec-cockpit--fit (abbreviate-file-name (plist-get agent :dir))
@@ -1329,6 +1329,7 @@ it instead.  Elsewhere signal a `user-error'."
     (define-key map "k" #'me/spec-cockpit-stop-supervisor)
     (define-key map "h" #'me/spec-cockpit-handback)
     (define-key map "R" #'me/spec-cockpit-resume)
+    (define-key map "l" #'me/spec-cockpit-last-reply)
     (define-key map "?" #'me/spec-cockpit-menu)
     (define-key map "D" #'me/spec-cockpit-deadline)
     (define-key map "N" #'me/spec-cockpit-notion)
@@ -1676,8 +1677,20 @@ a session opened there."
 
 ;;;; Resume
 
+(defun me/spec-cockpit-last-reply ()
+  "Show the last answer of the agent session at point, rendered as Org.
+See `me/spec-agents-last-reply'."
+  (interactive)
+  (let ((section (magit-current-section)))
+    (unless (and section (eq (oref section type) 'agent))
+      (user-error "Not on an agent session"))
+    (me/spec-agents-last-reply
+     (or (seq-find (lambda (agent) (eq (plist-get agent :buffer) (oref section value)))
+                   (me/spec-agents))
+         (user-error "The session is gone")))))
+
 (defun me/spec-cockpit-resume ()
-  "Resume a past Claude session of the directory at point, in agent-shell.
+  "Resume a past Claude session of the directory at point, in claude-code-ide.
 The directory is the agent's on an agent row, the worktree of the change
 at point when `w' made one, else one you pick.  See `me/spec-agents-resume'."
   (interactive)
@@ -1823,7 +1836,9 @@ existing worktree there is reused."
      :inapt-if-not (lambda () (or (me/spec-cockpit--on-p 'orgtask) (me/spec-cockpit--change-p))))
     ""
     "Session"
-    ("R" "resume a past session" me/spec-cockpit-resume)]
+    ("R" "resume a past session" me/spec-cockpit-resume)
+    ("l" "last answer, rendered" me/spec-cockpit-last-reply
+     :inapt-if-not (lambda () (me/spec-cockpit--on-p 'agent)))]
    ["Panel"
     ("RET" "open" me/spec-cockpit-visit)
     ("g" "refresh" me/spec-cockpit-refresh)
@@ -1852,7 +1867,9 @@ e visits the question or task at point to answer it (`me/spec-cockpit-edit'),
 D sets the deadline of an Org task (`me/spec-cockpit-deadline'), m marks
 changes for A (U unmarks all), r types /opsx-supervisor for the feature at
 point, k stops its supervisor unit, h shows its handback.md, R resumes a
-past Claude session (`me/spec-cockpit-resume'), N types a request to send
+past Claude session (`me/spec-cockpit-resume'), l shows the last
+answer of the agent session at point (`me/spec-cockpit-last-reply'),
+N types a request to send
 the Org task to Notion (`me/spec-cockpit-notion'), y accepts the decision
 the supervisor took on a question marked review (`me/spec-cockpit-accept'),
 f asks /opsx-supervisor for the propose text of a deferred item
