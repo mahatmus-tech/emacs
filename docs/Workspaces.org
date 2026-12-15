@@ -1,0 +1,62 @@
+#+TITLE: Workspaces
+#+OPTIONS: toc:2 num:nil
+
+Back to [[file:Home.org][Home]].
+
+Each repository gets its own tab with an isolated buffer list, its own Dirvish side panel and Magit already open. Tabs come from the built-in =tab-bar=; the isolation from =tabspaces=; project detection from =project.el=.
+
+* Open workspaces
+
+| Key      | Command                     | Does                                                                                      |
+|----------+-----------------------------+-------------------------------------------------------------------------------------------|
+| =C-c w=  | ~me/setup-workspaces~       | Opens one tab per repo of ~me/workspace-default-repos~, then an =agenda= tab showing the =d= view, and selects it |
+| =C-c o=  | ~me/open-project-workspace~ | Asks for a directory under =~/repos/= and opens it the same way                           |
+| =C-c W=  | ~tabspaces-restore-session~ | Brings back the tabs of the last session                                                  |
+| =C-c t=  | ~me/open-terminal~          | A =ghostel= terminal at the project root; a prefix argument starts another one            |
+| =C-x t 2= | ~me/new-scratch-tab~       | A new tab on =*scratch*=                                                                  |
+| =C-x t 0= | ~tabspaces-kill-buffers-close-workspace~ | Closes the tab and kills the buffers that only it used                        |
+
+A repo that does not exist is skipped with a message; no empty tab is opened. =C-c w= on tabs that already exist only re-adds Magit and the side panel and rebuilds the agenda view in the =agenda= tab.
+
+Set the repos in =local.el=:
+
+#+begin_src emacs-lisp
+  (setq me/workspace-default-repos '("~/repos/dotfiles/" "~/repos/some-other-project/"))
+#+end_src
+
+* Buffer isolation
+
+=tabspaces= gives every tab its own buffer list. =C-x b= (~consult-buffer~) shows the buffers of the current tab only, through a Consult source defined for it; the global source is hidden. A few buffers belong to every tab: =*scratch*=, =*Messages*=, =*Warnings*=, the straight and native-compile logs.
+
+* The side panel
+
+Dirvish is both the file explorer (=C-c f=) and, through =dirvish-side= (=C-c F=), the project sidebar: one panel per tab, following the file of the current buffer. Dirvish scopes its sessions per tab, so there is no syncing code.
+
+- =RET= or a click expands a directory in place and opens a file in the main window.
+- Drag the edge to change the width. Hovering a name that the width cuts off shows it whole.
+- =C-c F= focuses a visible panel from any window; from inside the panel it toggles it away.
+- Line numbers are off in the panel; the panel keys are in [[file:Keybindings.org][Keybindings]].
+
+* Sessions survive restarts
+
+=tabspaces-session= writes every tab's buffer list to =var/tabspaces-session.eld= when Emacs exits. It never restores by itself, because Emacs is also started for one-off system files. =C-c W= restores on demand:
+
+- Only buffers come back. Window layouts are dropped on purpose, because they conflict with Dirvish side windows.
+- Each side panel is rebuilt from its directory once startup is over.
+- Terminals (ghostel, Claude) are skipped, not resurrected as empty shells.
+- You land on the first saved tab.
+
+* Projects
+
+=project.el= finds the root of the repo. Keys under =C-c p=: =f= find file, =p= switch project, =b= project buffers, =s= ripgrep, =r= query-replace. Archives (=*.zip=, =*.tar=, =*.jar=, =*.elc=…) are ignored by project file lists. When a project is killed, file buffers, Dired, compilation, diff and comint buffers go with it; Magit and help buffers do not.
+
+* Terminal
+
+=ghostel= (libghostty-vt) is the only terminal. Its native module lives in =var/ghostel/= and is downloaded as a prebuilt binary on first use; no toolchain is needed. =C-c t= opens it at the project root, named after the project. The same terminal runs Claude Code ([[file:Claude-Code.org][Claude Code]]). In =ghostel=, =C-c C-t= enters copy mode: output pauses, the buffer is read-only and the usual search and marking work over the whole scrollback; =q= leaves it.
+
+* How it works
+
+- ~me/open-repo-workspace~ (=custom.el=, section Workspace) is the whole setup of one repo: tab, Magit, side panel.
+- Tab names are repo names. The tab bar also marks Claude sessions that wait or finished ([[file:Claude-Code.org][Claude Code]]).
+- Dirvish side panels have four small fixes in =custom.el= (stale index after =find-file=, width draggable, tab restamp after closing an earlier tab, tooltip for cut-off names). Each carries a =[fix]= note.
+- =tabspaces-session-project-session-store= is nil: one global session file instead of a file inside every repo.

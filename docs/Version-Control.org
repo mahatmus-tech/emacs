@@ -1,0 +1,33 @@
+#+TITLE: Version Control
+#+OPTIONS: toc:2 num:nil
+
+Back to [[file:Home.org][Home]].
+
+| Package   | Role                                                                                       |
+|-----------+--------------------------------------------------------------------------------------------|
+| Magit     | The Git porcelain: =M-x magit-status=, =magit-dispatch=. Worktrees are listed in the status buffer |
+| Forge     | GitHub/GitLab merge requests and issues inside Magit                                       |
+| pr-review | Inline review comments on the diff of a merge request (GitLab support is experimental)     |
+| ediff     | Side by side, plain windows (a Wayland fix); electric-pair and paredit are off in ediff buffers |
+| Dirvish   | =v= in a Dirvish buffer opens its version-control menu                                     |
+
+* Merge requests
+
+1. Create a personal access token for the host and put it in =~/.authinfo= (Forge's own setup guide for GitLab describes the line).
+2. List the accounts or groups that are yours in =local.el=:
+   #+begin_src emacs-lisp
+     (setq me/forge-owned-accounts '(("your-user-or-group")))
+   #+end_src
+3. In Magit, pull the topics with Forge. Forge lists 60 open merge requests and hides the closed ones.
+4. In a Forge topic, =C-c C-r= (~me/pr-review-forge-at-point~) opens that merge request in pr-review; outside a topic it asks which one. pr-review reuses the Forge credentials.
+
+Magit shows buffers in the same window except diffs, and it asks for the GPG passphrase in the minibuffer (=epg-pinentry-mode= is =loopback=).
+
+* Review with Claude
+
+- =C-c r= (~me/claude-review-branch~) opens Claude for the project and sends =/code-review= for the current branch ([[file:Claude-Code.org][Claude Code]]).
+- =C-c m= on a diff hunk (new-side line), a line or a region types a review comment into a Claude session you pick ([[file:OpenSpec.org][OpenSpec]]).
+
+* Docker
+
+=C-c d= opens the Docker Compose transient; see [[file:Languages.org][Languages]].

@@ -1,0 +1,48 @@
+#+TITLE: Languages
+#+OPTIONS: toc:2 num:nil
+
+Back to [[file:Home.org][Home]].
+
+* Clojure
+
+Clojure is the main language.
+
+| Piece                 | Role                                                                          |
+|-----------------------+-------------------------------------------------------------------------------|
+| =clojure-ts-mode=     | Tree-sitter editing mode for =.clj .cljs .cljc .edn=                          |
+| =clojure-mode=        | Stays installed: CIDER depends on it                                          |
+| CIDER                 | REPL, jack-in or connect, inline evaluation, documentation                    |
+| Eglot + =eglot-booster= | LSP navigation and completion through =clojure-lsp=; a native binary speeds up JSON parsing |
+| Flymake               | Diagnostics; =M-g f= lists them through Consult                               |
+| Paredit               | Structural editing, including the REPL                                        |
+| dumb-jump             | Fallback for definitions when no session or LSP is available                  |
+
+~major-mode-remap-alist~ redirects the old modes to the =-ts-= variants lazily: nothing loads at startup, the first =.clj= file loads the mode. Grammars (=clojure=, =regex=, =markdown-inline=) compile into =tree-sitter/= on first use and need a C compiler. If a =.clj= file opens in =clojure-mode=, the remap in the =:init= of =clojure-ts-mode= is gone.
+
+CIDER defaults: =clj= with =deps.edn= as the build tool, errors only in the REPL, no jump to the error, symbol at point without a prompt, xref for =M-.= and =M-,=, =fipp= for printing, REPL history kept in =var/=, 500 KB REPL buffer, save the file before loading it. The reason for each is a =;.= note in the =cider= block of =init.el=.
+
+Per-project CIDER settings (=cider-send-*= and similar) live in each repository's =.dir-locals.el=, not here. Approvals you give for them are stored in =custom-set.el=. The =C-c j= prefix is reserved for those project bindings.
+
+* Tree-sitter
+
+=treesit-language-source-alist= (Languages → Settings in =init.el=) names the grammar sources; the YAML and Dockerfile grammars are pinned because their node names must match the font-lock rules of Emacs 30. Build a missing grammar with =M-x treesit-install-language-grammar= (needs =git= and a C compiler). Grammars land in =tree-sitter/=. The =json= grammar is declared by =ob-json= for JSON blocks in Org.
+
+* YAML, Docker
+
+- =yaml-ts-mode= opens every =.yml= and =.yaml=, compose files included. The old =docker-compose-mode= was dropped: its parent fought with =yaml-ts-mode= over =auto-mode-alist=.
+- =dockerfile-ts-mode= opens =Dockerfile=, =Dockerfile.*= and =*.dockerfile=.
+- Both need an explicit =:mode= because their own registration only runs when the file loads, and nothing loads under always-defer.
+- =C-c d= opens the =docker-compose= transient; the =docker= package manages containers and images.
+
+* Ledger (hledger)
+
+=ledger-mode= opens =.journal= files and runs =hledger=, not =ledger=. =C-c C-o C-r= (~ledger-report~) offers =bal=, =reg= and =is -M=. hledger reads the journal named by the =LEDGER_FILE= environment variable, so a report run from any included journal covers the whole ledger. =hledger-mode= is installed without a file association so that you can try it on the same buffer with =M-x hledger-mode=; it is a trial, keep the winner and drop the other.
+
+* Emacs Lisp
+
+Diagnostics come from the built-in =flymake= (the checker of this config; flycheck is not used): ~me/flymake-elisp-setup~ drops checkdoc and gives the byte-compile backend the =load-path=. =highlight-defined= colours known symbols, =paren-face= dims parentheses, paredit and rainbow delimiters are on.
+
+* Markdown, awk, web
+
+- =markdown-mode=: =README.md= opens in =gfm-mode=; =C-c C-e= is =markdown-do=.
+- awk: 2-space indent with spaces. JavaScript and CSS: 2 spaces.

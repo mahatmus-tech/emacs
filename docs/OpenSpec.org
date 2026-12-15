@@ -1,0 +1,105 @@
+#+TITLE: OpenSpec
+#+OPTIONS: toc:2 num:nil
+
+Back to [[file:Home.org][Home]].
+
+[[file:Claude-Code.org][Claude Code]] plans and delivers work as OpenSpec /changes/ (proposal, design, specs, tasks) and, above them, /features/ (a goal, decisions and rounds run by a supervisor). The =me-spec= package (=local-packages/me-spec/=) lets you read, answer and drive all of that from Emacs. Four files make it up:
+
+| File                    | Role                                                                    |
+|-------------------------+-------------------------------------------------------------------------|
+| =me-spec.el=            | Lookup of an ID, viewer of whole files, the Markdown-to-Org conversion   |
+| =me-spec-cockpit.el=    | The cockpit panel                                                       |
+| =me-spec-agents.el=     | Claude sessions: comment, resume, last answer, type a request into one  |
+| =me-spec-org.el=        | Links between Org tasks and changes                                     |
+
+Setup: set ~me/spec-store~ in =local.el= to the store's =openspec= directory (the one that holds =features/= and =changes/=). Without it the commands stop with a message that names the variable. =pandoc= must be on =PATH= (without it the raw Markdown is shown and a message says so).
+
+Everything that "types" a request writes it into the input of a Claude session you pick and never submits it. You read it and press =RET=.
+
+* Lookup by ID (=C-c s=, =C-c S=)
+
+When Claude or the supervisor cites =D27=, =Q14= or a task such as =3.2=, put point on it (in the Claude buffer too) and press =C-c s= (~me/spec-lookup~).
+
+- The ID under point is the initial input. Candidates show the ID, the owner (feature or change) and the title; the one under the cursor is previewed after a quarter of a second. =C-g= puts the windows back; confirming leaves the preview shown.
+- *Scope*: the candidates come from the feature whose =goal.md= names this worktree as =Worktree:= and this branch as =Branch:= (its =decisions.md=, plus the =design.md= decisions and =tasks.md= tasks of the changes under =Changes:=) and from an active change named like the branch. With no match, every change and feature of the store is offered, grouped by owner. When an ID exists in several places the feature's comes first; and when the line under point names a feature or change ("a D9 da feature …"), that owner's item comes first.
+- =C-c S= (~me/spec-open-artifact~) picks a change or feature (in scope first, then other active changes, then archived) and one of its files: proposal, design, specs and tasks of a change; goal, decisions, report and the latest round of a feature. The whole file is shown.
+- The text is converted from Markdown to Org with =pandoc= and opens read-only in =*OpenSpec*= with the reading view and a link to the source file at the item's line. The window opens beside the Claude window; =q= closes it.
+
+** With Embark
+
+=C-.= on =D27=, =Q3= or =2.1= in any buffer offers: =s= show (as =C-c s=), =e= visit the source line to write (a question lands after =- Answer:=), =m= type a reference to the item into a session. It asks only when the ID is ambiguous. In code buffers only =Qn= and =Dn= count.
+
+* The cockpit (=C-c O=)
+
+~me/spec-cockpit~ opens =*OpenSpec Cockpit*=, a read-only overview of the store, drawn like the dashboard ([[file:Dashboard-and-Board.org][Dashboard and Board]]). The header line has the date, the totals and the store (=waiting= and =late= coloured when not zero). Sections have a heading and a count; IDs in the constant face; SVG progress bars at a fixed column.
+
+** Sections, top to bottom
+
+| Section            | Content                                                                                            |
+|--------------------+----------------------------------------------------------------------------------------------------|
+| Runs               | The headless steps going on now (supervisor and autopilot): what the step does (=planning=, =coding=, =evidence check=, =code review=, =triage=, =fold=, =verifying=), its change or feature, model/effort/advisor of the last answer, time in the step, next step, last tool call (orange after 10 minutes without one), the round, and a pipeline line such as =✓ coding ─ ◐ evidence check ─ ○ code review ─ ○ triage=. Hidden while nothing runs; read every 10 s |
+| Agents             | Every =claude-code-ide= session of this Emacs: name, state (=● waiting= and =✓ finished= from the tab marks, =◐ busy=, =○ idle=), context used, model and effort, directory; those that need you first |
+| Deliveries         | Each change with open linked Org tasks: progress bar and nearest due date as =MM-DD · Nd left= (orange 3 days before, red when late), nearest first; expanded, its tasks |
+| Features           | One line per feature: supervisor status (=▶ plan=, =▶ run 1/2=, =▶ verify=, =■ stopped: <reason>=), then =round · goals · questions=. Expanded: goal items, questions waiting for you (=review= when the supervisor decided and you have not reviewed), deferred candidates, and one =autopilot= line per change of the last round with its result (=✓ clean=, =■ <reason>=, =■ no result=), open questions (=?=), findings outside the diff (=↗=) and decisions taken without you (=◇=) |
+| Changes            | One line per active change with a bar and =done/total=; expanded, its open tasks, those for you marked =you=. The feature and changes of the current worktree and branch come first, expanded; the rest collapsed |
+| Waiting for you    | (folded) changes whose open tasks are all =(user)=                                                  |
+| Complete           | (folded) complete changes, ready to archive                                                         |
+| Finished           | (folded) features whose supervisor stopped with =goal-met= and leave nothing for you                 |
+| Idle               | (folded) features without a =state= file; its heading counts their questions                        |
+
+A merge request line follows a feature (whose =goal.md= names a worktree and a branch) and a delivery (whose change belongs to such a feature or has the worktree =w= made): =MR !5235 open · pipeline success · ready to merge · 10 notes=, or =no MR=, plus =N commits not pushed=. It is read in the background with =glab= every 5 minutes (~me/spec-cockpit-mr-interval~; =g= reads at once), only for GitLab remotes. A goal-met feature with commits to push, no merge request or an open one stays under Features.
+
+** Keys
+
+| Key        | On                    | Does                                                                                                       |
+|------------+-----------------------+------------------------------------------------------------------------------------------------------------|
+| =?=        | anywhere              | Menu of every key; keys that do not apply at point are dimmed                                              |
+| =RET=      | any line              | Show the entry rendered beside the window (question or task like =C-c s=; feature, goal item or deferred line: its =goal.md=; change: its =tasks.md=); on an agent switch to the session; on an autopilot line or finding open the report; on a decision the =design.md= |
+| =g=        | anywhere              | Read the store again                                                                                       |
+| =TAB=      | section               | Fold                                                                                                       |
+| =F=        | anywhere              | Focus view: only what waits for you, unfolded (agents waiting or finished, deliveries late or due within 3 days, features with a question or an autopilot report with something unfixed or a merge request to push, changes with a =you= task). =F= again shows all |
+| =s=        | Deliveries            | Limit to a sprint window, 14 days by default (~me/spec-cockpit-sprint-days~; =C-u 7 s= for another length); =s= again shows all. A delivery without a date stays out |
+| =t=        | change or delivery    | Create its Org task (an =INBOX= heading with =CREATED= and =OPENSPEC=, appended to ~me/spec-org-task-file~); if one exists, go there |
+| =D=        | delivery or Org task  | Set the task's deadline, so the delivery enters the sprint window                                          |
+| =e=        | question or task      | Open =decisions.md= after =- Answer:= to write your answer (a task: its line in =tasks.md=); saving redraws |
+| =y=        | question marked =review= | Accept the supervisor's decision: the =- Answer:= line becomes =accepted by the user (YYYY-MM-DD)=        |
+| =f=        | deferred line         | Type =/opsx-supervisor <feature>: redija o texto de /openspec-propose para o DFn (<title>)= into a session |
+| =r=        | feature               | Type =/opsx-supervisor <feature>= into a session (pick one opened in the feature's worktree)               |
+| =k=        | feature               | Stop its running supervisor unit (asks first)                                                              |
+| =h=        | feature               | Show its =handback.md=: what its last stop left for you                                                    |
+| =a=        | change or open task   | Type =/openspec-apply-change <change>= (or only a task: =... (só a task 3.2: <title>)=). Applies run in a Sonnet session |
+| =A=        | change                | Type =/openspec-archive-change <change>=; with marked changes (=m= marks, =U= unmarks all) one request for all |
+| =w=        | change                | Work on it in its own git worktree, with a tab and a Claude session                                        |
+| =d=        | change                | Diff of the worktree against the commit where it branched, uncommitted work included; =C-c m= on a hunk comments to a session |
+| =l=        | agent                 | The session's last answer rendered as Org                                                                  |
+| =R=        | agent, change, project | Resume a past Claude session (=claude --resume <id>=) in a new terminal; sessions come from Claude Code's own store, newest first |
+| =N=        | change, delivery, Org task | Type a request for the =org-task= skill to send that task to Notion or update it there              |
+| =o=        | with an MR            | Open the merge request in the browser                                                                      |
+| =P=        | with an MR line       | Type the request to push the branch and open the merge request with the linked task's description (or only push when it is open) |
+| =C=        | change or delivery    | Close it after the merge: asks first, marks the change's open Org tasks =DONE=, then types =/openspec-archive-change …= |
+| =q=        | anywhere              | Quit                                                                                                       |
+
+While the cockpit is shown, it redraws itself within 2 seconds when a session changes state or a =tasks.md=, =goal.md=, =decisions.md=, =state= or autopilot report file changes (~me/spec-cockpit-watch-interval~). Five seconds after Emacs first goes idle, ~me/spec-cockpit-prewarm~ loads the package, the agenda files and the store in separate idle steps, so the first =C-c O= takes 0.1 s instead of 0.9 s.
+
+The context gauge on an agent (=70k/250k 28%=) is orange from 75 % and red from 90 %; its size is =autoCompactWindow= of the Claude settings (~me/spec-agents-context-size~ overrides it).
+
+* Changes linked to Org tasks
+
+A task heading lists the changes it delivers in its =OPENSPEC= property, separated by spaces.
+
+| Key / link            | Does                                                                                        |
+|-----------------------+---------------------------------------------------------------------------------------------|
+| =C-c n S=             | ~me/spec-org-link-change~: add a change (active ones, current worktree's first)             |
+| =C-c n s=             | ~me/spec-org-open-change~: open it; asks which when there are several                       |
+| =C-c n p=             | ~me/spec-org-propose~: pick an open Claude session (waiting ones first) and type =/openspec-propose <title> (task Org: <file>:<line>; ...)=. Then read, press =RET=, and link the new change with =C-c n S= |
+| =M-x me/spec-org-create-task= | Create an Org task for a change from anywhere                                       |
+| =[[openspec:CHANGE]]= | In any Org text: asks for one of the change's files and shows it rendered                   |
+| =[[openspec:CHANGE#D27]]= | Shows that item like =C-c s=; archived changes are found by bare name; =C-c C-l= completes |
+
+All of =C-c n s=, =C-c n S= and =C-c n p= work on the heading and on its agenda line. Every agenda line of a linked task ends with =[spec DONE/TOTAL]=, the progress of its change (names in the tooltip). The cockpit lists, under each change, the agenda headings linked to it, and =RET= goes to the heading.
+
+* Where it is in the config
+
+- =init.el=: the =me-spec*= blocks in Org → Packages; the Embark actions for IDs.
+- =custom.el=: ~me/claude-attention~ and the tab bar count ([[file:Claude-Code.org][Claude Code]]).
+- Tests: =make check-packages= runs the ERT suites of all four files.

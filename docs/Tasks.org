@@ -1,0 +1,100 @@
+#+TITLE: Tasks
+#+OPTIONS: toc:2 num:nil
+
+Back to [[file:Home.org][Home]].
+
+Org-mode as a task manager, a full replacement of a Todoist-style app, on stock Org. =C-c c= (capture) and =C-c a= (agenda) are the daily entry points.
+
+* The model
+
+** States
+
+#+begin_example
+  INBOX → TODO → NEXT → WAIT → DONE / CANCELED
+#+end_example
+
+| Keyword    | Key  | Meaning                                                              |
+|------------+------+----------------------------------------------------------------------|
+| =INBOX=    | =i=  | Captured, not processed yet                                          |
+| =TODO=     | =t=  | Accepted, not started                                                |
+| =NEXT=     | =n=  | The next action                                                      |
+| =WAIT=     | =w=  | Waiting for someone; asks for a note when set, logs the time when left |
+| =DONE=     | =d=  | Finished; logs the closing time                                      |
+| =CANCELED= | =c=  | Dropped (one L); asks for a reason                                   |
+
+Closing logs the time. Logs go into a drawer. Changing a deadline or a schedule asks for a note.
+
+** Priorities and tags
+
+- =[#A]= is P1, =[#B]= is P2, =[#C]= is P3, no cookie is P4. The default is =C=.
+- Context tags (mutually exclusive, set with =C-c C-q=): =@work= =@home= =@computer= =@phone= =@errand=.
+- Free tags: =recurring=, =milestone=, =someday=, =urgent=. =milestone= is never inherited ([[file:Dashboard-and-Board.org][Dashboard and Board]]).
+
+** Categories: one list drives everything
+
+~me/org-agenda-categories~ in =custom.el= has one entry per category: =(key label file has-agenda-view face [parent])=. From one entry the config derives:
+
+- a capture template (key = the entry's key),
+- a refile target,
+- if the flag is set, a dedicated agenda view (the upper-case key),
+- a coloured source in the calendar.
+
+The default has =w= Work, =h= Home and =l= Learn (no view of its own). *Add a category by adding a line there, or in =local.el= with =append=*, never by editing the four lists separately. Files are relative to ~me/org-directory~, e.g. =agenda/work.org=.
+
+* Capture (=C-c c=)
+
+| Key                | Goes to                                                                     |
+|--------------------+-----------------------------------------------------------------------------|
+| =i=                | Inbox, quick, nothing to decide                                             |
+| =t=                | Inbox, with a deadline prompt                                               |
+| per-category key   | Directly into that category's file as a =TODO=                              |
+| =e=, =E=           | A Google Calendar event for the first / second calendar of ~me/gcal-calendars~; =C-c G= publishes it ([[file:Calendar.org][Calendar]]) |
+
+Every captured heading gets a =CREATED= property. The first capture into a project file creates its =* Inbox= heading.
+
+* Agenda views (=C-c a=)
+
+| Key                  | View                                                          |
+|----------------------+---------------------------------------------------------------|
+| =d=                  | Today: the day, Next Actions, Inbox needing review            |
+| =u=                  | Upcoming 7 days                                               |
+| upper-case category key | That category's active tasks (an area's view includes its projects) |
+| =I=                  | Inbox Review: everything unprocessed                          |
+| =A=                  | All Active: every TODO, NEXT and WAIT everywhere              |
+| =P=                  | Priority P1 only                                              |
+| =D=                  | Dashboard list: milestones by deadline, tasks grouped by Area / Project / path, one block per cross-cutting tag |
+| =X=                  | Tasks that have a task file and no ticket yet ([[file:Task-Files-and-Meetings.org][Task Files and Meetings]]) |
+
+The day view shows a time grid (08:00 to 20:00 every two hours) and warns of deadlines 3 days ahead. Done items are hidden. Groups in the Dashboard view fold with =TAB= (on a task line =TAB= still jumps to the entry). =org-super-agenda= is on for the grouping; =org-habit= draws habit graphs.
+
+Agenda files are every =.org= under =<root>/agenda/=, =gcal-*.org= included. The list is computed when Org loads, so a new =gcal-*.org= file appears after a restart.
+
+* Daily routine
+
+1. Capture everything with =C-c c i=.
+2. Process the inbox (=C-c a I=): turn =INBOX= into =TODO=, add a priority and a date, refile with =C-c C-w= to the right category, or refile to =someday.org= when it is not actionable.
+3. Plan the day with =C-c a d=. Mark the one thing to do next as =NEXT=.
+4. Archive finished work: =C-c C-x C-a= for the entry at point, =C-c C-x C-S-a= for every =DONE= and =CANCELED= entry of the file. The dashboard and the daily still count archived tasks.
+
+* Hierarchy: area → project → front → milestone → task
+
+| Level     | What it is                                                                                   |
+|-----------+----------------------------------------------------------------------------------------------|
+| Area      | A top-level entry of ~me/org-agenda-categories~                                              |
+| Project   | An entry with a sixth field, the key of its parent area. Appended in =local.el=; an area's view spans its children, a project keeps its own template, refile target and calendar colour |
+| Front     | A level-1 heading in a project file                                                          |
+| Milestone | Any heading tagged =:milestone:=                                                             |
+| Task      | A TODO below                                                                                 |
+
+A milestone's progress is counted from the TODO states below it, never read from the =[n/m]= cookie, so a stale cookie cannot mislead. Put =DEADLINE= on milestones, not on every task: milestones then show up in the daily view and tasks stay undated unless an external date is real. A milestone needs at least one TODO below it, otherwise it reads 0/0. Progress cookies draw as bars through =org-modern=.
+
+The dashboard turns this tree into pictures and risk: [[file:Dashboard-and-Board.org][Dashboard and Board]].
+
+* Where things are
+
+| Item                                          | Place                                   |
+|-----------------------------------------------+-----------------------------------------|
+| Keywords, tags, capture, refile, views        | =init.el=, Org → Settings               |
+| Categories, calendar sources, helpers         | =custom.el=, Org                        |
+| Project entries, crosscutting tags, sprint start | =local.el=                           |
+| Org root                                      | ~me/org-directory~ (default =~/org=)    |

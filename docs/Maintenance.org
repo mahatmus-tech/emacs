@@ -1,0 +1,82 @@
+#+TITLE: Maintenance
+#+OPTIONS: toc:2 num:nil
+
+Back to [[file:Home.org][Home]].
+
+* Performance
+
+Startup takes about half a second. How:
+
+- =early-init.el= disables =package.el=, raises =gc-cons-threshold= to its maximum while booting and empties =file-name-handler-alist=; both are restored after startup. At =emacs-startup-hook= the threshold becomes 16 MB and =gc-cons-percentage= returns to 0.1.
+- =straight-cache-autoloads= merges every autoload into one file.
+- =use-package-always-defer t=: nothing loads unless a block names a trigger (=:hook=, =:bind=, =:commands=, =:mode=, =:demand=). Heavy UI packages (Corfu, Vertico, Dirvish, doom-modeline, which-key, gcmh) hang on =after-init=, so they start right after the frame is visible.
+- [[https://github.com/emacsmirror/gcmh][gcmh]]: a 256 MB GC threshold while you work, 16 MB when idle.
+- The Org panels warm up in idle moments (cockpit, reminders, dashboard snapshot) instead of at startup.
+
+Measure: =M-x emacs-init-time= reports the last start. =M-x profiler-start= and =profiler-report= show where time goes. Judge a hook that runs on every file with =(benchmark-run 10 (fn))=.
+
+* Checks
+
+#+begin_src shell
+  make check            # parens, batch startup, local packages
+  make check-parens     # reads every top-level form of init.el, custom.el, early-init.el
+  make check-init       # starts the whole config in batch mode; must end with INIT OK
+  make check-packages   # byte-compile (warnings are errors), checkdoc and ERT of the local packages
+#+end_src
+
+=check-packages= covers =me-panel=, =me-dashboard=, =me-task=, =me-meeting= and =me-spec=; every package and every step runs even after a failure, so one run shows everything that is wrong. GitHub Actions (=.github/workflows/check.yml=) runs the package suites on Emacs 29.4 and 30.1. CI has no window system: no SVG, and =image.el= is not loaded, so code that needs them must guard it.
+
+* Troubleshooting
+
+| Symptom                                                         | Cause and fix                                                                               |
+|-----------------------------------------------------------------+---------------------------------------------------------------------------------------------|
+| Pasting from Chrome or an Electron app gives =?= for =ç ã é=    | The Latin-1 clipboard targets must stay removed (=selection-converter-alist= loop in Core → Usability) |
+| A =.clj= file opens in =clojure-mode=                           | The =major-mode-remap-alist= in the =:init= of =clojure-ts-mode= is gone                    |
+| Paredit does not turn on in a buffer                            | The file has a git conflict marker (=<<<<<<<=); resolve it                                  |
+| A package "does not load"                                       | Warnings of type =comp= and =emacs= are suppressed: =(setq warning-suppress-types nil warning-suppress-log-types nil)= to see them |
+| *Warnings* says =Missing 'lexical-binding' cookie= (Emacs 31)   | A loaded file lacks =-*- lexical-binding: t -*-= on its first line; generated files need it too |
+| Month view of the calendar dies with =wrong-number-of-arguments= | =calfw-blocks= is on the wrong branch; it must be =develop=. After switching, delete =straight/build/calfw-blocks= and let the next start rebuild |
+| =C-c g= asks for a passphrase                                   | tokens are encrypted symmetrically without a GPG key: once per session                      |
+| A new =gcal-*.org= file is not in the agenda                    | =org-agenda-files= is computed when Org loads; restart                                      |
+| Mermaid block runs and no result appears                        | =org-babel-default-header-args:mermaid= must keep =(:results . "file") (:exports . "results")= |
+| Mermaid labels lose their spaces                                | mermaid-cli 11.x with =htmlLabels:false=; pin 10.9.1 in ~me/mermaid-cli-path~              |
+| Org images do not show on open                                  | Use =org-startup-with-link-previews=; the old =org-startup-with-inline-images= alias is reset by Org 9.8 |
+| org-roam shows duplicate nodes                                  | A =backup-*/= directory under =roam/= copies notes with the same =:ID:=; the exclude regexp covers that name |
+| Org tables or the header grid look misaligned after a font change | =M-x me/org-reading-retune=                                                               |
+| =straight= warns about versions of =org-gcal= dependencies      | =straight-check-dependency-versions= is nil on purpose                                      |
+| The terminal shows nothing in a batch test                      | Batch Emacs cannot render ghostel; test in a graphical instance                             |
+
+* Do not remove
+
+Each of these looks removable or wrong. Each is a verified fix and carries a =[fix]= note in the file.
+
+- The =selection-converter-alist= loop (clipboard).
+- =winner-dont-bind-my-keys t= (its keys collide with paredit's slurp and barf).
+- =transient= and =compat= from straight, not built-in (Magit and Forge need the newer versions).
+- The explicit =:mode= of =yaml-ts-mode= and =dockerfile-ts-mode=.
+- The =:demand t= of =org-re-reveal=, =htmlize=, =ob-json=, =ob-mermaid=, =ox-html=: export and babel backends must exist before the first export or =C-c C-c=.
+- =org= and =project= as built-ins (straight's recipes would shadow the versions Emacs ships). The Org block must stay before the packages that depend on Org.
+- =flymake= as the only checker; do not reinstall flycheck.
+- ~eglot-confirm-server-edits~ (the new name).
+- =custom-file= pointing to =custom-set.el=, set right after =custom.el= loads.
+- =gc-cons-percentage= returning to 0.1 at startup end.
+- The =org-roam= exclusion of =backup-*/=.
+- =local.el= only referencing symbols that =custom.el= defines.
+
+* Generated and machine-local files
+
+| Path                                             | What                                                | Safe to delete        |
+|--------------------------------------------------+-----------------------------------------------------+-----------------------|
+| =custom-set.el=                                  | Customize output, safe-local approvals              | Yes; approvals return on use |
+| =frame-colors.el=                                | Last theme's colours for the first frame            | Yes                   |
+| =var/=, =etc/=                                   | no-littering state: history, sessions, tokens, boards, mermaid config | Yes, except tokens (=var/oauth2-auto.plstore=) and ghostel's module (=var/ghostel/=, re-downloaded) |
+| =tree-sitter/=                                   | Compiled grammars                                   | Yes; rebuilt on demand |
+| =eln-cache/=, =straight/=                        | Native-compile cache, package clones and builds     | Only on purpose: it re-downloads every package |
+| =.org-generic-id-locations=                      | Org ID index                                        | Yes                   |
+| =local.el=                                       | Your values                                         | No                    |
+
+Package updates (=straight-pull-all=, =straight-rebuild-all=, =straight-normalize-all=) are deliberate acts; run them yourself and then =make check=.
+
+* Writing docs
+
+New feature: a paragraph in the page of its area, plus its keys in [[file:Keybindings.org][Keybindings]] and, if it adds a page, a line in [[file:Home.org][Home]]. Keep the =;>= note in the config about /why/ and put the /how to use/ here. Links between pages are plain Org file links (a =file:= link to the page, with the title as its description), which Emacs and GitHub both follow.

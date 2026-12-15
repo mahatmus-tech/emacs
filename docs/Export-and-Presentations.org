@@ -1,0 +1,58 @@
+#+TITLE: Export and Presentations
+#+OPTIONS: toc:2 num:nil
+
+Back to [[file:Home.org][Home]].
+
+* Self-contained HTML (=C-c C-e h h=)
+
+Export uses =ox-html= with =htmlize=:
+
+- Pick a CSS theme per file with =#+HTML_THEME: name=. A theme is a folder =ox-html-themes/<name>/= with =style.css= and =assets/=, registered in ~me/ox-html-theme-alist~ (name → (css-file . postamble-logo-file-or-nil)). Only =default= ships with the repository; any other folder is gitignored, so employer themes stay outside it (see =local.el.example=).
+- Images, including generated diagrams, are inlined as base64: the exported file is one portable page with no external assets.
+- Source blocks are coloured with inline CSS (survives clients that strip =<style>=).
+- HTML5 with semantic sections; no table of contents, no section numbers, no "Created by Org" footer, no validation link.
+- There is no custom export command: it is the standard =C-c C-e h h=. (The old =C-c h= was removed on purpose.)
+
+The dashboard and the board export through the same pipeline ([[file:Dashboard-and-Board.org][Dashboard and Board]]).
+
+* Source blocks (=C-c C-c=)
+
+| Language  | Notes                                                                                   |
+|-----------+-----------------------------------------------------------------------------------------|
+| Clojure   |                                                                                         |
+| shell     | Used by the ledger notes to run hledger reports                                         |
+| Scheme    |                                                                                         |
+| =json=    | =ob-json= pretty-prints through =jq=; highlighted by =json-ts-mode=                      |
+| =mermaid= | Diagrams, below                                                                         |
+
+** Trusted directories
+
+Source blocks run without a prompt in Org files under the Org root and under this config directory. Any other file asks first, and so does a buffer with no file. Extend the list in =local.el=:
+
+#+begin_src emacs-lisp
+  (setq me/org-babel-trusted-directories '("~/notes"))
+#+end_src
+
+* Mermaid diagrams
+
+#+begin_example
+  #+begin_src mermaid :file diagram.svg
+  graph LR; A --> B
+  #+end_src
+#+end_example
+
+=C-c C-c= renders the block to SVG and shows it inline.
+
+- Colours and the font come from the active theme. ~me/mermaid-write-config~ writes =var/mermaid-config.json= (Mermaid's =base= theme, the default, link and shadow faces, the prose font) and rewrites it on every theme switch. It is generated; do not edit it.
+- =htmlLabels= stays off, so labels are plain SVG text and keep their spaces. Mermaid-cli 11.x strips spaces inside multi-word labels under that setting; pin a 10.9.1 binary with ~me/mermaid-cli-path~ if you meet it.
+- A diagram file changes only when its block runs again: it keeps the colours of the theme that was active then, also in the HTML export.
+- Chromium is used instead of Puppeteer's own browser (=mermaid-puppeteer-config.json=).
+- Inline images are at most as wide as the window and at most ~me/org-image-max-height-fraction~ (0.9) of its height, and are refitted 0.3 s after a resize.
+
+* Presentations (=C-c C-e R R=)
+
+[[https://gitlab.com/oer/org-re-reveal][org-re-reveal]] exports any Org file to a reveal.js HTML5 deck.
+
+* Callouts and tables in export
+
+The callout cards and box tables of the [[file:Org-Reading-View.org][reading view]] are display-only; they do not affect the exported HTML.

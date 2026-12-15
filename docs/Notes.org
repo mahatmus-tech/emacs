@@ -1,0 +1,38 @@
+#+TITLE: Notes
+#+OPTIONS: toc:2 num:nil
+
+Back to [[file:Home.org][Home]].
+
+Linked notes use [[https://www.orgroam.com][org-roam]]. Notes are Org files under =<org root>/roam/=, each with an =:ID:= and a =#+title:=; links between them show up as backlinks.
+
+* Keys
+
+| Key       | Command                  | Does                                                   |
+|-----------+--------------------------+--------------------------------------------------------|
+| =C-c n f= | ~org-roam-node-find~     | Find a note by title, or create it                     |
+| =C-c n i= | ~org-roam-node-insert~   | Insert a link to a note (creates it when missing)      |
+| =C-c n l= | ~org-roam-buffer-toggle~ | Backlinks of the note at point                         |
+| =C-c n c= | ~org-roam-capture~       | Capture a new note                                     |
+| =C-c n g= | ~org-roam-graph~         | Graph of the notes                                     |
+
+The node list shows the title and the tags.
+
+* Capture templates
+
+| Key | Template   | File                                      | Tags               |
+|-----+------------+-------------------------------------------+--------------------|
+| =d= | Default    | =resources/<slug>.org=                    |                    |
+| =l= | Aprendizado | =resources/learn/<slug>.org=             | =:learning:=       |
+| =p= | Pessoal    | =resources/home/<slug>.org=               | =:personal:=       |
+| =r= | Receita    | =resources/home/cooking/<slug>.org= (sections Ingredientes, Modo de preparo) | =:personal:cooking:= |
+
+Add your own (work targets, for example) in =local.el= with ~me/roam-work-templates~; it takes the same shape as =org-roam-capture-templates= entries and is spliced in after the generic ones. Use =:finalize me/org-roam-capture-finalize= so the new note opens and the side panel follows it.
+
+Task files and meeting notes are roam notes too, under =roam/projects/<company>/= ([[file:Task-Files-and-Meetings.org][Task Files and Meetings]]).
+
+* Notes
+
+- Every note opens in the [[file:Org-Reading-View.org][reading view]].
+- =org-roam-db-autosync-mode= keeps the database current.
+- Directories named =backup-*/= are excluded from the database: deck backups copy their notes with the same =:ID:= and would duplicate every node.
+- Org IDs are tracked in =.org-generic-id-locations= (gitignored).

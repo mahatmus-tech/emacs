@@ -1,0 +1,54 @@
+#+TITLE: Calendar
+#+OPTIONS: toc:2 num:nil
+
+Back to [[file:Home.org][Home]].
+
+Three parts work on the same agenda files: a calendar view (=C-c C=), a two-way Google Calendar sync (=C-c g=) and desktop reminders. Nothing here loads at startup.
+
+* Calendar view (=C-c C=)
+
+~me/calendar~ opens the agenda files as a week of time blocks, drawn by [[https://github.com/kiwanami/emacs-calfw][calfw]] 2.0 and [[https://github.com/haji-ali/calfw-blocks][calfw-blocks]] (the =develop= branch).
+
+- Entries with a time (=<2026-08-12 Wed 10:00-11:30>= or a timed =SCHEDULED=) become blocks sized by their duration; without a duration, one hour. The day starts at 07:00.
+- All-day entries and multi-day ranges sit in the strip at the top.
+- Each category draws in its own theme colour (work: function-name face, home: string face, learn: type face; =inbox.org= and =someday.org= in grey), and each Google calendar in its own face from ~me/gcal-calendars~.
+- Brazilian national holidays show in the cells (~calendar-holidays~; the US-centric stock list is replaced).
+
+Keys: see [[file:Keybindings.org][Keybindings]] (=RET= jumps to the entry, =SPC= opens that day's agenda, =D W T M= switch view, =f b n p < >= move, =t= today, =M-g= go to date, =g= refresh, =q= bury). After =SPC= the agenda resets the calendar's markers: =RET= works again after =g=.
+
+** How it works
+
+calfw-blocks only understands =calfw-event= structs, while calfw-org still returns strings. ~me/calendar--org-source~ (=custom.el=) wraps the collector and converts each agenda item: with a time to an event with start and end, without one to a one-day period. =calfw-blocks-org.el= is deliberately never loaded: it advises with the wrong arity for calfw 2.0.
+
+* Google Calendar (=C-c g=)
+
+[[https://github.com/kidd/org-gcal.el][org-gcal]] syncs Google calendars into =agenda/gcal-*.org=, so events appear in =C-c a= and =C-c C= next to tasks.
+
+| Key / action     | Does                                                                                   |
+|------------------+----------------------------------------------------------------------------------------|
+| =C-c g=          | ~org-gcal-sync~: pulls 30 days back and 60 ahead, pushes local edits of entries that are already synced. It never runs by itself |
+| =C-c G=          | ~org-gcal-post-at-point~: publishes the entry at point to its calendar                |
+| =C-c c e= / =E=  | Capture a new event for the first / second calendar; publish it with =C-c G=          |
+
+New events are the =e= capture template, or any heading with a =:calendar-id:= property and an =:org-gcal:= drawer that holds the timestamp. =org-gcal-sync= only pushes entries that are already managed; a new entry needs =C-c G=.
+
+** Setup
+
+1. List your calendars in =local.el=: ~me/gcal-calendars~ is =(calendar-id file label face)= per calendar. It feeds ~org-gcal-fetch-file-alist~, the capture templates and the colours of the calendar view.
+2. Put the OAuth client id and secret of a Google Cloud project in =~/.authinfo=: =machine org-gcal login ID password SECRET=.
+3. Run =C-c g=. The first sync of each calendar opens the browser for consent. Each calendar id has its own token, so a work calendar can use the work account.
+4. Tokens are kept in =var/oauth2-auto.plstore=, encrypted. Without a GPG key the encryption is symmetric and the passphrase is asked once per session.
+
+The cancelled keyword is =CANCELED= (one L), the one of this config.
+
+* Meeting notes
+
+A meeting is an event heading in =gcal-*.org=: =C-c n m= opens its note ([[file:Task-Files-and-Meetings.org][Task Files and Meetings]]).
+
+* Reminders
+
+The built-in =appt= turns every entry of today that has a time (a timed =SCHEDULED=, a plain =<… 10:00>= timestamp, a synced Google event) into desktop notifications through D-Bus: 10, 5 and 0 minutes before, the last one marked critical. The mode line counts down.
+
+- ~me/appt-refresh~ runs after the first idle minute and after each later one, so new entries, =C-c g= syncs and the next day are picked up without a refresh key.
+- An =APPT_WARNTIME= property on an entry changes its first warning (in minutes).
+- No diary file is used.

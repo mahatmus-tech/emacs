@@ -1,0 +1,42 @@
+#+TITLE: Task Files and Meetings
+#+OPTIONS: toc:2 num:nil
+
+Back to [[file:Home.org][Home]].
+
+An agenda heading is one line. When a task needs text (what to do, context for an AI assistant, merge requests, a log), it gets a /task file/. A calendar event gets a /meeting note/. Both live under =roam/projects/<company>/= and both are found from the agenda or from the heading.
+
+* Profiles
+
+The company comes from the agenda or calendar file: a line =#+PROPERTY: TASK_PROFILE <company>= at the top. Without it the commands stop and say so. Only files that have this line take part in the board, the daily and the exports.
+
+* Task files (=C-c n t=)
+
+=C-c n t= (~me/task-open~) on a heading, or on a task line of an agenda buffer, opens its task file, creating it the first time under =roam/projects/<company>/tasks/= from =roam/resources/task-template.org=.
+
+- The *heading* keeps the state (TODO keyword, deadline) and the properties =TASK_FILE=, =TASK_REF=, =TASK_URL=, =TASK_TYPE=, =TASK_MR=, =TASK_EXPORTED=.
+- The *task file* keeps the text: =Task= (what goes to the team's board), =Contexto IA=, =MR=, =Log=.
+- The table at the top is a =columnview= dynamic block read from the heading. It refreshes every time =C-c n t= opens the file; =C-c C-c= on the block refreshes it by hand.
+- =C-c a X= lists open tasks that have a task file and no =TASK_REF=, that is, not yet sent to the team's board.
+- =C-c n h= exports the task file to HTML ([[file:Dashboard-and-Board.org][Dashboard and Board]]).
+
+** Sending tasks to the team's system
+
+The Claude skill =org-task= writes the same files from the same template. Org is the source of truth. The skill sends a new task to the team's system (Notion) after a confirmation. Afterwards "envia o que mudou" pushes every sent task whose title, TODO keyword, deadline, =TASK_MR= or =Task= section changed since the last send, overwriting the ticket. ~me/task-export-pending~ detects the change against the =TASK_EXPORTED_HASH= property; ~me/task-export-mark~ writes it after each send; both run in a batch Emacs. Nothing is read back from the team's system.
+
+* Meeting notes (=C-c n m=)
+
+A meeting is a calendar event: a heading that org-gcal keeps in =agenda/gcal-*.org= ([[file:Calendar.org][Calendar]]). =C-c n m= (~me/meeting-open~) on the event, or on its agenda line, opens its note, creating it the first time under =roam/projects/<company>/meetings/<date>-<slug>.org= from =roam/resources/meeting-template.org=.
+
+- The note stores the event in its =MEETING_EVENT= property and is found by it, so renaming the event does not create a second note. The event heading is never changed, because org-gcal rewrites it on every sync.
+- Sections: =Pauta= (agenda), =Notas=, =Decisões=, =Ações=. Write each action as an unchecked item (=- [ ]=) under =Ações=.
+- =C-c n a= (~me/meeting-actions-to-inbox~), inside a note, turns every unchecked action into a =TODO= at the end of the =Inbox= of the company's agenda file, with a link back to the note. The item becomes a link to the new heading, so a second run sends only new items. Turn one into a full task with =C-c n t=.
+
+* The daily (=C-c n d=)
+
+~me/daily~ shows a read-only =*Daily*= panel for the team's daily, built from the agenda files that have a =TASK_PROFILE= line:
+
+- what was closed since the previous workday (archive files included) and the =Log= lines written in task files since then,
+- today's work (=NEXT= tasks and open tasks scheduled or due up to today) and today's meetings,
+- the =WAIT= tasks as impediments.
+
+=C-u C-c n d= asks for the first day of the period, for the return from a holiday. The panel keys are in [[file:Dashboard-and-Board.org][Dashboard and Board]].

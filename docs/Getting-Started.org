@@ -1,0 +1,141 @@
+#+TITLE: Getting Started
+#+OPTIONS: toc:2 num:nil
+
+Back to [[file:Home.org][Home]].
+
+* Requirements
+
+- *Emacs 30.1+*. The built-in tree-sitter modes (=yaml-ts-mode=, =dockerfile-ts-mode=), =eglot-confirm-server-edits= and the =C-x w= window prefix are Emacs 30 features. The configuration is developed on Emacs 31.1 (pgtk, Wayland, Hyprland/Omarchy).
+- *git*: =straight.el= clones every package; tree-sitter grammars are fetched with it.
+- *ripgrep* (=rg=): =consult-ripgrep=, =dumb-jump=, project search.
+- *fd*: Dirvish lists large directories with it.
+- *A C compiler* (=cc=): tree-sitter grammars (Clojure, YAML, Dockerfile, JSON) are compiled on first use.
+- *jq*: runs =json= Org babel blocks (=ob-json=).
+
+Optional, only for the matching feature:
+
+| Tool                              | Feature                                                      |
+|-----------------------------------+--------------------------------------------------------------|
+| =clojure-lsp=                     | Eglot for Clojure buffers                                    |
+| =mmdc= (mermaid-cli) + Chromium   | =mermaid= blocks in Org ([[file:Export-and-Presentations.org][Export and Presentations]])      |
+| =pandoc=                          | OpenSpec viewer: Markdown shown as Org ([[file:OpenSpec.org][OpenSpec]])               |
+| =glab=                            | Merge request line of the OpenSpec cockpit                   |
+| =claude= CLI                      | =claude-code-ide= ([[file:Claude-Code.org][Claude Code]])                              |
+| =hledger=                         | Ledger reports ([[file:Languages.org][Languages]])                                   |
+| =emacsclient= + Claude hooks      | Tab marks for waiting/finished Claude sessions               |
+| A GitHub or GitLab token          | Magit/Forge/pr-review ([[file:Version-Control.org][Version Control]])                     |
+| Omarchy                           | Theme and font follow the desktop ([[file:Appearance.org][Appearance]])                |
+
+* Install
+
+#+begin_src shell
+  mv ~/.emacs.d ~/.emacs.d.bak   # back up whatever you have
+  git clone <this-repo-url> ~/.emacs.d
+  emacs
+#+end_src
+
+The first launch bootstraps =straight.el=, then installs every package declared in =init.el=. It downloads a lot and takes a couple of minutes. Later launches take about half a second (deferred loading and one cached autoload file, see [[file:Maintenance.org][Maintenance]]).
+
+Check the result with =make check= (see [[file:Maintenance.org][Maintenance]]).
+
+* Make it yours: =local.el=
+
+The repository ships generic, empty defaults for everything personal. Real values (accounts, repos, Org root, an employer's theme) live in =local.el=, which =.gitignore= keeps out of the repository.
+
+#+begin_src shell
+  cp local.el.example local.el
+#+end_src
+
+Or keep the real file in a dotfiles repository and link it:
+
+#+begin_src shell
+  ln -s ~/path/to/dotfiles/local.el ~/.emacs.d/local.el
+  ln -s ~/path/to/dotfiles/ox-html-themes/your-theme ~/.emacs.d/ox-html-themes/your-theme
+#+end_src
+
+=local.el= loads right after =custom.el=, before any package is fetched. That gives it one rule: it may only reference symbols that =custom.el= defines (variables with generic defaults), never a symbol of an external package. If the file does not exist Emacs starts normally and the features it would configure are absent, they do not error.
+
+** Variables
+
+Every variable is optional. =local.el.example= has the full template.
+
+| Variable                          | Default                  | What it does                                                         |
+|-----------------------------------+--------------------------+----------------------------------------------------------------------|
+| ~me/org-directory~                | =~/org=                  | Root of everything Org: =agenda/= and =roam/= hang under it          |
+| ~me/org-babel-trusted-directories~ | nil                     | Extra directories whose Org files may run source blocks without a prompt (the Org root and this directory are always trusted) |
+| ~me/mermaid-cli-path~             | =mmdc= on =PATH=         | Pin a specific mermaid-cli binary                                    |
+| ~me/prose-font-families~          | =GeistMono Nerd Font=    | Org prose family, best first                                         |
+| ~me/prose-font-scale~             | 1.05                     | Prose size relative to the editor font                               |
+| ~me/editor-font-weight~, ~me/editor-bold-weight~ | =regular=, =bold= | Editor font weights (match the terminal)                       |
+| ~me/spec-store~                   | nil                      | The =openspec= directory of the OpenSpec store ([[file:OpenSpec.org][OpenSpec]])         |
+| ~me/gcal-calendars~               | nil                      | =(calendar-id file label face)= per Google calendar ([[file:Calendar.org][Calendar]])    |
+| ~me/org-agenda-categories~        | Work, Home, Learn        | =(key label file has-agenda-view face [parent])= per category; append your projects ([[file:Tasks.org][Tasks]]) |
+| ~me/org-agenda-crosscutting-tags~ | nil                      | Tags that get their own block in the Dashboard view (=C-c a D=)      |
+| ~me/org-sprint-start~             | nil                      | A Monday that anchors the 14-day sprints ([[file:Dashboard-and-Board.org][Dashboard and Board]])      |
+| ~me/workspace-default-repos~      | this repo                | Repos that =C-c w= opens, one tab each ([[file:Workspaces.org][Workspaces]])                 |
+| ~me/forge-owned-accounts~         | nil                      | Accounts/groups Forge treats as yours ([[file:Version-Control.org][Version Control]])            |
+| ~me/roam-work-templates~          | nil                      | Extra org-roam capture templates ([[file:Notes.org][Notes]])                             |
+| ~me/ox-html-theme-alist~          | =default=                | Extra HTML export themes ([[file:Export-and-Presentations.org][Export and Presentations]])                |
+| ~me/board-html-theme~, ~me/board-task-html-themes~ | =default=, nil | Theme of the HTML board; company → theme of task pages (a company not listed uses =default=) |
+| ~me/spec-org-task-file~           | nil                      | File that receives tasks created from an OpenSpec change             |
+
+Fonts and the spacing of the reading view have their own variables, listed in [[file:Appearance.org][Appearance]] and [[file:Org-Reading-View.org][Org Reading View]]. Change a default there in =custom.el=, or override it in =local.el=.
+
+** Secrets
+
+Nothing secret is stored in the repository.
+
+| What                                | Where                                                                |
+|-------------------------------------+----------------------------------------------------------------------|
+| Forge / pr-review access token      | =~/.authinfo= (see Forge's own setup guide for GitLab or GitHub)     |
+| Google OAuth client id and secret   | =~/.authinfo=: =machine org-gcal login ID password SECRET=           |
+| Google tokens                       | =var/oauth2-auto.plstore=, encrypted (symmetric when there is no GPG key: one passphrase per session) |
+
+* The Org directory
+
+The configuration expects this layout under ~me/org-directory~. Only =agenda/= has to exist for the agenda to work; the rest is created when you first use the feature.
+
+#+begin_example
+  ~/org/
+  ├── agenda/
+  │   ├── inbox.org              capture target ("i", "t")
+  │   ├── someday.org            parking place for tasks that are not actionable yet
+  │   ├── work.org  home.org  learn.org   one file per category (me/org-agenda-categories)
+  │   ├── <project>.org          one per project entry you add in local.el
+  │   ├── gcal-*.org             Google Calendar sync targets (org-gcal)
+  │   ├── *_archive              archived tasks, still counted by the dashboard and the daily
+  │   ├── dashboard.org          one dynamic block, source of the HTML dashboard
+  │   └── dashboard-history.csv  one row per project per day (burn-up sparklines)
+  └── roam/
+      ├── resources/             notes: default, learn/, home/, home/cooking/
+      │   ├── task-template.org      template of a task file
+      │   └── meeting-template.org   template of a meeting note
+      └── projects/<company>/
+          ├── tasks/                 task files (C-c n t)
+          └── meetings/              meeting notes (C-c n m)
+#+end_example
+
+=<company>= comes from a =#+PROPERTY: TASK_PROFILE <company>= line at the top of an agenda file ([[file:Task-Files-and-Meetings.org][Task Files and Meetings]]). Every path goes through ~me/org-file~, so moving the root is one line in =local.el=.
+
+* Fonts
+
+| Font                               | Package (Arch)               | Used for                                      |
+|------------------------------------+------------------------------+-----------------------------------------------|
+| =GeistMono Nerd Font Mono=         | =otf-geist-mono-nerd=        | Editor, 13 pt, Regular weight                 |
+| =GeistMono Nerd Font=              | =otf-geist-mono-nerd=        | Org prose                                     |
+| =CommitMono Nerd Font Mono=        | =otf-commit-mono-nerd=       | The characters =✓ ⇒ ≡=, which Geist Mono lacks |
+| =Symbols Nerd Font Mono=           | =ttf-nerd-fonts-symbols-mono= | The =nerd-icons= family (mode line, Dirvish, completion) |
+
+Missing fonts fall back with a message in =*Messages*=: the editor font to =GeistMono Nerd Font=, then =JetBrainsMono Nerd Font=; the prose font to the monospace editor font.
+
+* First ten minutes
+
+| Do                                  | To see                                                           |
+|-------------------------------------+------------------------------------------------------------------|
+| =C-c e=                             | =init.el= as a folded outline ([[file:Architecture.org][Architecture]])                       |
+| =C-c w=                             | One tab per repo of ~me/workspace-default-repos~, Magit open, side panel, then the agenda tab |
+| =C-c c i=                           | Quick capture into the inbox ([[file:Tasks.org][Tasks]])                                  |
+| =C-c a d=                           | Today's agenda: day, next actions, inbox                         |
+| =C-c D=                             | The project dashboard                                            |
+| =C-c k=                             | Claude Code for the current project                              |
+| =C-h B=                             | Searchable list of every binding                                 |

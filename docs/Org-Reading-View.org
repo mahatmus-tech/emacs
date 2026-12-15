@@ -1,0 +1,108 @@
+#+TITLE: Org Reading View
+#+OPTIONS: toc:2 num:nil
+
+Back to [[file:Home.org][Home]].
+
+Every Org buffer (notes, org-roam pages, capture buffers, task files) is set up for reading by ~me/org-reading-setup~ (=custom.el=, hooked on the =org= block). Nothing changes the buffer text: everything is faces, display properties and overlays. The agenda and other buffers keep their normal look. Most of it applies in graphic sessions only.
+
+* What you get
+
+| Feature                | Behaviour                                                                                   |
+|------------------------+---------------------------------------------------------------------------------------------|
+| Soft wrap              | Long lines wrap at word boundaries (=visual-line-mode=); the line-number gutter is hidden    |
+| Prose font             | Body and headings in =GeistMono Nerd Font= Regular at 1.05 × the editor size                 |
+| Monospace islands      | Tables, inline code and verbatim, source blocks, drawers, dates, checkboxes and heading indentation stay in the editor font and size |
+| Heading scale          | Title 1.9 ×, levels 1 to 3 at 1.6, 1.35, 1.15 ×, deeper levels 1.0 × (=modus-themes-headings=) |
+| Emphasis               | Markers hidden; =org-appear= shows them while point is inside the text                       |
+| Full width             | Text and tables use the whole window; no column cap, so the view follows every resize and zoom |
+| Box tables             | Every table is a Unicode box (below)                                                         |
+| Header grid            | The keyword lines at the top become a label and value grid (below)                           |
+| Callout cards          | =#+begin_resumo= and =#+begin_atencao= blocks (below)                                        |
+| Bullets                | =-= and =*= items draw as =•=, =+= as =◦= (=org-modern-list=); the buffer keeps the original  |
+| Hidden drawers         | The property drawer under a heading takes no row                                             |
+
+The split between prose and code comes from =modus-themes-mixed-fonts= plus ~variable-pitch-mode~ in the Org buffer, so the =default= face and every other buffer are unchanged. ~me/set-prose-font~ pins the =variable-pitch= and =fixed-pitch= families after the editor font and again on every theme switch. If no prose family is installed, Org buffers stay monospace and =*Messages*= says =Prose font: none of (...) installed=.
+
+* Tables
+
+Tables are drawn as boxes by =org-table-wrap= (a display overlay).
+
+- A table that fits keeps its natural width. A table wider than the window wraps inside its cells; a column whose text is at most ~me/org-table-narrow-column-floor~ (12 glyphs) keeps its text whole, and the width comes from the widest column.
+- Rows above the first rule are bold; the box characters are dim; each cell has =org-table-wrap-padding= (2) spaces on both sides.
+- While point is in a table, the box gives way to the Org source, so editing and =org-table-align= work normally. Scrolling does not unwrap and wrap tables.
+- A footnote reference inside a cell shows as plain =[fn:N]= on purpose: Org draws it raised and narrower, which pulled the right border of the row.
+- Zooming (=C-x C-+=) and resizing the window refit tables through ~me/org-reading-refit~.
+- =org-modern-table= is off: it would draw every table a second time over the box.
+
+The package needs fixes that live in =custom.el=: ~me/org-table-wrap-draw-by-display~, ~me/org-table-wrap-measure-bare~, ~me/org-table-wrap-skip-while-scrolling~, ~me/org-table-wrap-add-face~, plus the ones that make the box universal (~me/org-table-wrap-always~, ~me/org-table-wrap-natural-when-fits~, ~me/org-table-wrap-bold-header~, ~me/org-table-wrap-plain-cells~, ~me/org-table-wrap-dim-borders~, ~me/org-table-wrap-scale-allocation~, ~me/org-table-wrap-rendered-width~). =org-table-wrap-width-fraction= is 1.0 in =init.el=.
+
+* Header grid
+
+The keyword lines at the top of a file are drawn by ~me/org-header-draw~ (graphic sessions, overlays only; the text and the modified flag never change).
+
+- =#+TITLE:= shows the title alone, the largest text of the file.
+- Every other keyword becomes a dim label and a value; all values start at one pixel column; a long value continues on the next line at that column.
+- The property drawer at the top and =#+STARTUP:= take no space.
+- A bracket link in a value shows its description in the link face; a click opens it. A value that is exactly =YYYY-MM-DD= is drawn with ~me/org-header-date-format~. =#+filetags:= keeps the =org-modern= chips.
+- Moving point into the header with an ordinary command shows the raw lines for editing; 0.2 s after point leaves and Emacs is idle, the grid is drawn again. Opening the file, switching to the buffer and scrolling never show the raw text.
+
+| Variable                  | Default            | Meaning                                                   |
+|---------------------------+--------------------+-----------------------------------------------------------|
+| ~me/org-header-hidden-keys~ | =("startup")=    | Lower-case keywords that take no space                    |
+| ~me/org-header-labels~    | =(("filetags" . "tags"))= | Label shown instead of a keyword name              |
+| ~me/org-header-date-format~ | =%d %b %Y=       | Format of a date value (month name follows the locale)    |
+| ~me/org-header-gap~       | 2                  | Characters between the widest label and the values        |
+
+* Spacing
+
+A float is a fraction of the frame line height, the unit of =line-spacing=.
+
+| Variable                    | Default                              | Meaning                                              |
+|-----------------------------+--------------------------------------+------------------------------------------------------|
+| ~me/org-line-spacing~       | 0.35                                 | Space between visual lines                           |
+| ~me/org-list-item-gap~      | 0.2                                  | Room after each list item line, and above the first item. A value at or below ~me/org-line-spacing~ adds nothing |
+| ~me/org-heading-gap-above~  | =((1 . 1.6) (2 . 1.2) (t . 0.9))=    | Room above a heading by level; a spacer row of its own, gone while the heading is folded |
+| ~me/org-heading-gap-below~  | =((1 . 0.8) (2 . 0.75) (t . 0.7))=   | Room under a heading by level                        |
+| ~me/org-list-indent~        | 2                                    | Columns list lines are pushed right                  |
+| ~me/org-reading-margin~     | 2                                    | Empty strip, in columns, between each window edge and the text (0 turns it off) |
+| ~me/org-heading-label-scale~ | 0.75                                | Labels (TODO, priority, tags, cookies) as a fraction of the heading size, never below body size; 1.0 makes them as large as the title |
+
+Try a value with =M-:=, for example =(setq me/org-list-item-gap 0.8)=, then run =M-x me/org-reading-retune=: every open Org buffer gets the new spacing and header grid without a restart. To keep it, change the default in =custom.el=.
+
+The gaps are text properties that font-lock puts on the newline above a heading or list item, so a wrapped heading has no gap between its own lines and the text never changes.
+
+** Headings and drawers
+
+- The body of a section starts at the x of the heading text, as in Obsidian: the stars and the fold mark take the room left of it. ~me/org-indent-align-line~ corrects the prefixes of =org-indent= to the measured pixel width. A heading that wraps continues under its own title.
+- The drawer under a heading (or under its =SCHEDULED:= line) is hidden and takes no row; point never stops inside it. =M-x me/org-reading-toggle-drawers= shows or hides the drawers of the buffer. Org's property commands work while they are hidden.
+
+** Task lists (compact profile)
+
+The files under =agenda/= are lists of one-line headings, not documents. ~me/org-compact-setup~ gives them a tighter profile: title 1.3 ×, level 1 at 1.15 ×, the rest 1.0 × (~me/org-compact-heading-heights~), =line-spacing= 0.15 (~me/org-compact-line-spacing~), a short gap above level 1 and none between tasks (~me/org-compact-gap-above~, ~me/org-compact-gap-below~), and property drawers shown open so a task's properties can be read.
+
+* Callout cards
+
+#+begin_example
+  #+begin_resumo
+  Text of the summary.
+  #+end_resumo
+#+end_example
+
+| Block        | Colour | Icon    | Title    |
+|--------------+--------+---------+----------|
+| =resumo=     | cyan   | list    | Resumo   |
+| =atencao=    | amber  | warning | Atenção  |
+
+The begin line becomes the title, the end line an empty row, the whole block sits on a tinted background; the content stays editable in place. Colours come from the theme (=ansi-color-cyan=, =ansi-color-yellow=) mixed into the background by ~me/org-callout-tint~ (0.12) and are redefined on every theme switch. A card starts under its heading at the x of the heading text, padded on both sides (~me/org-callout-padding~ columns, default 2). The title is ~me/org-callout-title-height~ (1.45) times the body.
+
+- A new type is one entry in ~me/org-callout-types~: name, icon (a =\u= escape), title, colour face.
+- Other special blocks (=#+begin_notes=, =#+begin_pendente=…) get the background of =org-block= on their body lines, in the prose font. Names in ~me/org-special-block-skip~ (source, example, export, quote, verse, center, comment) are left alone.
+- The right padding is the right fringe of the window, drawn in the card's background. Source, example and other blocks with a background end at the same right edge. ~me/org-callout-right-padding~ nil brings back the older layout, with the fringe at the window edge.
+
+* Window layout
+
+The layout of a window is margin, fringe, text, fringe, margin. =fringes-outside-margins= is off, so both fringes sit next to the text, and the =fringe= face is remapped to the text background so they show no strip.
+
+* Why it is this complicated
+
+Each of these has a note in =custom.el= with the reason. The recurring causes: =line-spacing= makes the whole text row taller and every glyph background fills it (so spacer rows are separate display strings); Org hides the newline of a folded heading but Emacs still draws its spacer row; fixed-pitch faces of different sizes make table borders drift; and Org's own prefixes count monospace columns, not pixels. If something looks off after a font change, run =M-x me/org-reading-retune= first.

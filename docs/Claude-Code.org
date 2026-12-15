@@ -1,0 +1,53 @@
+#+TITLE: Claude Code
+#+OPTIONS: toc:2 num:nil
+
+Back to [[file:Home.org][Home]].
+
+[[https://github.com/manzaltu/claude-code-ide.el][claude-code-ide]] is the only Claude front end of this config. It runs Claude Code in a [[https://github.com/dakra/ghostel][ghostel]] terminal per project and exposes Emacs' own xref, diagnostics and imenu to it over MCP. The package that adds the layer on top (lookups, cockpit, comments) is described in [[file:OpenSpec.org][OpenSpec]].
+
+* Keys
+
+| Key       | Command                    | Does                                                                |
+|-----------+----------------------------+---------------------------------------------------------------------|
+| =C-c k=   | ~claude-code-ide-menu~     | Open or toggle Claude for the current project                       |
+| =C-c r=   | ~me/claude-review-branch~  | Open Claude and send =/code-review= for the current branch          |
+| =C-c m=   | ~me/spec-agents-comment~   | Type a review comment (=Em <file>:<lines>: <comment>=) into a session you pick; not submitted |
+| =C-c C-t= | ghostel                    | Copy mode in the terminal: output pauses, read-only, searchable; =q= leaves |
+| =M-x claude-code-ide-list-sessions= | | List and switch between sessions                              |
+
+Each project gets its own session. =C-c= goes through to Emacs in the Claude buffer, so every =C-c= key above works there too. Line numbers are off in =claude:*= buffers.
+
+** Review comments
+
+=C-c m= works on a line or region of a file, or on a Magit diff hunk (new-side line). It asks for a comment, lists the open sessions (those working in that file's project first) and types the text into the one you choose. Nothing is submitted, so you read it and press =RET=.
+
+** Reading long answers
+
+- In the terminal: =C-c C-t= (copy mode).
+- Outside it: =l= on an agent in the cockpit, or =M-x me/spec-agents-last-reply= in a Claude buffer, shows the last answer rendered as Org to read and copy.
+
+* Tab marks: waiting and finished
+
+A Claude session in a tab you are not looking at shows up in the tab bar:
+
+| Mark | Face    | Means                                          |
+|------+---------+------------------------------------------------|
+| =●=  | warning | The session asks for input or permission       |
+| =✓=  | success | The session finished its turn                  |
+
+The mark goes away when the session's buffer is shown in the selected window, or when you return to Emacs with that window already selected. With no Emacs frame focused, a desktop notification names the project and the event. The right end of the tab bar counts every tab's sessions (=● N= waiting, =✓ N= finished); nothing shows when none needs you, and a click opens the cockpit.
+
+** How it works
+
+- The Emacs server starts at init (not in batch; a second Emacs leaves the first one's server alone).
+- A Claude Code hook, =~/.claude/hooks/claude-attention=, registered under =Notification= and =Stop= in =~/.claude/settings.json=, calls ~me/claude-attention~ with =emacsclient=. It does nothing in unattended sessions (=CLAUDE_UNATTENDED=) and when no server answers.
+- Two Claude instances of one project are told apart by =CLAUDE_CODE_SSE_PORT=, which the hook sends.
+
+* Terminal backend
+
+ghostel is the only terminal. =eat= was removed because its rendering was broken enough to be unusable; do not bring it back for configuration reasons. ghostel's native module is kept in =var/ghostel/= so that a straight rebuild cannot delete it while Emacs uses it. The batch Emacs cannot render terminal contents; test rendering in a graphical instance.
+
+* Related
+
+- Sessions of the cockpit, resume, apply and archive of OpenSpec changes: [[file:OpenSpec.org][OpenSpec]].
+- The =org-task= skill that sends tasks to the team's system: [[file:Task-Files-and-Meetings.org][Task Files and Meetings]].

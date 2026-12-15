@@ -1,0 +1,246 @@
+#+TITLE: Keybindings
+#+OPTIONS: toc:2 num:nil
+
+Back to [[file:Home.org][Home]]. =C-h B= opens a searchable list of every binding in the current buffer; after any prefix key, =C-h= lists what follows it; =which-key= shows the same after 0.8 s.
+
+=C-c <letter>= is reserved to the user, so every personal key sits there. =C-c C-<letter>= belongs to major modes and is never bound globally.
+
+* Global keys
+
+** Workspaces, terminal, config
+
+| Key      | Command                   | Does                                                                       |
+|----------+---------------------------+----------------------------------------------------------------------------|
+| =C-c w=  | ~me/setup-workspaces~     | A tab per repo of ~me/workspace-default-repos~, then the agenda tab        |
+| =C-c W=  | ~tabspaces-restore-session~ | Reopen the tabs of the last session (buffers and side panels)            |
+| =C-c o=  | ~me/open-project-workspace~ | Open any directory under =~/repos/= as a new isolated tab               |
+| =C-c t=  | ~me/open-terminal~        | Terminal of the current project; a prefix argument starts a new one        |
+| =C-x t 2= | ~me/new-scratch-tab~     | New tab on =*scratch*=                                                     |
+| =C-x t 0= | ~tabspaces-kill-buffers-close-workspace~ | Close the tab and kill the buffers only it used              |
+| =C-c e=  | ~me/open-config~          | Open =init.el=                                                             |
+| =C-c y=  | ~me/copy-file-path~       | Copy the absolute path of the file (or Dired entry) at point               |
+| =C-g=    | ~me/keyboard-quit-dwim~   | Quit; also closes an unfocused minibuffer                                  |
+
+** Files and projects
+
+| Key               | Command                    | Does                                                    |
+|-------------------+----------------------------+---------------------------------------------------------|
+| =C-c f=           | ~dirvish~                  | Dired with icons, previews and git status               |
+| =C-c F=           | ~dirvish-side~             | Focus the side panel from anywhere; toggles it from inside |
+| =C-c p f=         | ~project-find-file~        | Find a file in the project                              |
+| =C-c p p=         | ~project-switch-project~   | Switch project                                          |
+| =C-c p b=         | ~consult-project-buffer~   | Buffer of the project                                   |
+| =C-c p s=         | ~consult-ripgrep~          | Search the project with ripgrep                         |
+| =C-c p r=         | ~project-query-replace-regexp~ | Replace across the project                          |
+| =C-x C-r=         | ~consult-recent-file~      | Recent files                                            |
+
+** Search, completion, navigation
+
+| Key           | Command                  | Does                                                           |
+|---------------+--------------------------+----------------------------------------------------------------|
+| =C-s=         | ~consult-line~           | Search the lines of the buffer                                 |
+| =C-x b=       | ~consult-buffer~         | Switch buffer (the list of the current tab; =<= narrows to a source) |
+| =M-y=         | ~consult-yank-pop~       | Browse the kill ring                                           |
+| =M-g g=       | ~consult-goto-line~      | Go to a line                                                   |
+| =M-g i=       | ~consult-imenu~          | Jump to a symbol or section                                    |
+| =M-g o=       | ~consult-outline~        | Jump to a heading                                              |
+| =M-g m=       | ~consult-mark~           | Jump to a mark                                                 |
+| =M-g f=       | ~consult-flymake~        | Jump to a diagnostic                                           |
+| =M-.= / =M-,= | xref                     | Definition / back (CIDER, Eglot or dumb-jump decide the backend) |
+| =M-?=         | xref references          | References, listed through Consult                             |
+| =C-.=         | ~embark-act~             | Actions on the thing at point or on the candidate              |
+| =C-;=         | ~embark-dwim~            | The default action, without a menu                             |
+| =C-h B=       | ~embark-bindings~        | Searchable list of bindings                                    |
+| =M-A=         | ~marginalia-cycle~       | In the minibuffer: change the annotations                      |
+
+** Editing
+
+| Key               | Command                    | Does                                                    |
+|-------------------+----------------------------+---------------------------------------------------------|
+| =M-;=             | ~comment-or-uncomment-region~ | Toggle comment on the region or line                 |
+| =M-S-<up>= / =M-S-<down>= | multiple-cursors   | Add a cursor on the line above / below                  |
+| =C-c @ C-h= / =C-c @ C-s= | ~hs-hide-block~ / ~hs-show-block~ | Fold / unfold the block at point (=hs-minor-mode= in every programming mode); =C-c @ C-M-h= / =C-c @ C-M-s= fold / unfold all |
+| =C-x w u= / =C-x w r= | ~winner-undo~ / ~winner-redo~ | Undo / redo a window layout (repeatable: =C-x w u u u=) |
+| =C-x C-+= / =C-x C--= | ~text-scale-adjust~    | Zoom the buffer                                         |
+
+** Version control
+
+| Key       | Command                      | Does                                           |
+|-----------+------------------------------+------------------------------------------------|
+| =C-c C-r= | ~me/pr-review-forge-at-point~ | In a Forge topic: open it in pr-review        |
+| =C-c d=   | ~docker-compose~             | Docker Compose transient                       |
+
+** Org: tasks, agenda, calendar
+
+| Key      | Command                    | Does                                                       |
+|----------+----------------------------+------------------------------------------------------------|
+| =C-c c=  | ~org-capture~              | Capture dispatcher                                         |
+| =C-c a=  | ~org-agenda~               | Agenda dispatcher                                          |
+| =C-c D=  | ~me/dashboard~             | Project dashboard                                          |
+| =C-c C=  | ~me/calendar~              | Week calendar in time blocks                               |
+| =C-c g=  | ~org-gcal-sync~            | Pull/push Google Calendar events                           |
+| =C-c G=  | ~org-gcal-post-at-point~   | Publish the entry at point to its Google calendar          |
+| =C-c n t= | ~me/task-open~            | Open or create the task file of the heading or agenda line |
+| =C-c n m= | ~me/meeting-open~         | Open or create the meeting note of the event at point      |
+| =C-c n a= | ~me/meeting-actions-to-inbox~ | In a meeting note: unchecked actions to the inbox      |
+| =C-c n d= | ~me/daily~                | Summary for the team's daily (=C-u=: ask the first day)    |
+| =C-c n b= | ~me/board~                | Task board by TODO keyword                                 |
+| =C-c n h= | ~me/task-html~            | Export the task file at point to HTML and open it          |
+| =C-c C-x C-S-a= | ~me/org-archive-done-in-file~ | Archive every DONE and CANCELED entry of the file  |
+
+** Org-roam
+
+| Key       | Command                  | Does                    |
+|-----------+--------------------------+-------------------------|
+| =C-c n l= | ~org-roam-buffer-toggle~ | Backlinks buffer        |
+| =C-c n f= | ~org-roam-node-find~     | Find or create a note   |
+| =C-c n i= | ~org-roam-node-insert~   | Insert a link to a note |
+| =C-c n c= | ~org-roam-capture~       | Capture a new note      |
+| =C-c n g= | ~org-roam-graph~         | Graph of the notes      |
+
+** Claude Code and OpenSpec
+
+| Key       | Command                    | Does                                                             |
+|-----------+----------------------------+------------------------------------------------------------------|
+| =C-c k=   | ~claude-code-ide-menu~     | Open/toggle Claude for the current project                       |
+| =C-c r=   | ~me/claude-review-branch~  | Open Claude and send =/code-review= for the current branch       |
+| =C-c m=   | ~me/spec-agents-comment~   | Comment on the line, region or diff hunk, typed into a session   |
+| =C-c s=   | ~me/spec-lookup~           | OpenSpec decision, question or task by ID, with live preview     |
+| =C-c S=   | ~me/spec-open-artifact~    | A whole proposal, design, spec, tasks or goal file, rendered     |
+| =C-c O=   | ~me/spec-cockpit~          | The OpenSpec cockpit                                             |
+| =C-c n s= | ~me/spec-org-open-change~  | Open the OpenSpec change linked to the task                      |
+| =C-c n S= | ~me/spec-org-link-change~  | Link the task to an OpenSpec change (=OPENSPEC= property)        |
+| =C-c n p= | ~me/spec-org-propose~      | Type =/openspec-propose= for the task into a Claude session      |
+
+* Prefixes in use
+
+Check this list before binding a new key.
+
+| Key                             | Owner                                                              |
+|---------------------------------+--------------------------------------------------------------------|
+| =C-c a= =c= =C=                 | agenda, capture, calendar                                          |
+| =C-c g= =G=                     | Google Calendar                                                    |
+| =C-c d=                         | Docker Compose                                                     |
+| =C-c e=                         | open the config                                                    |
+| =C-c f= =F=                     | Dirvish, Dirvish side panel                                        |
+| =C-c D= =y=                     | dashboard, copy file path                                          |
+| =C-c k= =m= =r=                 | Claude, comment to a session, branch review                        |
+| =C-c s= =S= =O=                 | OpenSpec lookup, artifact, cockpit                                 |
+| =C-c o= =w= =W= =t=             | workspaces and terminal                                            |
+| =C-c n …=                       | org-roam (=l f g i c=), tasks (=t b h=), meetings (=m a d=), OpenSpec in Org (=s S p=) |
+| =C-c p …=                       | project.el (=f p b s r=)                                           |
+| =C-c j …=                       | reserved to the =.dir-locals.el= of Clojure projects (=cider-send-*=) |
+| =C-.= =C-;= =C-h B=             | Embark                                                             |
+| =C-s= =C-x b= =M-y= =C-x C-r= =M-g …= | Consult                                                      |
+| =M-;=, =M-S-<up/down>=          | comment, multiple cursors                                          |
+| =C-x t 2=, =C-x t 0=, =C-x w u/r= | tabs, window layout                                              |
+
+* Keys inside a mode
+
+** Outline of the config (=init.el=, =custom.el=)
+
+See [[file:Architecture.org][Architecture]]: =TAB=, =S-TAB=, =C-c C-t=, =C-c C-s=, =C-c C-y=, =C-c C-o=.
+
+** Minibuffer (Vertico)
+
+| Key        | Does                                                              |
+|------------+-------------------------------------------------------------------|
+| =RET=      | In a file prompt: enter the directory, or accept the file         |
+| =DEL=      | Delete a character, or the last directory when the input is a path |
+| =M-DEL=    | Delete a word, or a whole path segment                            |
+| =SPC=      | Separates Orderless terms (it never completes a word)             |
+| =M-A=      | Cycle annotation detail                                           |
+
+** Corfu (completion popup)
+
+Appears 0.2 s after you type two characters. =M-h= toggles the documentation popup beside the candidate.
+
+** Paredit (Lisp and Clojure buffers only)
+
+| Key              | Does                    |
+|------------------+-------------------------|
+| =C-c <left>=     | Slurp forward           |
+| =C-c <right>=    | Barf forward            |
+| =C-c C-.=        | Slurp backward          |
+| =C-c C-,=        | Barf backward           |
+
+Paredit does not start in a file with a git conflict marker (=<<<<<<<=).
+
+** Dirvish
+
+| Key          | Does                                                          |
+|--------------+---------------------------------------------------------------|
+| =?=          | Cheat sheet of every Dirvish command                          |
+| =TAB=        | Expand or collapse the subtree                                |
+| =RET=, click | In the side panel: expand a directory in place, open a file in the main window |
+| =;=          | Parent directory                                              |
+| =a=          | Attribute settings (=t= mtime, =f= full frame)                |
+| =f=          | File info                                                     |
+| =o=          | Quick access (home, Downloads)                                |
+| =s=          | Sort                                                          |
+| =r=          | Recently visited directories                                  |
+| =l=          | =ls= switches                                                 |
+| =v=          | Version-control menu                                          |
+| =*=, =y=     | Mark menu, yank menu                                          |
+| =N=          | Narrow the listing                                            |
+| =^=, =M-f=, =M-b= | Last directory, history forward, history back            |
+| =M-e=        | Emerge menu                                                   |
+
+** Agenda
+
+| Key           | Does                                                                |
+|---------------+---------------------------------------------------------------------|
+| =TAB=         | In the Dashboard view: fold a group; on a task line: jump to the entry |
+| =C-c n t=, =C-c n m=, =C-c n s=, =C-c n S=, =C-c n p= | Work on the line like on the heading |
+
+** Calendar (=C-c C=)
+
+| Key                    | Does                                                         |
+|------------------------+--------------------------------------------------------------|
+| =RET= / click          | Jump to the Org entry                                        |
+| =SPC=                  | That day's agenda (then =g= to refresh; the agenda resets the calendar's markers) |
+| =D= / =W= / =T= / =M=  | Day / week / two-week / month (list) views                   |
+| toolbar buttons        | Block views: Day, 3-Day, Week                                |
+| =f= =b= / =n= =p= / =<= =>= | Next / previous day / week / view period                 |
+| =t= / =M-g= / =TAB=    | Today / go to date / next item                               |
+| =g=, =q=               | Refresh, bury                                                |
+
+** Panels (dashboard, board, cockpit, daily)
+
+| Key               | Does                                                           |
+|-------------------+----------------------------------------------------------------|
+| =?=               | Menu of the panel's keys                                       |
+| =v= (=C-u v=)     | Next (previous) panel in the same window                       |
+| =n= =p=           | Next / previous entry                                          |
+| =M-n= =M-p=       | Next / previous sibling                                        |
+| =^=               | Parent                                                         |
+| =1= … =4=         | Show that many levels                                          |
+| =j=               | Jump to a top-level section                                    |
+| =TAB=             | Fold or unfold                                                 |
+| =RET=             | Open the entry                                                 |
+| =g=               | Rebuild (point stays on its entry)                             |
+| =q=               | Bury                                                           |
+| =C-x C-+= =C-x C--= =C-wheel= | Zoom one panel; its columns and charts scale with it |
+
+Per-panel keys: [[file:Dashboard-and-Board.org][Dashboard and Board]] and [[file:OpenSpec.org][OpenSpec]].
+
+** Org buffers
+
+| Key / command                   | Does                                                      |
+|---------------------------------+-----------------------------------------------------------|
+| =C-c C-e h h=                   | Export to HTML                                            |
+| =C-c C-e R R=                   | Export to a reveal.js deck                                |
+| =C-c C-c= on a source block     | Run it (Clojure, shell, Mermaid, JSON, Scheme)            |
+| =C-c C-q=                       | Set tags (use it to tag a milestone)                      |
+| =C-c C-w=                       | Refile                                                    |
+| =C-c C-x C-a=                   | Archive the subtree                                       |
+| =C-c C-l=                       | Insert a link; completes =openspec:= links                |
+| =M-x me/org-reading-toggle-drawers= | Show/hide property drawers                            |
+| =M-x me/org-reading-retune=     | Apply changed spacing variables to every open Org buffer  |
+
+** Claude terminal
+
+| Key       | Does                                                                 |
+|-----------+----------------------------------------------------------------------|
+| =C-c C-t= | ghostel copy mode: output pauses, the buffer is read-only and searchable; =q= leaves it |
+| =C-c <key>= | Goes through to Emacs, so =C-c s=, =C-c m= and the others work in the Claude buffer |

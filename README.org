@@ -1,23 +1,56 @@
 #+TITLE: Mahatmus Emacs Configuration
 #+OPTIONS: toc:2 num:nil
 
-A single-user Emacs configuration on ~use-package~ and ~straight.el~. It aims at a fast startup, a vertico/corfu/consult completion stack, and Org-mode as the task manager. Clojure is the primary language (Cider + Eglot), with Git review (Magit, Forge, pr-review), Claude Code integration (=claude-code-ide=) and self-contained HTML and reveal.js export from Org.
+A single-user Emacs configuration on ~use-package~ and ~straight.el~. It aims at a fast startup (about half a second), a Vertico/Corfu/Consult completion stack, and Org-mode as the task manager and calendar. Clojure is the main language (CIDER + Eglot), Git review has Magit, Forge and pr-review, Claude Code runs inside Emacs (=claude-code-ide=), and Org exports to self-contained HTML and reveal.js.
 
 The files are written to be read: each one is an outline that folds down to a table of contents, and each line of configuration has a note with the reason for it (see [[*Reading this config][Reading this config]]).
 
+*The documentation is a wiki in [[file:docs/Home.org][docs/]].* Start with [[file:docs/Home.org][Home]], which maps every goal to a page.
+
+* What it does
+
+| Area                          | In short                                                                                     | Page |
+|-------------------------------+----------------------------------------------------------------------------------------------+------|
+| Workspaces                    | A tab per repo with its own buffers, Dirvish side panel and Magit; sessions come back on demand | [[file:docs/Workspaces.org][Workspaces]] |
+| Tasks                         | =INBOX → TODO → NEXT → WAIT → DONE=, capture, categories, agenda views, hierarchy, habits    | [[file:docs/Tasks.org][Tasks]] |
+| Dashboard and board           | Projects, milestones, risk by pace, heatmap, sprint board, HTML pages                        | [[file:docs/Dashboard-and-Board.org][Dashboard and Board]] |
+| Task files and meetings       | A file per task, a note per meeting, the daily summary, sending tasks to the team's system  | [[file:docs/Task-Files-and-Meetings.org][Task Files and Meetings]] |
+| Calendar                      | Week of time blocks, two-way Google Calendar sync, desktop reminders                          | [[file:docs/Calendar.org][Calendar]] |
+| Notes                         | org-roam with capture templates                                                              | [[file:docs/Notes.org][Notes]] |
+| Org reading view              | Prose font, box tables, label grid for file headers, callout cards                           | [[file:docs/Org-Reading-View.org][Org Reading View]] |
+| Export                        | HTML themes, Mermaid, jq blocks, reveal.js                                                   | [[file:docs/Export-and-Presentations.org][Export and Presentations]] |
+| Claude Code                   | A session per project, branch review, tab marks, comments to a session                       | [[file:docs/Claude-Code.org][Claude Code]] |
+| OpenSpec                      | Lookup by ID, artifact viewer, cockpit of features, runs and deliveries                      | [[file:docs/OpenSpec.org][OpenSpec]] |
+| Editing and completion        | Vertico, Corfu, Consult, Embark, Paredit, multiple cursors                                   | [[file:docs/Editing-and-Completion.org][Editing and Completion]] |
+| Languages                     | Clojure, tree-sitter modes, YAML, Docker, Ledger                                             | [[file:docs/Languages.org][Languages]] |
+| Version control               | Magit, Forge, pr-review                                                                      | [[file:docs/Version-Control.org][Version Control]] |
+| Appearance                    | Theme and font follow Omarchy, icons, mode line                                              | [[file:docs/Appearance.org][Appearance]] |
+
+* Daily keys
+
+The full list is in [[file:docs/Keybindings.org][Keybindings]]; =C-h B= searches every binding.
+
+| Key       | Does                                                      |
+|-----------+-----------------------------------------------------------|
+| =C-c w=   | Open a tab per repo, then the agenda tab                  |
+| =C-c c=   | Capture (=i= inbox, =t= with deadline, a category key)    |
+| =C-c a=   | Agenda (=d= today, =u= upcoming, =I= inbox, =A= all active) |
+| =C-c D=   | Project dashboard                                         |
+| =C-c C=   | Calendar                                                  |
+| =C-c n f= | Find an org-roam note                                     |
+| =C-c n t= | Task file of the heading at point                         |
+| =C-c k=   | Claude Code for the project                               |
+| =C-c O=   | OpenSpec cockpit                                          |
+| =C-c f= / =C-c F= | Dirvish / side panel                              |
+| =C-c e=   | Open =init.el=                                            |
+
 * Requirements
 
-- *Emacs 30.1+*: the built-in tree-sitter modes (=yaml-ts-mode=, =dockerfile-ts-mode=), =flymake-show-diagnostics-at-end-of-line=, =eglot-confirm-server-edits= and the =C-x w= window prefix are Emacs 30 features. Developed and tested on Emacs 31.1 (pgtk/Wayland).
-- *git*: for =straight.el= to clone packages and for tree-sitter grammar builds.
-- *ripgrep* (=rg=): used by =consult-ripgrep=, =dumb-jump=, and project search.
-- *fd*: used by Dirvish for fast large-directory listing.
-- *A C compiler* (=cc=): tree-sitter grammars (Clojure, YAML, Dockerfile, JSON) are compiled on first use.
-- *jq*: runs =json= Org babel blocks (=ob-json=).
-- Optional, only if you use the matching feature:
-  - *clojure-lsp*: the language server Eglot starts for Clojure buffers.
-  - *mermaid-cli* (=mmdc=) + a Chromium/headless-shell binary, for rendering =mermaid= diagrams from Org babel blocks.
-  - A GitLab or GitHub account, for Magit/Forge/pr-review.
-  - =claude= CLI, for =claude-code-ide=.
+- *Emacs 30.1+* (developed on 31.1, pgtk/Wayland).
+- *git*, *ripgrep* (=rg=), *fd*, *jq* and *a C compiler* (tree-sitter grammars compile on first use).
+- Optional, per feature: =clojure-lsp=, =mmdc= with Chromium, =pandoc=, =glab=, =claude=, =hledger=, a GitHub or GitLab token.
+
+The full list, with the feature each tool serves, is in [[file:docs/Getting-Started.org][Getting Started]].
 
 * Installation
 
@@ -27,352 +60,58 @@ The files are written to be read: each one is an outline that folds down to a ta
   emacs
 #+end_src
 
-First launch bootstraps =straight.el= itself, then installs every package declared in =init.el=. This downloads a fair amount and takes a couple of minutes; subsequent launches are fast (deferred loading + cached autoloads, see [[*Performance][Performance]]).
+First launch bootstraps =straight.el= itself, then installs every package declared in =init.el=. This downloads a fair amount and takes a couple of minutes; later launches are fast.
 
 ** How personalization works
 
-This repo is meant to be cloned and used as-is, it ships with generic, empty defaults for anything personal or employer-specific. Real values (accounts, extra repos, a branded export theme) live in your own =local.el=, a file this repo's =.gitignore= keeps out of version control entirely.
-
-Copy =local.el.example= to =local.el= and fill in what you use:
+The repository ships generic, empty defaults for anything personal or employer-specific. Real values (accounts, extra repos, the Org root, a branded export theme) live in your own =local.el=, a file =.gitignore= keeps out of version control.
 
 #+begin_src shell
   cp local.el.example local.el
 #+end_src
 
-If you keep a separate personal dotfiles repo, you can instead store the real =local.el= (and any personal =ox-html-themes/<name>/= folder) there and symlink them into =~/.emacs.d=, so nothing personal ever physically sits inside this repo's working tree:
+If you keep a personal dotfiles repository you can store the real =local.el= there and symlink it into =~/.emacs.d=; the same works for any =ox-html-themes/<name>/= folder.
 
-#+begin_src shell
-  ln -s ~/path/to/your-dotfiles/local.el ~/.emacs.d/local.el
-  ln -s ~/path/to/your-dotfiles/ox-html-themes/your-theme ~/.emacs.d/ox-html-themes/your-theme
-#+end_src
+=local.el= loads right after =custom.el=, before any package is fetched. If it is missing Emacs starts fine and the features it would configure (Google Calendar sync, a Forge account, extra org-roam templates, an extra HTML theme, extra workspace repos) are simply absent. Two values fall back to conventional defaults: ~me/org-directory~ (=~/org=, the root of everything Org: =agenda/= and =roam/= hang under it, and every consumer goes through ~me/org-file~) and ~me/mermaid-cli-path~ (=mmdc= on =PATH=).
 
-Either way works the same at load time, =local.el= loads right after =custom.el=, before any package is fetched. If it doesn't exist, Emacs starts fine, the features it would configure (Google Calendar sync, a forge/GitLab account, extra org-roam capture targets, an extra HTML export theme, extra workspace repos) are simply absent rather than erroring, and the two path-like values fall back to conventional defaults:
-
-- ~me/org-directory~ (default =~/org=) is the root of everything Org: agenda files live in =<root>/agenda/= (=inbox.org=, =someday.org=, the per-category files, the =gcal-*.org= sync targets) and org-roam notes in =<root>/roam/=. The tracked config never names an absolute Org path, every consumer goes through ~me/org-file~, so pointing the root elsewhere is one line in =local.el=.
-- ~me/mermaid-cli-path~ (default: whatever =mmdc= is on =PATH=) lets you pin a specific mermaid-cli binary; see =local.el.example= for why you might want 10.9.1.
-
-See =local.el.example= for the full list of overridable variables and their expected shape. Everything else that looks personal is meant to be edited in place: ~me/org-agenda-categories~ in =custom.el= is where you add or rename task categories (file names there are relative to ~me/org-directory~).
+[[file:docs/Getting-Started.org][Getting Started]] has the table of every variable, the layout of the Org directory and the secrets. =local.el.example= is the template.
 
 * Architecture
 
-| File or directory         | Role                                                                                      |
-|---------------------------+-------------------------------------------------------------------------------------------|
+| File or directory           | Role                                                                                      |
+|-----------------------------+-------------------------------------------------------------------------------------------|
 | =early-init.el=             | Runs before the first frame: UI chrome off, GC and file-handler tricks, last theme colours |
-| =custom.el=                 | Every function and variable (=me/…=), loaded before the package manager exists           |
-| =local.el=                  | Your values, gitignored; overrides the defaults in =custom.el= (template: =local.el.example=) |
-| =custom-set.el=             | Custom's own output, gitignored; written by Emacs, never edited by hand                  |
+| =custom.el=                 | Every function and variable (=me/…=), loaded before the package manager exists            |
+| =local.el=                  | Your values, gitignored; overrides the defaults in =custom.el=                            |
+| =custom-set.el=             | Customize's own output, gitignored; written by Emacs, never edited by hand                |
 | =init.el=                   | Bootstrap, built-in settings, one =use-package= per package, key bindings; wiring only     |
-| =local-packages/me-dashboard= | The project dashboard (buffer, HTML export, agenda view) and the task board (buffer, HTML page, HTML page of a task); GPL-3.0-or-later, own tests |
-| =local-packages/me-task= | Task files for agenda headings: open or create, summary table (own tests) |
-| =local-packages/me-meeting= | Meeting notes for calendar events, their actions to the Inbox, the daily summary (own tests) |
-| =local-packages/me-spec= | OpenSpec lookup: a decision, question or task by ID with live preview, and whole change files, rendered as Org, and a cockpit of features, supervisor runs and task progress (own tests) |
-| =local-packages/me-panel= | What the panel buffers (dashboard, board, cockpit, daily) share: the tab line of the panels, the header line of totals, the section index and the whole text of a cut row (own tests) |
-| =local-packages/ob-json.el=, =omarchy.el= | Small local packages: jq-backed JSON babel blocks, Omarchy theme sync              |
+| =local-packages/=           | =me-dashboard= (dashboard and board), =me-task=, =me-meeting=, =me-spec= (OpenSpec), =me-panel= (what the panels share), =ob-json.el=, =omarchy.el=; each has its own tests |
 | =ox-html-themes/<name>/=    | One folder per HTML export theme: =style.css= plus =assets/=                              |
+| =docs/=                     | The wiki                                                                                  |
 
-Load order: =early-init.el=, then =custom.el=, =local.el= and =custom-set.el=, then the =straight.el= bootstrap, then the rest of =init.el=. =custom.el= therefore never references a package symbol at top level; it declares what it uses and the packages arrive later. Functions live in =custom.el= and are wired to packages in =init.el=, inside the =:config= of the package that owns the variable.
+Load order: =early-init.el=, then =custom.el=, =local.el= and =custom-set.el=, then the =straight.el= bootstrap, then the rest of =init.el=. =custom.el= therefore never references a package symbol at top level. Functions live in =custom.el= and are wired to packages in =init.el=, inside the =:config= of the package that owns the variable. More in [[file:docs/Architecture.org][Architecture]].
 
 * Reading this config
 
-=init.el=, =custom.el=, and =early-init.el= use a personal Outline-mode convention instead of a wall of prose:
+=init.el=, =custom.el= and =early-init.el= use an Outline convention:
 
-| Marker  | Meaning                                                 |
-|---------+---------------------------------------------------------|
-| =;;; Name=  | Section (level 1 heading, folds closed on open)         |
-| =;;;; Name= | Subsection (level 2 heading)                            |
-| =;>=        | Note after a form, one space before it, the *why*, not the *what* |
-| =;.=        | Continuation of that note, or a sub-item inside the form  |
+| Marker      | Meaning                                                                    |
+|-------------+----------------------------------------------------------------------------|
+| =;;; Name=  | Section (level 1, folded when the file opens)                              |
+| =;;;; Name= | Subsection (level 2)                                                       |
+| =;>=        | Note after a form, one space before it: the /why/, not the /what/           |
+| =;.=        | Continuation of that note, or a sub-item inside the form                   |
 
-The files carry only the markers; the rules, icons and the note column are drawn by init-panel (see below). Each file opts in with =init-panel: t= in its first-line =-*- … -*-= cookie, the panel never turns itself on in an ordinary =.el=. =init-panel-normalize-buffer= converts a file that was aligned by hand.
-
-Open =init.el= (=C-c e=) and it starts folded to section level. From there:
-
-| Key     | Action                                                |
-|---------+-------------------------------------------------------|
-| =TAB=     | On a heading: cycle that section hide → children → expand |
-| =S-TAB=   | On a heading: cycle the whole buffer all → headings → top-level |
-| =C-c C-t= | Show every heading and top-level form (table of contents) |
-| =C-c C-s= | Sections and subsections only                         |
-| =C-c C-y= | Collapse all, back to open-file state                 |
-| =C-c C-o= | Edit the section or form at point in a popup over the panel (=C-c C-c= returns) |
-| =M-g o=   | Jump to any heading by name (=consult-outline=)         |
-| =M-g i=   | Same through =imenu= (sections and subsections)         |
-
-The rendering is done by [[https://github.com/mahatmus-tech/init-panel][init-panel]] (its own repository, fetched by straight; no dependencies, Emacs 29 and later). It turns on the built-in =outline-minor-mode= with native cycling and the folded initial state, then *draws* the rest: section rules as box lines with an icon per section, every =;>= / =;.= note aligned at column 70 through a display property (the files have one space before the note, no typed padding, no alignment noise in diffs), keys like =C-c w= in the key face, =[fix]=/=[perf]=/=[hack]=/=[todo]= prefixes as badges, symbol names as links (=RET= describes them), a kind icon per form (package, setting, hook, binding…) in the left margin with a marker on the heading of the section you are in, a =Section › Subsection= header line, and a keyword summary next to each folded =use-package=. Flymake's end-of-line text is hidden while the mode is on. Everything has an option and degrades to plain text without a Nerd Font; see the package README for the table.
+Open =init.el= with =C-c e= and it starts folded to sections. =TAB= cycles a section, =S-TAB= the whole buffer, =C-c C-t= shows a table of contents, =M-g o= jumps to a heading by name. The panel look (rules, icons, notes aligned at column 70, badges for =[fix]=) is drawn by [[https://github.com/mahatmus-tech/init-panel][init-panel]], a separate package. A file opts in with =init-panel: t= in its first-line cookie. Keys and details: [[file:docs/Architecture.org][Architecture]].
 
 * Running the checks
 
 #+begin_src shell
   make check            # parens, batch startup, local packages
-  make check-packages   # byte-compile (warnings are errors) and ERT suites only
+  make check-packages   # byte-compile (warnings are errors), checkdoc and ERT suites only
 #+end_src
 
-=make check= reads =early-init.el=, =custom.el= and =init.el= form by form, starts Emacs in batch mode with the whole configuration and expects it to finish, then byte-compiles and tests =me-dashboard=, =me-task=, =me-meeting=, =me-spec= and =me-panel=. The package suites also run on GitHub Actions against Emacs 29.4 and 30.1 (=.github/workflows/check.yml=).
-
-* Performance
-
-Startup is optimized in a few concrete ways:
-
-- =early-init.el= disables =package.el=, raises =gc-cons-threshold= to its max during boot, and empties =file-name-handler-alist= (restored after startup), standard tricks that skip work Emacs would otherwise do before it even gets to loading packages.
-- =straight-cache-autoloads t= merges every package's autoloads into one file instead of one per package.
-- =use-package-always-defer t=: nothing loads eagerly unless it opts in via =:demand t=, =:hook=, =:bind=, or =:commands=. Heavy UI packages (corfu, vertico, dirvish, doom-modeline, which-key, gcmh, ...) are hooked to =after-init= so they activate right after the frame is visible instead of blocking it.
-- [[https://github.com/emacsmirror/gcmh][gcmh]] replaces manual GC-threshold juggling, high threshold while you work, low threshold when idle.
-
-=M-x emacs-init-time= reports the last startup; =M-x profiler-start= / =profiler-report= (built-in) show where time actually goes.
-
-* Feature tour
-
-** Omarchy theme and font
-Emacs follows the active Omarchy theme at startup through the local =omarchy.el= clone. Shipped Omarchy themes use their bundled Emacs theme. A theme you installed under =~/.config/omarchy/themes/= is derived from its =colors.toml= (dark or light Modus base by =mode=, same slot mapping Omarchy renders in Neovim), so a new custom theme needs no config edit. If the palette cannot be read, Emacs loads =omarchy-default-theme= (=modus-vivendi=) with stock colours and says why in =*Messages*=. The last theme's colours are saved to =frame-colors.el= (gitignored) and loaded by =early-init.el=, so the next startup paints the first frame in them instead of flashing the default. ANSI colors (ghostel, compilation, eshell, shell) use the active Omarchy theme's terminal palette, read from the =foot.ini= Omarchy renders for it (=me/omarchy-terminal-palette-file=), so programs look as they do in foot; without that file the Emacs theme's colors stay. The editor font is pinned, independent of theme and of the desktop font: =GeistMono Nerd Font Mono= in Regular weight at 13pt (=me/editor-font-families=, =me/editor-font-height=, =me/editor-font-weight=). Bold text is drawn in Bold (=me/editor-bold-weight=). Both weights match the terminal (foot). If Geist Mono is not installed (=otf-geist-mono-nerd=), Emacs falls back with a message to =GeistMono Nerd Font= and then to =JetBrainsMono Nerd Font= (Omarchy's base font). The characters =✓=, =⇒= and =≡=, which Geist Mono does not contain, are drawn from =CommitMono Nerd Font Mono= (=me/editor-symbol-font=, =otf-commit-mono-nerd=), which has the same cell width, so columns stay aligned; without it the display picks another family. Icons (mode line, dirvish, completion popup) come from the Nerd Font glyphs of the editor family; =Symbols Nerd Font Mono= (=ttf-nerd-fonts-symbols-mono=) is the =nerd-icons= family, and Emacs says in =*Messages*= when it is missing. The Org prose font is =GeistMono Nerd Font= (=otf-geist-mono-nerd=); see "Org reading view".
-
-** Completion stack
-Vertico (vertical minibuffer) + Corfu (in-buffer completion popup) + Orderless (space-separated fuzzy matching) + Consult (search/navigation commands) + Marginalia (annotations) + Embark (act on the candidate at point). This is the standard "Vertico stack", see [[https://github.com/minad/vertico][minad/vertico]] if you're unfamiliar with it.
-
-** Editing
-Paredit on all Lisps (Elisp, Clojure, Scheme, Cider REPL), Rainbow-delimiters + paren-face to make nesting legible, multiple-cursors, electric-pair-mode, and =hs-minor-mode= code folding everywhere via =C-c @ C-h=.
-
-** Files & projects
-Dirvish (Dired with icons, git status, previews) is both the file explorer and, through =dirvish-side=, the project sidebar, one panel per tab, following the current buffer's file. =project.el= drives project-wide search/find-file/replace under the =C-c p= prefix.
-
-*** Per-repo workspaces (tab-bar + tabspaces)
-Each repo gets its own tab with an isolated buffer list, its own Dirvish side panel, and Magit already open:
-
-| Key   | Command                   | Does                                                               |
-|-------+---------------------------+--------------------------------------------------------------------|
-| =C-c w= | ~me/setup-workspaces~       | Opens one tab per repo listed in ~me/workspace-default-repos~, then an =agenda= tab with the =d= view, and selects it |
-| =C-c o= | ~me/open-project-workspace~ | Prompts for any directory under =~/repos/= and opens it the same way |
-| =C-c t= | ~me/open-terminal~          | Opens a =ghostel= terminal named after the current project           |
-
-Dirvish scopes its sessions per tab, so every tab keeps its own side panel with no syncing code (~me/open-repo-workspace~ in =custom.el= is the whole setup). A repo that does not exist is skipped with a message, not opened as an empty tab.
-
-In the side panel =RET= and a mouse click expand a directory in place and open a file in the main window. The panel width can be dragged with the mouse, and hovering a name that the width cuts off shows it whole. The sidebar follows the current buffer's file.
-
-Tabs survive restarts: =tabspaces-session= writes every tab's buffer list to =var/tabspaces-session.eld= on exit, and =C-c W= (~tabspaces-restore-session~) brings them back on demand, never automatically, because Emacs is also launched for one-off system files. Only buffers come back, window layouts are deliberately dropped (they fight Dirvish's side windows), each Dirvish side panel is rebuilt from its directory once startup is over, terminals (=ghostel=, Claude) are skipped rather than resurrected as empty shells, and you land on the first saved tab. =C-c w= still works on a restored tab (it just re-adds Magit + the panel, and rebuilds the agenda view in the =agenda= tab).
-
-** Clojure
-[[https://github.com/clojure-emacs/clojure-ts-mode][clojure-ts-mode]] (tree-sitter, Emacs 30) is the editing mode, =clojure-mode= stays installed as CIDER's dependency, and =major-mode-remap-alist= redirects =.clj/.cljs/.cljc/.edn= to the =-ts-= variants lazily. Grammars (=clojure=, =regex=, =markdown-inline=) are compiled into =tree-sitter/= on first use; that needs a C compiler. Cider for the REPL/jack-in workflow, Eglot (+ eglot-booster for faster JSON parsing) for LSP-backed navigation/completion, with diagnostics in the built-in Flymake (=M-g f= lists them via consult). See the =:init= block of the =cider= package in =init.el= for the full list of tuned Cider defaults (each has a =;.= comment explaining the choice).
-
-** YAML & Dockerfile
-The built-in tree-sitter modes (=yaml-ts-mode=, =dockerfile-ts-mode=, Emacs 30) are wired with explicit =:mode= entries, because their own =auto-mode-alist= registration only runs once the mode file loads, which never happens under =use-package-always-defer=. All YAML (compose files included) is =yaml-ts-mode=; the former =docker-compose-mode= was dropped (its =yaml-mode= parent fought with =yaml-ts-mode= over =auto-mode-alist=, and its key completion stopped at compose v3), while =C-c d= still opens the =docker= package's compose transient. Grammar sources live in the =treesit= block (=init.el=, Languages → Settings); build a missing one with =M-x treesit-install-language-grammar= (needs =git= and a C compiler), it lands in =tree-sitter/=.
-
-** Ledger (hledger)
-~ledger-mode~ opens =.journal= files with ~ledger-binary-path~ set to =hledger= and the version probe disabled. =C-c C-o C-r= (~ledger-report~) runs =bal=, =reg= or =is -M=; hledger reads the journal named by the =LEDGER_FILE= environment variable, so a report run from any included journal still covers the whole ledger. ~hledger-mode~ is installed without a file association so it can be tried on the same buffer with =M-x hledger-mode=.
-
-** Version control
-Magit for the porcelain, [[https://github.com/magit/forge][Forge]] for GitHub/GitLab merge requests and issues inside Magit, and [[https://github.com/blahgeek/emacs-pr-review][pr-review]] for inline review comments on the diff (GitLab support is experimental). =C-c C-r= in a Forge topic opens that merge request in pr-review, and prompts for one outside a topic. Forge setup requires a personal access token in =~/.authinfo=, see Forge's own [[https://docs.magit.vc/forge/Setup-for-Gitlabcom.html][GitLab setup guide]]. Set ~me/forge-owned-accounts~ in =local.el= to the accounts or groups whose repositories Forge should treat as yours.
-
-** Org-mode as a task manager
-A full Todoist replacement, built on top of stock Org:
-
-- Workflow: =INBOX → TODO → NEXT → WAIT → DONE / CANCELED=
-- Priorities =[#A]/[#B]/[#C]= map to Todoist's P1/P2/P3; no cookie = P4.
-- Context tags (=@work=, =@home=, =@computer=, =@phone=, =@errand=) mirror Todoist labels.
-- ~me/org-agenda-categories~ in =custom.el= is the single source of truth: each =(key label file has-agenda-view face [parent])= entry (=file= relative to ~me/org-directory~, e.g. =agenda/work.org=) generates one capture template, one refile target,, if flagged, one dedicated agenda view, and one colored calendar source. Add a category there instead of editing four separate lists.
-- ~me/roam-work-templates~ (=local.el=) adds work-specific org-roam capture templates to the generic ones in =init.el=.
-- =C-c c= (capture) and =C-c a= (agenda) are the daily entry points; see the tables below.
-
-*** Capture (=C-c c=)
-| Key                | Goes to                                     |
-|--------------------+---------------------------------------------|
-| =i=                  | Quick inbox capture, no context needed      |
-| =t=                  | Inbox capture with a deadline prompt        |
-| ={per-category key}= | Directly into that category's file, as =TODO= |
-| =e=, =E=             | Google Calendar event for the first / second entry of ~me/gcal-calendars~; =C-c G= on it publishes |
-
-*** Agenda views (=C-c a=)
-| Key                        | View                                             |
-|----------------------------+--------------------------------------------------|
-| =d=                          | Today, day agenda + Next Actions + Inbox review |
-| =u=                          | Upcoming 7 days                                  |
-| ={CATEGORY}= (uppercase key) | That category's active tasks only                |
-| =I=                          | Inbox Review, everything still unprocessed      |
-| =A=                          | All Active, every TODO/NEXT/WAIT everywhere     |
-| =P=                          | Priority P1, urgent items only                  |
-| =X=                          | Tasks with a task file and no ticket yet        |
-
-Processing the inbox: refine (=INBOX= → =TODO= + priority + date), refile (=C-c C-w=) into the right category, or park it in =someday.org= if it's not actionable yet. =DONE= items should be archived (=C-c C-x C-a= for the one at point, =C-c C-x C-S-a= for every =DONE= and =CANCELED= in the file) to keep the agenda clean.
-
-*** Task hierarchy and dashboard (=C-c D=, =C-c a D=)
-The task tree is area → project → front → milestone → task. An /area/ is a top-level entry of ~me/org-agenda-categories~; a /project/ is an entry with a sixth field, the key of its parent (an area's view then spans its children, and a child still gets its own capture template, refile target and calendar colour). Project entries are personal, so they are appended from =local.el= (example in =local.el.example=); the first capture into a project file creates its =* Inbox= heading. A /front/ is a level-1 heading and a /milestone/ is any heading tagged =:milestone:= (=C-c C-q= or =C-c C-c=; the tag is never inherited). Its progress is counted from the TODO states below it, not read from the =[n/m]= cookie, so a stale cookie cannot mislead the dashboard.
-
-- Put =DEADLINE= on milestones, not on every task: milestones then surface in the daily view, and tasks stay undated unless an external date is real. A milestone needs at least one TODO below it, otherwise it reads 0/0.
-- =C-c a D= opens three blocks: upcoming milestones by deadline (undated last, finished ones hidden), active tasks grouped under =Area / Project / outline path=, and one block per tag in ~me/org-agenda-crosscutting-tags~ (set in =local.el=). =TAB= on a group header folds it; on a task line it keeps jumping to the entry.
-- Progress cookies already draw as bars in org buffers (org-modern, ~org-modern-progress~ defaults to 12 cells), so no setting was added.
-- =C-c D= (~me/dashboard~) opens the =*Dashboard*= buffer, a read-only panel built with ~magit-section~ and drawn with =svg.el= (no external program): the totals in the header line (open milestones, at risk or late, closed in the sprint, waiting, projects with no next action), a milestone timeline, then area → project → front → milestone sections, each with a progress bar and the project's next action. =TAB= folds a section (folds survive a refresh), =RET= opens the heading in the other window, =g= rebuilds, =a= shows only the areas you name (several separated by commas, an empty answer shows all; the totals, the timeline and the tag sections follow, and the header line names the filter), =e= exports =agenda/dashboard.org= to HTML, =q= buries the buffer.
-- /Risk/ is pace-based: a project's pace is the tasks it closed in the last 14 days divided by 14; a dated milestone is /at risk/ when its remaining tasks exceed pace × days left (at least one day), /late/ when the deadline is past. Milestone bars on the timeline run from =START= (property), else the earliest =CLOSED= among its tasks, else =CREATED=, to the =DEADLINE=.
-- ~me/org-sprint-start~ (set in =local.el=, a Monday, "YYYY-MM-DD") anchors 14-day sprints that roll forward by themselves; unset, the sprint band and sprint counts are simply omitted.
-- Every build appends one row per project to =agenda/dashboard-history.csv= (~me/dashboard-history-file~, nil disables; =date,project,done,total,closed14=, at most one row per project per day). Two or more days of rows draw a burn-up sparkline next to the project. Opening the dashboard writes the rows of the day; so does ~me/dashboard-snapshot~, which an idle timer in =init.el= calls after 10 idle minutes, so a day with the dashboard closed leaves no hole (the agenda is scanned once a day, the other calls only look at the file).
-- /Activity/, after the timeline, is a heatmap of the tasks closed per day in the last 16 weeks (~me/dashboard-heatmap-weeks~): a column per week with Monday on top, greener with more tasks, the days of the current sprint outlined and today with a stronger outline; the mouse over a square names the day and its count. Below it, the tasks closed in each of the last six sprints. The days come from the =CLOSED= lines of the agenda files and of their =_archive= siblings, so archived tasks count, and the area filter (=a=) applies. There is no burndown: the files hold no sprint commitment to burn down from.
-- =agenda/dashboard.org= under the org root holds one dynamic block, =#+BEGIN: me-dashboard=. Refresh with =C-u C-c C-x C-u= (or =e= in the buffer), export with =C-c C-e h h=: one self-contained themed HTML file with the same numbers as the buffer, collapsible =<details>= task lists per project and per front, and a checkbox per area that hides its cards and recomputes the totals (untick =Home= before sharing the screen). The filter is a few lines of inline JavaScript; everything else works with scripts off.
-
-*** Task files (=C-c n t=, =C-c a X=)
-A task is an agenda heading. =C-c n t= (~me/task-open~) on a heading, or on a task line of an agenda buffer, opens its /task file/, creating it the first time under =roam/projects/<company>/tasks/= from the template =roam/resources/task-template.org=. The company comes from the agenda file's =#+PROPERTY: TASK_PROFILE <company>= line; without it the command stops and says so.
-
-- The heading keeps the state (TODO keyword, deadline) and the properties =TASK_FILE=, =TASK_REF=, =TASK_URL=, =TASK_TYPE=, =TASK_MR=, =TASK_EXPORTED=. The task file keeps the text: =Task= (what goes to the team's board), =Contexto IA=, =MR= and =Log=.
-- The table at the top of a task file is a =columnview= dynamic block read from the heading, refreshed every time =C-c n t= opens the file (=C-c C-c= on the block refreshes it by hand).
-- =C-c a X= lists open tasks that have a task file and no =TASK_REF=, that is, not yet sent to the team's board.
-- The Claude skill =org-task= writes the same files from the same template. Org is the source: the skill sends a new task to the team's system after a confirmation, and afterwards "envia o que mudou" pushes every sent task whose title, TODO keyword, deadline, =TASK_MR= or =Task= section changed since its last send, overwriting the ticket. The change is detected by ~me/task-export-pending~ against the =TASK_EXPORTED_HASH= property, which ~me/task-export-mark~ writes after each send; both run in a batch Emacs. Nothing is read back from the team's system.
-
-*** Meeting notes and the daily (=C-c n m=, =C-c n a=, =C-c n d=)
-A meeting is a calendar event, a heading that org-gcal keeps in =agenda/gcal-*.org=. =C-c n m= (~me/meeting-open~) on the event, or on its line in an agenda buffer, opens its /meeting note/, creating it the first time under =roam/projects/<company>/meetings/<date>-<slug>.org= from the template =roam/resources/meeting-template.org=. The company comes from the calendar file's =#+PROPERTY: TASK_PROFILE= line.
-
-- The note records the event in its =MEETING_EVENT= property and is found by it, so renaming the event does not create a second note. The event heading is never changed: org-gcal rewrites it on every sync.
-- The note has four sections: =Pauta=, =Notas=, =Decisões= and =Ações=. Write each action as an unchecked item (=- [ ]=) under =Ações=.
-- =C-c n a= (~me/meeting-actions-to-inbox~), inside a note, turns each unchecked action into a =TODO= at the end of the =Inbox= of the company's agenda file, with a link back to the note. The item becomes a link to the new heading, so a second run sends only new items. Turning one of them into a full task is still =C-c n t=.
-- =C-c n d= (~me/daily~) shows a read-only =*Daily*= buffer for the team's daily, built from the agenda files that have a =TASK_PROFILE= line: what was closed since the previous workday (archive files included) and the =Log= lines written in task files since then; today's work (=NEXT= tasks and open tasks scheduled or due up to today) and today's meetings; and the =WAIT= tasks as impediments. =C-u C-c n d= asks for the first day of the period, for the return from a holiday.
-
-*** Task board and task pages (=C-c n b=, =C-c n h=)
-=C-c n b= (~me/board~), or =b= in the dashboard, opens the =*Board*= buffer: a read-only board of the work tasks. It is the second view of the =me-dashboard= package (file =me-board.el=) and looks like the dashboard: one section per TODO keyword in the keyword's Org face, inside it one section per project, and one row per task with aligned columns for the team's ID, the title, the day and the tags. =TAB= folds a keyword or a project; =D= goes back to the dashboard. The header line has the sprint, the counts and the active filters.
-
-- A card is a heading with a keyword in an agenda file that has a =#+PROPERTY: TASK_PROFILE= line, or in the archive file of one. The project is the label the dashboard gives to the file.
-- The day of an open task is its deadline (or schedule) and how far it is; a late one is in the error face. The day of a closed task is its closing day.
-- The board starts on the current sprint (~me/org-sprint-start~, 14 days): the open tasks and the tasks closed in it. Keys in the buffer: =s= picks the sprint from a list (each with its days and its number of tasks; a past sprint shows what was closed in it; empty answer or =todas= shows all), =[= and =]= step to the nearest older and newer sprint that has tasks, =k= picks one keyword, =t= one tag, =d= a period, =/= a text, =c= clears the filters, =g= reads the files again.
-- A period compares the day of the card; a task without a day does not pass a period. Each side of the period is typed as Org reads a date: =2026-12-01=, =12-01= (this year), =-3d=, =+1w=; an empty answer leaves that side open.
-- =RET= opens the task file of the card, or its heading when it has none. =h= exports the task page of the card and opens it in the browser.
-- =e= (~me/board-export~) writes the HTML board and opens it in the browser: one full-width column per keyword in the dashboard colours, and the same filters as controls on the page. A card shows the project and links the team's ticket, the merge requests and the task page.
-- =C-c n h= (~me/task-html~), on a task heading, on an agenda line or inside a task file, exports the task file to an HTML page and opens it. The summary table is refreshed in the export only; the task file is not changed.
-- The pages go to =var/board/= under the Emacs directory (~me/board-directory~), outside the Org tree, so nothing generated is versioned. Set the themes in =local.el=: ~me/board-html-theme~ for the board and ~me/board-task-html-themes~ (company to theme) for the task pages.
-
-*** Panel keys (=?=, =j=, =v=)
-The dashboard (=C-c D=), the board (=C-c n b=), the OpenSpec cockpit (=C-c O=) and the daily (=C-c n d=) are the panels; =local-packages/me-panel= holds what they share (~me/panel-mode~).
-
-- A tab line at the top of each has one tab per panel; a click, or =v= (=C-u v= backwards), goes to the next one in the same window.
-- The header line keeps the title, the totals and the active filters in place while the buffer scrolls.
-- =?= opens a menu of the panel's keys (transient). In the cockpit and the board, a key that does not apply to the line at point is dimmed.
-- =n= and =p= go to the next and the previous entry, =M-n= and =M-p= to the next and the previous sibling, =^= to the parent, =1= to =4= show that many levels. =j= asks for a top-level section (Agents, Features, Changes; an area; a keyword), goes there and unfolds it.
-- =M-g i= (~consult-imenu~) lists every section under its path, =Features › <feature> › Q3 <title>=, and unfolds what hides the one picked.
-- A text cut with =…= is whole in the echo area when point is on its line, and in the tooltip of the mouse.
-- Icons: each tab, each section heading of the cockpit, each keyword of the board, the timeline and the tag sections of the dashboard and a merge request row have a Nerd Font icon; a board task ends with one icon for its merge request, its ticket and its task file (the value is the tooltip). They are drawn only on a graphic display that has a font for them, so a terminal keeps the plain text; ~(setq me/panel-icons nil)~ turns them off. The icons are in ~me/panel-list~, ~me/spec-cockpit-icons~ and ~me/board-state-icons~.
-- Badges: =review= and =you= in the cockpit, =AT RISK= and =LATE= in the dashboard are labels in inverse video. They are text, so they grow with the font.
-- Font size: =C-x C-+=, =C-x C--= and =C-wheel= (~text-scale-adjust~) grow or shrink one panel. Its columns count characters of the panel's own font and its bars, gauges and charts are scaled with it, so the rows stay aligned. The header line and the tabs keep the frame's size.
-- Redraw: a panel is drawn again by itself, 0.2 s after the last change, when its font size, the width of its window, the font of the frame or the theme changes: the rows are cut and the columns placed for one width, and the colours of the bars come from the theme.
-- =g= keeps point on its entry even when lines were added or removed above it; when the entry is gone, point stays on its line number.
-- Filters: =a= in the dashboard picks the areas; =s=, =k=, =t=, =d=, =/= and =c= in the board; =F= in the cockpit shows only what waits for you and =s= a sprint window of the deliveries. An active filter is named in the header line.
-
-*** Calendar (=C-c C=)
-The same agenda files, drawn as a calendar by [[https://github.com/kiwanami/emacs-calfw][calfw]] 2.0 plus [[https://github.com/haji-ali/calfw-blocks][calfw-blocks]]: =C-c C= (~me/calendar~) opens the week as time blocks, entries with a time (=<2026-08-12 Wed 10:00-11:30>= or a timed =SCHEDULED=) become blocks sized by their duration, all-day entries and multi-day ranges sit in the strip at the top, and each category draws in its own theme color (work = function-name face, home = string face, learn = type face; =inbox.org=/=someday.org= in grey). Brazilian national holidays show in the cells (~calendar-holidays~).
-
-| Key                 | Does                                                        |
-|---------------------+-------------------------------------------------------------|
-| =RET= / mouse-1       | Jump to the Org entry                                       |
-| =SPC=                 | That day's org-agenda (then =g= to refresh; the agenda resets the calendar's markers) |
-| =D= / =W= / =T= / =M=       | Day / week / two-week / month (list) views                  |
-| toolbar buttons     | Block views: Day, 3-Day, Week                               |
-| =f= =b= / =n= =p= / =<= =>=   | Next / previous day / week / view period                    |
-| =t= / =M-g= / =TAB=       | Today / go to date / next item                              |
-| =g=                   | Refresh                                                     |
-| =q=                   | Bury                                                        |
-
-Under the hood ~me/calendar--org-source~ (=custom.el=) wraps calfw-org's collector and turns each agenda item into a ~calfw-event~ struct, calfw-blocks only understands those, while calfw-org still hands out plain strings.
-
-*** Reminders
-Built-in =appt= turns every entry of today that has a time (a timed =SCHEDULED=, a plain =<… 10:00>= timestamp, a synced Google event) into desktop notifications through D-Bus: 10, 5 and 0 minutes before it, the last one marked critical. The mode line also counts down. Nothing loads at startup. ~me/appt-refresh~ runs after the first idle minute and again after each later one, so new entries, =C-c g= syncs and the next day are picked up without a refresh key. An =APPT_WARNTIME= property on an entry changes its first warning (in minutes).
-
-*** Google Calendar (=C-c g=)
-[[https://github.com/kidd/org-gcal.el][org-gcal]] syncs Google calendars into =agenda/gcal-*.org= two-way, so events show up in =C-c a= and =C-c C= next to the tasks. =C-c g= (~org-gcal-sync~) pulls the window (30 days back, 60 ahead) and pushes local edits of already-synced entries; it never runs on its own. The first sync per calendar opens the browser for the OAuth consent, each calendar id gets its own token, so a work calendar can be authorized with the work account. New events start as the =e= capture template (or any heading with a =:calendar-id:= property and an =:org-gcal:= drawer holding the timestamp) and go up with =C-c G= (~org-gcal-post-at-point~). ~me/gcal-calendars~ (=custom.el=) is the list of =(calendar-id file label face)=, it feeds ~org-gcal-fetch-file-alist~ and gives each calendar its own color in the calfw view. The OAuth client id/secret live in =~/.authinfo= (=machine org-gcal login ID password SECRET=); tokens are kept encrypted in =var/oauth2-auto.plstore=, with no GPG key on the machine that is symmetric encryption, so the passphrase is asked once per session.
-
-** Org reading view
-Every Org buffer (notes, org-roam pages, capture buffers, task files) is set up for reading by ~me/org-reading-setup~ (=custom.el=, hooked on the =org= block): long lines wrap softly at word boundaries (=visual-line-mode=, the buffer text is not changed), the line-number gutter is hidden, and lines get extra space (~me/org-line-spacing~, 0.35 of the line height). Body text and headings use the prose font: =GeistMono Nerd Font= in Regular weight (the list ~me/prose-font-families~ in =custom.el=, override in =local.el=), at 1.05 times the editor font size (~me/prose-font-scale~). Tables, inline code and verbatim text, source blocks, drawers, dates, checkboxes and the heading indentation stay in the monospace editor font, at the editor size and weight: ~me/org-reading-setup~ adds a buffer-local remap of =fixed-pitch= that cancels the prose scale, so a table cell is as wide as a character in a code buffer. That split comes from =modus-themes-mixed-fonts= plus ~variable-pitch-mode~ in the Org buffer, so the =default= face and every other buffer are unchanged. ~me/set-prose-font~ pins the =variable-pitch= family, Regular weight and scale, and the =fixed-pitch= family and editor weight, after the editor font and again on every theme switch, so a theme change keeps them. When none of the prose families is installed, Org buffers stay monospace and =*Messages*= says =Prose font: none of (...) installed=. Headings scale with the level: 1.6, 1.35 and 1.15 times the body size for levels 1 to 3, and 1.0 below (=modus-themes-headings=, =init.el=). Text and tables fill the whole window: there is no column cap and no margin (=visual-fill-column= was removed), so the view follows every resize and every zoom. Emphasis markers (=*bold*=, =/italic/=, inline code) are hidden (=org-hide-emphasis-markers=) and =org-appear= shows them while point is inside the text. Every table is drawn as a Unicode box (=org-table-wrap=, a display overlay: the buffer text is never changed): a table that fits keeps its natural width, a table wider than the window wraps inside its cells (a column whose text is at most ~me/org-table-narrow-column-floor~, 12 glyphs, keeps its text whole: the missing width comes from the widest column), the rows above the first rule are bold, the box characters are dim (the =shadow= face, ~me/org-table-wrap-dim-borders~, because =line-spacing= leaves a gap in every vertical border that nothing inside a table can close), and each cell has =org-table-wrap-padding= (2, =init.el=) spaces on both sides. While point is in a table the box gives way to the Org source, so editing and =org-table-align= work as usual. Scrolling does not unwrap or wrap a table even though it drags point through one. =org-table-wrap= needs four small fixes in =custom.el= (~me/org-table-wrap-draw-by-display~, ~me/org-table-wrap-measure-bare~, ~me/org-table-wrap-skip-while-scrolling~, ~me/org-table-wrap-add-face~): its own drawing stopped the page from scrolling back up under soft wrap with a margin, measured its own drawing as the table width, the unwrap/wrap on point movement made the page jump while scrolling, and extra fixed-pitch faces on =code= cells drew those glyphs narrower, so the right border of the row drifted. Four more functions in =custom.el= make the box universal: ~me/org-table-wrap-always~ makes the package draw a table that fits, ~me/org-table-wrap-natural-when-fits~ keeps such a table at its natural column widths (it must be the innermost advice on =org-table-wrap--allocate-widths=, depth 100, so it sees the budget that ~me/org-table-wrap-scale-allocation~ already converted), ~me/org-table-wrap-bold-header~ bolds the header rows, and ~me/org-table-wrap-plain-cells~ removes the =display= property from the cell text, because Org draws a footnote reference as a small raised superscript, which is narrower than its characters and pulled the right border of that row to the left (so a footnote reference inside a cell shows as plain =[fn:N]= text on purpose), and ~me/org-table-wrap-dim-borders~ draws the box characters dim. The package fills only 0.75 of the window by default, which drew a 90-column body at 66 columns and made rows tall, so =org-table-wrap-width-fraction= is 1.0 in =init.el=; a table that still overflows is shrunk by the package's pixel pass. Zooming (=text-scale-adjust=, =C-x C-+=) and resizing the window both refit the tables: ~me/org-reading-refit~ (buffer-local =text-scale-mode-hook=) redoes them, ~me/org-table-wrap-scale-allocation~ budgets the columns in drawn table glyphs (11 px at scale +1, not the 10 px frame column), and ~me/org-table-wrap-rendered-width~ lets the pixel pass see an overflow instead of measuring it capped at the window width. =org-modern-table= is off because =org-modern= would draw every table a second time over the box. Other buffers keep line numbers and truncated lines, and the agenda is untouched.
-
-The keyword lines at the top of a file are drawn as a label and value grid (~me/org-header-draw~ in =custom.el=, graphic sessions only, overlays only, so the buffer text and its modified flag never change). The =#+TITLE:= line shows the title alone. Every other keyword becomes a dim label and a value, and all values start at one pixel column whatever the label length; a long value continues on the next visual line at that column. The property drawer at the top and the =#+STARTUP:= line take no space. A bracket link in a value shows its description (or its target) in the link face, and a left click opens it. A value that is exactly =YYYY-MM-DD= is drawn with ~me/org-header-date-format~ (default =%d %b %Y=, so =27 Nov 2026=; the month name follows the locale), and =#+filetags:= keeps the =org-modern= chips. Every other value uses one face, ~me/org-header-value~ (proportional, default color), whatever face Org gives that keyword. The title is the largest text of the file: it is the key =0= of =modus-themes-headings= (1.9, =init.el=). Moving point into the header with an ordinary command (a line-motion command, a search, a click) shows the raw drawer and keyword lines for editing; after point leaves it and Emacs is idle for 0.2 s the grid is drawn again with the edited values. Opening the file, switching to its buffer and scrolling do not show the raw text. Three variables in =custom.el= tune the grid: ~me/org-header-hidden-keys~ (lower-case keyword names that take no space, default only =startup=), ~me/org-header-labels~ (alist from a keyword to the label shown, default =filetags= to =tags=; a keyword not listed is its own label) and ~me/org-header-date-format~. ~me/org-header-gap~ sets the space between the widest label and the value column (default 2 characters). Zooming redraws the grid through ~me/org-reading-refit~, because the column position is measured in pixels.
-
-Spacing is set by variables in =custom.el=; a float is a fraction of the frame line height, the unit of =line-spacing=: ~me/org-line-spacing~ (0.35) is the space between visual lines in every Org buffer, ~me/org-list-item-gap~ (0.2) is the room after each list item line (and above the first item of a list), and ~me/org-heading-gap-above~ (=((1 . 1.6) (2 . 1.2) (t . 0.9))=) and ~me/org-heading-gap-below~ (=((1 . 0.8) (2 . 0.75) (t . 0.7))=) are the room above and under a heading, by heading level (=t= is every deeper level). The room above a heading is an empty row of its own, not a =line-spacing= value: a =line-spacing= text property makes the text row taller and every glyph background fills it, which turned the progress cookies, TODO keywords, priorities and tags of =org-modern= into tall boxes. The row is the value minus ~me/org-line-spacing~ high, because the row above keeps the buffer line spacing, so the pixels are the ones of a =line-spacing= value. Org hides the newline of a folded heading and Emacs still draws the spacer row of a hidden newline, so the value of the property is a =(when FORM . STRING)= display spec whose form tests a marker at the newline: the row is there while the heading is open and gone while it is folded, so a folded heading is one row. ~me/org-list-indent~ (2) is how many default character columns list lines are pushed right of the surrounding text, and ~me/org-callout-padding~ (2) is the left padding inside a callout card, in the same columns. A list item gap at or below ~me/org-line-spacing~ adds no room, because a =line-spacing= text property cannot tighten the buffer value: with the default 0.2 list items sit as close as wrapped lines, and a value above 0.35 (for example 0.8) spaces them further apart. A heading gap at or below ~me/org-line-spacing~ draws no spacer row. The room under a heading is a fraction of the frame line height as well, so level one needs a larger number than the old =line-spacing= value for the same pixels. ~me/org-reading-margin~ (2) is the empty strip, in columns of the default font, between each window edge and the text of a window that shows an Org buffer (0 turns it off); it is a display margin set by the buffer-local =left-margin-width= and =right-margin-width=, so wrapping, tables, images and the header grid use the narrower text area and a callout card ends a strip before the window edges. The layout of a window is margin, fringe, text, fringe, margin: the buffer-local =fringes-outside-margins= is off, so both fringes sit next to the text, the right one is the right padding of the callout cards (see below), and the =fringe= face of an Org buffer is remapped to the background of the text, so the fringes show no strip. With ~me/org-callout-right-padding~ set to nil the older layout is back: the fringe, the dark strip of 10 px, sits at the window edge, outside the margins, with the empty strip between it and the text. It applies live with =M-x me/org-reading-retune=. The gaps are text properties that font-lock puts on the newline that ends the line above a heading or a list item line (=line-spacing= for list items, =me/org-gap=, an alias of =display=, for headings), so the buffer text never changes and a wrapped heading has no gap between its own visual lines. The heading scale lives in =modus-themes-headings= (=init.el=). Dash, plus and star list items are drawn with a round bullet (=org-modern-list=, =init.el=: =•= for =-= and =*=, =◦= for =+=); the buffer still holds the original character. To try a value, set it with =M-:= (for example =(setq me/org-list-item-gap 0.8)=) and run =M-x me/org-reading-retune=: every open Org buffer gets the new spacing and header grid without a restart. Make the value permanent by changing the default in =custom.el=.
-
-Under a heading the body text starts at the x of the heading text, as in Obsidian: the stars and the fold mark take the room left of it. ~me/org-indent-align-line~ (=custom.el=) corrects the prefixes of =org-indent=, which count monospace columns, to the measured pixel width of the heading start (~me/org-heading-text-x~, measured on a fontified heading once per level, text scale and prose font), and a heading that wraps continues under its own title. The property drawer right under a heading, or under its =SCHEDULED:= line, is hidden and takes no row, and Org's own ellipsis of a folded drawer is turned off in the buffer; the room above the next heading is kept, and point never stops inside a hidden drawer (a post-command guard moves it to the end of the drawer). =M-x me/org-reading-toggle-drawers= shows the drawers of the buffer, for the moments when a property has to be read, and hides them again; Org's property commands work while they are hidden. The drawer at the top of the file belongs to the header grid and is not affected. The labels on a heading line (todo keyword, priority, progress cookie and tags, drawn by =org-modern=) follow the size of the heading: ~me/org-heading-label-scale~ (0.75) times the heading size, never below the body size, so a label on a large heading is a chip of its title and not a tall box around small text; 1.0 draws the labels as large as the title. Only labels on heading lines change, and a change of the value applies with =M-x me/org-reading-retune=.
-
-Two special blocks are drawn as callout cards: =#+begin_resumo= … =#+end_resumo= (cyan, list icon, title =Resumo=) and =#+begin_atencao= … =#+end_atencao= (amber, warning icon, title =Atenção=). The begin line becomes the title, the end line becomes an empty row, and the whole block sits on a tinted background; the buffer text is not changed and the content stays editable in place. The colors come from the theme (the =ansi-color-cyan= and =ansi-color-yellow= faces, mixed into the background by ~me/org-callout-tint~, 0.12) and are redefined on every theme switch. The title is ~me/org-callout-title-height~ (1.45) times the body, and a card starts under its heading, at the x of the heading text like the body text of its section, and is padded on both sides. The left padding is ~me/org-callout-padding~ columns: ~me/org-callout-tint-prefixes~ keeps the =org-indent= level prefix of a line untinted and puts a tinted pad character and the card background after it on the line and wrap prefixes, called both from the font-lock rule and from the advice on =org-indent-set-line-properties=, so whichever runs second leaves them padded and tinted (a marker on the pad character keeps the padding from doubling). The text of a card is so ~me/org-callout-padding~ columns from the card edge under every heading level, as in Obsidian and Notion, and the indentation of a list item stays. The right padding is the right fringe of the window, as wide as the left pad and drawn in the card background on every row of the card, wrapped rows and the title row too (the first character of the prefix of a card line carries an empty =right-fringe= bitmap in the card face). Every other block with a background ends at the same right edge: source, example and other special blocks, begin and end lines included, get the same marker in the face of their line (~me/org-block-fringe-face~ says which), set from the same advice and from a font-lock rule (~me/org-block-fringe-fontify~), and removed again when the line stops being a block line; ordinary text, headings and tables get none. ~me/org-callout-right-padding~ nil brings back the fringe strips at the window edge, and the text of a card then runs to the right edge of the tint, as the blocks do. The same advice (~me/org-indent-decorate-line~) indents list lines by ~me/org-list-indent~ and gives their wrap prefix a measured pixel width, so a wrapped line starts under the text above it. A new type is one more entry in ~me/org-callout-types~ (name, icon as a =\u= escape, title, color face). A special block that is not a callout (=#+begin_notes=, =#+begin_pendente=, any other name that is not in ~me/org-special-block-skip~: source, example, export, quote, verse, center, comment) gets the background of the =org-block= face on its body lines, in the prose font, and its begin and end lines are left as they are. The faces are drawn in graphic sessions only.
-
-** Org export & presentations
-- *Self-contained HTML export* (=ox-html= + =htmlize=): pick a CSS theme per file with =#+HTML_THEME: name=, images (including generated diagrams) are inlined as base64 so the exported =.html= is a single portable file, no external assets, no broken links when you email it or drop it in a wiki.
-- *Mermaid diagrams* via [[https://github.com/arnm/ob-mermaid][ob-mermaid]]: =#+begin_src mermaid :file diagram.svg= blocks render to SVG on =C-c C-c=, shown inline in the buffer. The colors and the font come from the active theme: =me/mermaid-write-config= (=custom.el=) writes =var/mermaid-config.json= with Mermaid's =base= theme, the default, link and shadow faces, and the prose font, and it rewrites the file on every theme switch, so no command is needed. =htmlLabels= stays off, so labels are plain SVG text and keep their spaces. A diagram file changes only when its block is run again; it keeps the colors of the theme that was active at that moment, also in the HTML export. Inline images are drawn no wider than the window and no taller than ~me/org-image-max-height-fraction~ (0.9) of its height, and they are refitted about 0.3 s after the window changes size. Off a graphic display the file only turns =htmlLabels= off.
-- *Reveal.js presentations* via [[https://gitlab.com/oer/org-re-reveal][org-re-reveal]]: any Org file exports to a full HTML5 slide deck with =C-c C-e R R=.
-
-** Claude Code integration
-[[https://github.com/manzaltu/claude-code-ide.el][claude-code-ide.el]] runs Claude Code inside a [[https://github.com/dakra/ghostel][ghostel]] terminal per project (the backend upstream recommends for artifact-free TUI rendering; =eat= was dropped entirely, its rendering was broken enough to be unusable) and exposes Emacs' own xref/diagnostics/imenu to it over MCP.
-
-| Key   | Command                 | Does                                                     |
-|-------+-------------------------+----------------------------------------------------------|
-| =C-c k= | ~claude-code-ide-menu~    | Open/toggle Claude for the current project               |
-| =C-c r= | ~me/claude-review-branch~ | Open Claude and send =/code-review= for the current branch |
-
-Multiple projects each get their own session; =M-x claude-code-ide-list-sessions= lists and switches between them.
-
-To read, search or copy a long answer inside the terminal, =C-c C-t= enters ghostel's copy mode: output pauses, the buffer turns read-only and the usual navigation, =C-s= and marking work across the whole scrollback; =q= leaves it. =l= in the cockpit (~me/spec-agents-last-reply~) shows the last answer rendered as Org instead.
-
-*** OpenSpec lookup (=C-c s=, =C-c S=)
-When Claude or the supervisor cites =D27=, =Q14= or a task such as =3.2=, put point on it (in the ghostel Claude buffer too, =C-c= goes through to Emacs) and press =C-c s= (~me/spec-lookup~). The ID under point is the initial input; the candidates show the ID, the owner (feature or change) and the title, and the item under the cursor is previewed while you move. The preview of =C-c s= appears when the selection rests for a quarter of a second, and =C-g= puts the windows back as they were. Confirming leaves it shown.
-
-- The candidates come from the feature whose =goal.md= names this worktree as =Worktree:= and this Git branch as =Branch:= (its =decisions.md=, plus the =design.md= decisions and =tasks.md= tasks of the changes it lists under =Changes:=) and from an active change named like the branch. With no match, every change and feature of the store is offered, grouped by owner. When the same ID exists in several places, the feature's comes first; and when the line under point names a feature or change ("a D9 da feature emacs-openspec-deliveries"), that owner's item comes first, even outside the scope.
-- =C-c S= (~me/spec-open-artifact~) picks a change or feature (the ones in scope first, then the other active changes, then archived ones) and then one of its files: proposal, design, specs and tasks of a change; goal, decisions, report and the latest round of a feature. The whole file is shown.
-- The text is converted from Markdown to Org with =pandoc= (it must be on =PATH=; without it the raw Markdown is shown and a message says so) and opens read-only in =*OpenSpec*=, with the reading view of every Org buffer and a link to the source file at the item's line. The window opens beside the Claude window; =q= closes it.
-- With Embark, =embark-act= on =D27=, =Q3= or =2.1= in any buffer offers =s= show (as =C-c s=), =e= visit the source line to write (a question lands after =- Answer:=) and =m= type a reference to the item into a session; it asks only when the ID is ambiguous. In code buffers only =Qn= and =Dn= count.
-- The store is not searched for: set ~me/spec-store~ in =local.el= to its =openspec= directory (see =local.el.example=).
-
-*** OpenSpec cockpit (=C-c O=)
-=C-c O= (~me/spec-cockpit~) opens =*OpenSpec Cockpit*=, a read-only overview of the store drawn like the dashboard (=C-c D=) and the board (=C-c n b=): the date, the totals and the store in the header line (=waiting= and =late= coloured when not zero), then sections with a heading and a count, names in bold, IDs in the constant face and SVG progress bars at a fixed column (fewer columns when the window is narrow; the buffer is drawn again when its window changes width). Features has one line per feature: its supervisor status (while its =opsx-supervise-<feature>= systemd unit is active, the phase of the round, =▶ plan=, =▶ run 1/2= or =▶ verify=; else =■ stopped: <reason>= or the phase from its =state= file), then =round · goals · questions=: open goal items and questions that wait for you (pending ones, and those the supervisor decided that you have not reviewed, marked =review=); expanded, it lists them, with the deferred candidates still waiting (Status =candidate= or =propose drafted=) folded under =deferred=. During the run phase, its first line is the change the autopilot works on, with its task bar (=RET=, =a=, =d= and =w= work on it as on any change). Then one =autopilot= line per change of the last round, read from =rounds/NN-<change>.autopilot.md=: the result (=✓ clean=, =■ <reason>= when the autopilot stopped, =■ no result= when the run died before it closed the report) and =open · outside · decisions=; expanded, the open questions (=?=) and findings outside the diff (=↗=) of the last review, which nobody fixed, and the decisions logged under "Decisions taken without the user" in the change's =design.md= (=◇=), only those of this round: a decision the store already had in its last commit before =rounds/NN.md= was written is left out (with no such commit, all are listed). It starts expanded when something stayed unfixed or the autopilot stopped. =RET= on it or on a finding opens the report, on a decision the =design.md=. Changes has one line per active change with a bar and =done/total= tasks and, expanded, its open tasks, =(user)= tasks marked =you=. A change whose open tasks are all =(user)= goes to the folded *Waiting for you* section (the header line counts them as =yours=): the agents are done with it. =F= switches to the focus view, which keeps only what waits for you, unfolded: the agents that wait or finished, the deliveries late or due within three days, the features with a question, an autopilot report with something unfixed or a merge request to push or merge (without their goal items and deferred candidates), and the changes with a =you= task, each with only those tasks; the totals of the header line still count everything, and =F= again shows all. A complete change goes to the folded *Complete* section, ready to archive, and a feature whose supervisor stopped with =goal-met= and leaves nothing for you goes to the folded *Finished* section; a feature without a =state= file (built by hand, or from before the supervisor) goes to the folded *Idle* section, whose heading counts its questions (the totals line counts every question). =y= on a question marked =review= accepts the supervisor's decision: its =- Answer:= line becomes =accepted by the user (YYYY-MM-DD)=, the =Decision:= line stays, and the question leaves the list; a question still =pending= has no decision to accept, =e= answers it. =f= on a deferred line types =/opsx-supervisor <feature>: redija o texto de /openspec-propose para o DFn (<title>)= into a session you pick, not submitted; the supervisor's interactive session drafts the text and queues it once you approve. On a feature or one of its lines, =r= types =/opsx-supervisor <feature>= into a session you pick (not submitted; pick one opened in the feature's worktree), =k= stops its running =opsx-supervise-<feature>= unit after asking, and =h= shows its =handback.md=. =?= shows every key in a menu, those that do not apply at point dimmed. The feature and changes of the current worktree and branch (the scope of =C-c s=) come first and expanded; the others are collapsed. While the cockpit is shown, it is drawn again by itself within 2 seconds when a session changes state or a =tasks.md=, =goal.md=, =decisions.md=, =state= or autopilot report file of the store changes (~me/spec-cockpit-watch-interval~). Five seconds after Emacs goes idle the first time, ~me/spec-cockpit-prewarm~ loads the package, then the Org agenda files, then reads the store, each step in its own idle moment half a second apart, so a key pressed meanwhile waits for one step at most and the first =C-c O= after a restart takes 0.1 s instead of 0.9 s. =RET= shows the entry rendered beside the current window (a question or task like =C-c s=; a feature, goal item or deferred line shows its =goal.md=, a change its =tasks.md=), =g= reads the store again, =TAB= folds and =q= quits. The buffer only reads the store.
-
-*** OpenSpec changes in Org tasks (=C-c n s=, =C-c n S=)
-A task heading lists the changes it delivers in its =OPENSPEC= property, separated by spaces. =C-c n S= (~me/spec-org-link-change~) adds one, chosen among the active changes, those of the current worktree first; =C-c n s= (~me/spec-org-open-change~) opens it, asking which when there are several. Both work on the heading and on its agenda line. In any Org text, =[[openspec:CHANGE]]= asks for one of the change's files and shows it rendered, and =[[openspec:CHANGE#D27]]= shows that item like =C-c s=; an archived change is found by its bare name, and =C-c C-l= completes the change. The cockpit lists, under each change, the agenda headings linked to it (=org  TODO ...=), and =RET= goes to the heading. Every agenda line of a linked task ends with =[spec DONE/TOTAL]=, the task progress of its change (one count per change; the names are in the tooltip). The cockpit opens with *Deliveries*: each change that has open linked tasks, its progress bar and its nearest due date (the deadline of a task, else its scheduled date) as =MM-DD · Nd left=; bar and date turn orange three days before and red once late, nearest first; expanded, the open tasks with their dates. =RET= on a delivery shows the change's =tasks.md=, on a task goes to its heading. =s= limits Deliveries to a sprint window, the next 14 days (~me/spec-cockpit-sprint-days~; =C-u 7 s= for another length); =s= again shows them all, and the window survives =g=. A delivery without a date stays out of the window. =t= on a change or delivery creates its Org task: an =INBOX= heading named after the change, with =CREATED= and =OPENSPEC=, appended to =agenda/inbox.org= (~me/spec-org-task-file~) for the usual triage; when the change already has a task, =t= goes there instead. =M-x me/spec-org-create-task= does the same from anywhere. =N= on a change, a delivery or an Org task line types, into a session you pick, a request for the =org-task= skill to send that task to Notion or update it there (=Use a skill org-task para enviar ao Notion, ou atualizar lá, a task "<title>" (<file>:<line>), ligada à change <change>.=), not submitted; a change with several tasks asks which, and one without a task tells you to press =t= first. =C-c n p= (~me/spec-org-propose~) goes the other way: on a task heading or agenda line it asks for one of the open Claude sessions (those waiting for you first) and types =/openspec-propose <title> (task Org: <file>:<line>; ...)= into its input, one line and not submitted, so you read it and press =RET=; then link the new change with =C-c n S=.
-
-The cockpit's first section, *Runs*, shows the headless steps of the supervisor and autopilot runs going on now, read from the process list and from each session's Claude log: what the step does (=planning=, =coding=, =evidence check=, =code review=, =triage=, =fold=, =verifying=), its change (or the feature of a supervisor session), the model, effort and advisor of the session's last answer (=sonnet 5.5 · xhigh · advisor opus 5.5=), the time in the step, and below it the next step, the last tool call and how long ago (orange after 10 minutes without one), and the feature's round with the change's place in it. A third line draws the pipeline with the step marked: =✓ coding ─ ◐ evidence check ─ ○ code review ─ ○ triage= for the loop of one change (=↺ fold= first when a failure sends it back to coding), =◐ planning ─ ○ round ─ ○ verifying= for a supervisor session. The section is hidden while nothing runs; the processes are read again every 10 s and the rows redrawn when a step changes, a new tool call shows up or a minute passes. =RET=, =a=, =d= and =w= act on the run's change; =r=, =k= and =h= on the feature of a supervisor session. The next section, *Agents*, lists every claude-code-ide session of this Emacs (=C-c k=): name, state (=● waiting= and =✓ finished= from the tab marks, =◐ busy= while the session file shows a turn running, else =○ idle=), the context the last answer used, the model and effort of that answer (=opus 5.5 · xhigh=) and directory, those that need you first. All but the marks come from the session's Claude session file. =RET= switches to the session. On a change or one of its open tasks, =a= types =/openspec-apply-change <change>= (or =... (só a task 3.2: <title>)=) into a session you pick, not submitted; run applies in a Sonnet session (=claude --model sonnet=). =A= types =/openspec-archive-change <change>= the same way; =m= marks changes first (=*= before the name, =U= unmarks all), and =A= then types one request for all of them, archived one at a time. The context use is a small gauge and =70k/250k 28%=, orange from 75%, red from 90%; its size is =autoCompactWindow= of the Claude settings (~me/spec-agents-context-size~ overrides it). =l= on an agent shows the session's last answer rendered as Org, to read and copy it outside the terminal (~me/spec-agents-last-reply~, also with =M-x= in a Claude buffer). =R= resumes a past Claude session in a new claude-code-ide terminal (=claude --resume <id>=): of the agent at point, of the change's worktree, or of a project you pick; the sessions come from Claude Code's own store, newest first, with their title or first prompt (~me/spec-agents-resume~, also with =M-x=). =d= shows the diff of the change's worktree (the one =w= made) against the commit where it branched, uncommitted work included; in it, =C-c m= on a hunk comments to a session. =e= on a question opens its =decisions.md= after the =- Answer:= label, to write your answer (on a task, its line in =tasks.md=); saving redraws the cockpit. =D= on a delivery or one of its Org tasks sets the task's deadline (asking which task when the delivery has several), so a delivery without a date enters the sprint window.
-
-The end of a delivery is in the cockpit too. A feature whose =goal.md= names a worktree and a branch, and a delivery whose change belongs to such a feature (or has the worktree =w= made, on the branch named after it), get a merge request line: =MR !5235 open · pipeline success · ready to merge · 10 notes=, or =no MR=, plus =N commits not pushed= when the branch has commits on no remote. It is read in the background with =glab= (one or two API calls per branch, only for GitLab remotes) every 5 minutes (~me/spec-cockpit-mr-interval~); =g= reads again at once. A goal-met feature with commits to push, no merge request or an open one stays under Features instead of going to *Finished*. =o= opens the merge request in the browser. =P= types, into a session you pick (those in the worktree first), the request to push the branch and open the merge request with the description of the linked task, or only to push when it is already open; nothing is submitted. =C= on a change or delivery closes it after the merge: it asks first (saying so when the merge request is not known to be merged), marks the change's open Org tasks =DONE= and saves them, then types =/openspec-archive-change <change> (depois, use a skill org-task para atualizar no Notion a task ...)= into a session you pick, not submitted.
-
-=C-c m= (~me/spec-agents-comment~) is the review comment that goes back to the agent: on a line or region of a file, or on a Magit diff hunk, it asks for a comment and types =Em <file>:<lines>: <comment>= into a session you pick (those working in that file's project first), not submitted.
-
-*** Claude tab mark (waiting, finished)
-A Claude session in a tab you are not looking at shows up in the tab bar: =●= (warning face) before the tab name when the session asks for input or permission, =✓= (success face) when it finished its turn. The mark goes away when the session's buffer is shown in the selected window, or when you come back to Emacs with that window already selected. With no Emacs frame focused, a desktop notification names the project and says what happened (~notifications-notify~, over D-Bus).
-
-The right end of the tab bar counts the sessions of every tab: =● N= waiting for you and =✓ N= finished (~me/claude-attention-tab-bar-count~). Nothing shows when none needs you; a click opens the cockpit.
-
-- It works through the Emacs server, which starts at init (not in batch, and not when another Emacs already runs it). The Claude Code hook =~/.claude/hooks/claude-attention=, registered under =Notification= and =Stop= in =~/.claude/settings.json=, calls ~me/claude-attention~ (=custom.el=) with =emacsclient=. It does nothing in unattended sessions (=CLAUDE_UNATTENDED=) and when no server answers.
-- No mark is set when the session's buffer is already in the selected window of a focused frame.
-- Two Claude instances of one project are told apart: the hook sends the instance's =CLAUDE_CODE_SSE_PORT=, and the mark goes to the buffer of the session on that port.
-
-* Keybinding cheat sheet
-
-| Key             | Command                     | Does                                                          |
-|-----------------+-----------------------------+---------------------------------------------------------------|
-| =C-c w=           | ~me/setup-workspaces~         | Open a tab per repo in ~me/workspace-default-repos~, then the =agenda= tab |
-| =C-c W=           | ~tabspaces-restore-session~   | Reopen last session's tabs (buffers + side panels)            |
-| =C-c o=           | ~me/open-project-workspace~   | Open a new repo in an isolated tab                            |
-| =C-c t=           | ~me/open-terminal~            | Terminal for the current project; a prefix argument starts a new one |
-| =C-c k=           | ~claude-code-ide-menu~        | Claude Code for the current project                           |
-| =C-c r=           | ~me/claude-review-branch~     | Claude =/code-review= on the current branch                     |
-| =C-c s=           | ~me/spec-lookup~              | OpenSpec decision, question or task by ID (point on it), with live preview |
-| =C-c S=           | ~me/spec-open-artifact~       | Whole proposal, design, spec or tasks of a change, rendered   |
-| =C-c O=           | ~me/spec-cockpit~             | OpenSpec cockpit: features, supervisor runs and task progress |
-| =C-c n s=         | ~me/spec-org-open-change~     | Open the OpenSpec change of the task (heading or agenda line) |
-| =C-c m=           | ~me/spec-agents-comment~      | Send a comment on the line, region or diff hunk at point to a Claude session |
-| =C-c n p=         | ~me/spec-org-propose~         | Type /openspec-propose for the task into a Claude session you pick |
-| =C-c n S=         | ~me/spec-org-link-change~     | Link the task to an OpenSpec change (=OPENSPEC= property) |
-| =C-c f=           | ~dirvish~                    | Open Dirvish here                                             |
-| =C-c F=           | ~dirvish-side~                | Focus the side panel from any window / toggle it from inside  |
-| =C-x t 2=         | ~me/new-scratch-tab~          | New tab showing =*scratch*=                                     |
-| =C-x t 0=         | ~tabspaces-kill-buffers-close-workspace~ | Close the tab and kill its exclusive buffers       |
-| =C-c d=           | ~docker-compose~              | Docker Compose UI                                             |
-| =C-c a=           | ~org-agenda~                  | Open the agenda dispatcher                                    |
-| =C-c c=           | ~org-capture~                 | Open the capture dispatcher                                   |
-| =C-c D=           | ~me/dashboard~                | Project dashboard: milestones, risk by pace, burn-up          |
-| =C-c C=           | ~me/calendar~                 | Weekly time-block calendar of the agenda files (calfw)        |
-| =C-c g=           | ~org-gcal-sync~               | Pull/push Google Calendar events (first run: browser OAuth)   |
-| =C-c G=           | ~org-gcal-post-at-point~      | Publish the Org entry at point to its Google calendar         |
-| =C-c e=           | ~me/open-config~              | Open =init.el=                                                  |
-| =C-c y=           | ~me/copy-file-path~           | Copy the absolute path of the file (or Dired entry) at point  |
-| =C-c C-r=         | ~me/pr-review-forge-at-point~ | In a Forge topic: open it in pr-review                        |
-| =C-c p f/p/b/s/r= | project.el                  | find-file / switch-project / buffer / ripgrep / query-replace |
-| =C-c n l/f/g/i/c= | org-roam                    | buffer toggle / find / graph / insert / capture               |
-| =C-c n t=         | ~me/task-open~                | Open or create the task file of the heading (or agenda line) at point |
-| =C-c n m=         | ~me/meeting-open~             | Open or create the meeting note of the calendar event (or agenda line) at point |
-| =C-c n a=         | ~me/meeting-actions-to-inbox~ | In a meeting note: send the open actions to the Inbox as TODOs |
-| =C-c n d=         | ~me/daily~                    | Summary for the team's daily (C-u: ask the first day)         |
-| =C-c n b=         | ~me/board~                    | Task board by TODO keyword; e exports the HTML board          |
-| =C-c n h=         | ~me/task-html~                | Export the task file of the task at point to HTML and open it |
-| =M-;=             | ~comment-or-uncomment-region~ | Toggle comment on region/line                                 |
-| =M-S-<up/down>=   | multiple-cursors            | Add a cursor on the line above / below                        |
-| =M-g f=           | ~consult-flymake~             | Jump to a diagnostic (Eglot/Flymake)                          |
-| =C-g=             | ~me/keyboard-quit-dwim~       | Quits the minibuffer even when it's unfocused                 |
-| =C-x w u= / =C-x w r= | ~winner-undo~ / ~winner-redo~ | Undo / redo window layout changes (repeatable: =C-x w u u u=) |
+=make check= reads =early-init.el=, =custom.el= and =init.el= form by form, starts Emacs in batch mode with the whole configuration and expects it to finish, then byte-compiles and tests the local packages. The package suites also run on GitHub Actions against Emacs 29.4 and 30.1. See [[file:docs/Maintenance.org][Maintenance]] for troubleshooting, performance and the list of things not to remove.
 
 * License
 

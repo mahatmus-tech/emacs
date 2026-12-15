@@ -1,0 +1,75 @@
+#+TITLE: Editing and Completion
+#+OPTIONS: toc:2 num:nil
+
+Back to [[file:Home.org][Home]].
+
+* The completion stack
+
+The standard "Vertico stack" (see [[https://github.com/minad/vertico][minad/vertico]]):
+
+| Package        | Role                                                                                   |
+|----------------+----------------------------------------------------------------------------------------|
+| Vertico        | Vertical minibuffer; cycles at the ends; =vertico-directory= for paths                 |
+| Orderless      | Space-separated, any-order matching. Files use partial completion (=/u/l/b= → =/usr/local/bin=) |
+| Corfu          | Popup completion in buffers; appears 0.2 s after two typed characters; sorted by history |
+| Consult        | Search and navigation commands (below)                                                 |
+| Marginalia     | Annotations beside candidates; =M-A= cycles the detail                                 |
+| Embark         | Act on the candidate or on the thing at point                                          |
+| nerd-icons     | Icons in the popup and the minibuffer                                                  |
+| savehist       | History survives restarts; the kill ring and search rings too                          |
+
+Space does not complete a word in the minibuffer; it separates Orderless terms: =foo bar= finds anything containing both.
+
+** Consult
+
+| Key       | Command             | Use                                                   |
+|-----------+---------------------+-------------------------------------------------------|
+| =C-s=     | ~consult-line~      | Search lines of the buffer, with live preview         |
+| =C-x b=   | ~consult-buffer~    | Buffers of this tab, recent files, bookmarks; =<= narrows to one source |
+| =M-y=     | ~consult-yank-pop~  | Pick from the kill ring                               |
+| =C-x C-r= | ~consult-recent-file~ | Recent files (200 kept)                             |
+| =C-c p s= | ~consult-ripgrep~   | Search the project                                    |
+| =M-g g=   | ~consult-goto-line~ |                                                       |
+| =M-g i=   | ~consult-imenu~     | Symbols; in config files and panels, sections         |
+| =M-g o=   | ~consult-outline~   | Headings                                              |
+| =M-g m=   | ~consult-mark~      |                                                       |
+| =M-g f=   | ~consult-flymake~   | Diagnostics of the buffer                             |
+
+Definitions and references (=M-.=, =M-?=) also list through Consult, not the =*xref*= buffer.
+
+** Embark
+
+=C-.= opens a menu of actions for whatever is at point or for the minibuffer candidate: open a file in another window, copy a path, delete, grep, and in this config also OpenSpec actions on =D27= or =Q3= ([[file:OpenSpec.org][OpenSpec]]). =C-;= runs the default action. =C-h B= lists every binding and runs the one you pick. =C-h= after a prefix key opens a searchable list of that prefix. Embark actions are also in the right-click menu.
+
+* Editing
+
+| Feature                    | Behaviour                                                                    |
+|----------------------------+------------------------------------------------------------------------------|
+| Paredit                    | Structural editing in Elisp, Clojure, Scheme and the CIDER REPL; not enabled in a file with a conflict marker |
+| Rainbow delimiters, paren-face | Parentheses coloured by depth in programming modes; dimmed in Elisp      |
+| electric-pair              | Closes delimiters                                                            |
+| delete-selection           | Typing replaces the selection                                                |
+| multiple-cursors           | =M-S-<up>= / =M-S-<down>= add a cursor on the line above / below            |
+| Code folding               | =hs-minor-mode= in every programming mode: =C-c @ C-h= hides the block at point, =C-c @ C-M-h= hides all |
+| =M-;=                      | Comment or uncomment the region or line                                      |
+| Indentation                | 2 columns, spaces, fill column 100                                           |
+| Paren context              | A matching paren that is off screen shows its line in an overlay             |
+| =sudo-edit=                | =M-x sudo-edit= saves a root-owned file                                      |
+| dumb-jump                  | Jump to a definition in a buffer that has neither LSP nor CIDER (uses ripgrep) |
+| so-long                    | Files with 50 000-character lines open without freezing font-lock            |
+
+* Navigation and comfort
+
+- Smooth per-pixel scrolling (=pixel-scroll-precision-mode=), constant wheel steps, sideways touchpad motion scrolls horizontally.
+- =repeat-mode=: after =C-x o=, tap =o= to keep switching windows; same after =C-x t o=.
+- =C-x w u= / =C-x w r= undo and redo window layouts and repeat (=C-x w u u u=).
+- =save-place-mode= restores the cursor in a file; =auto-save-visited-mode= saves straight into the file; =global-auto-revert-mode= reloads files that change on disk.
+- =which-key= lists the keys after a prefix, at the bottom, after 0.8 s.
+- =context-menu-mode=: the right-click menu, with Embark actions.
+- =C-g= also closes an unfocused minibuffer.
+- UTF-8 everywhere. Pasting from Chrome and Electron apps works with accents: the legacy Latin-1 clipboard targets are removed on purpose (see [[file:Maintenance.org][Maintenance]]).
+- Runtime files go to =var/= and =etc/= (=no-littering=), never next to your files. Lock files are off; backups are copies, so symlinks stay intact.
+
+* Where it is in the config
+
+Sections Editing, Completion and Files of =init.el=; =C-c e= then =M-g o= jumps to each.

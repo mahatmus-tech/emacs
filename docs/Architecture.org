@@ -1,0 +1,132 @@
+#+TITLE: Architecture
+#+OPTIONS: toc:2 num:nil
+
+Back to [[file:Home.org][Home]].
+
+* Files
+
+| File or directory             | Role                                                                                  |
+|-------------------------------+---------------------------------------------------------------------------------------|
+| =early-init.el=               | Runs before the first frame: UI chrome off, GC and file-handler tricks, the last theme's colours (=frame-colors.el=) |
+| =custom.el=                   | Every function and variable of the config (=me/…=); loaded before the package manager exists |
+| =local.el=                    | Your values, gitignored; overrides the defaults of =custom.el= (template: =local.el.example=) |
+| =custom-set.el=               | Written by Emacs' Customize, gitignored, never edited by hand: machine-local approvals such as =safe-local-variable-values= |
+| =init.el=                     | Bootstrap, built-in settings, one =use-package= per package, key bindings; wiring only |
+| =frame-colors.el=             | Generated at every theme switch, gitignored; paints the first frame before the theme loads |
+| =local-packages/=             | Packages that belong to this config (below)                                           |
+| =ox-html-themes/<name>/=      | One folder per HTML export theme: =style.css= plus =assets/=                          |
+| =docs/=                       | This wiki                                                                             |
+| =Makefile=, =.github/=        | The checks ([[file:Maintenance.org][Maintenance]])                                                          |
+| =var/=, =etc/=, =straight/=, =eln-cache/=, =tree-sitter/= | Runtime state, package clones and builds, native-compilation cache, compiled grammars; all gitignored and regenerated |
+
+* Load order
+
+1. =early-init.el=: no =package.el=, GC threshold at its maximum, empty =file-name-handler-alist=, no tool bar, the saved frame colours.
+2. =custom.el=, then =local.el=, then =custom-set.el=. At this point no package exists. =custom.el= may therefore only /declare/ what it uses and touch external symbols inside function bodies or =with-eval-after-load=.
+3. The =straight.el= bootstrap.
+4. The rest of =init.el=: settings, then one =use-package= per package.
+5. =after-init=: global modes (Vertico, Corfu, which-key, the mode line…) switch on. Startup finishes, the GC threshold and the file handlers are restored, =gcmh= takes over.
+
+** The split that follows from it
+
+| Where                         | What                                                                          |
+|-------------------------------+-------------------------------------------------------------------------------|
+| =custom.el=                   | /Definitions/: =defun=, =defvar=, faces, =with-eval-after-load= of built-ins   |
+| =init.el=                     | /Wiring/: =:bind=, =:hook=, =add-hook=, =advice-add= on a package's variables, inside the =:config= of the package that owns them |
+| =local-packages/=             | Whole features with their own tests                                           |
+
+Reason: a variable such as =org-export-filter-final-output-functions= exists only after the package loads, so the =add-to-list= must sit in that package's =:config=. There are no =defun= in =init.el=: even a five-line helper goes to =custom.el=.
+
+* Lazy loading
+
+~use-package-always-defer~ is =t=: a block without a trigger (=:hook=, =:bind=, =:commands=, =:mode=, =:demand=) only installs the package. Global modes hang on =after-init=. =:demand t= is always explained with a note. =straight-cache-autoloads= merges every autoload into one file. Details and measurements: [[file:Maintenance.org][Maintenance]].
+
+* Package manager
+
+=straight.el= with =use-package=. A package line is =:straight=, never =:ensure=. Built-ins are declared with =:straight (:type built-in)= so that straight does not shadow the version Emacs ships (=org=, =project=, =eglot=, =which-key=…). =transient= and =compat= are the exception: the built-in versions are too old for Magit and Forge.
+
+Package updates (=straight-pull-all=, =straight-rebuild-all=, deleting =straight/=) are a deliberate act, not part of editing the config.
+
+* The outline convention
+
+=init.el=, =custom.el= and =early-init.el= are outlines. Sections fold to a table of contents and every form carries a note about /why/ it exists.
+
+| Marker      | Meaning                                                              |
+|-------------+----------------------------------------------------------------------|
+| =;;; Name=  | Section (level 1, folded when the file opens)                        |
+| =;;;; Name= | Subsection (level 2)                                                 |
+| =;>=        | Note on the form it follows, one space after the code: the /why/, not the /what/ |
+| =;.=        | Continuation of that note, or a sub-item inside the form             |
+| =[fix]:= =[perf]:= =[hack]:= =[todo]:= =[wip]:= =[emacsNN]:= | Note prefixes drawn as badges; =[fix]= marks a workaround that must not be removed |
+
+The markers are all you type: no dashes, no padding. The package [[https://github.com/mahatmus-tech/init-panel][init-panel]] draws the section rules and icons, aligns every note at column 70, turns key names and symbols into faces and links, shows an icon per kind of form in the margin, and puts a =Section › Subsection= line at the top. A file opts in with =init-panel: t= in the cookie of its first line; ordinary =.el= files are never touched.
+
+| Key                | Action                                                          |
+|--------------------+-----------------------------------------------------------------|
+| =C-c e=            | Open =init.el=, folded to sections                              |
+| =TAB=              | On a heading: cycle that section (hide, children, expand)       |
+| =S-TAB=            | Cycle the whole buffer (all, headings, top level)               |
+| =C-c C-t=          | Every heading and top-level form (table of contents)            |
+| =C-c C-s=          | Sections and subsections only                                   |
+| =C-c C-y=          | Collapse everything                                             |
+| =C-c C-o=          | Edit the section or form at point in a popup; =C-c C-c= returns |
+| =M-g o= / =M-g i=  | Jump to a heading or package by name (=consult-outline= / =imenu=) |
+| =RET= on a note symbol | Describe that symbol                                        |
+
+** Sections of =init.el=
+
+| Section            | Holds                                                                                   |
+|--------------------+-----------------------------------------------------------------------------------------|
+| Tips, Conventions  | The cheat sheet above, at the top of the file                                           |
+| Bootstrap          | Loading, straight, warnings                                                             |
+| Core               | IDE (line numbers, column), Usability (UTF-8, clipboard fix, auto-save), UI, Navigation (scroll, repeat-mode), Windows (winner), Performance (gcmh, so-long) |
+| Stability          | =transient=, =compat=                                                                   |
+| Visuals            | Icons, Themes (modus, omarchy), Modeline, Outline (init-panel), Code (rainbow delimiters)|
+| Editing            | Electric pair, tabs, kill ring, no-littering, dumb-jump, sudo-edit, multiple-cursors    |
+| Completion         | Vertico, Corfu, Orderless, Consult, Marginalia, Embark, savehist                        |
+| Files              | recentf, Dired, Dirvish                                                                 |
+| Projects           | project.el, tabspaces                                                                   |
+| Terminal           | ghostel, claude-code-ide, the Emacs server                                              |
+| Version Control    | Magit, Forge, pr-review, ediff                                                          |
+| Infrastructure     | Docker                                                                                  |
+| Languages          | Settings (tree-sitter), Clojure, Markup, Awk, Web, Ledger                               |
+| Org                | Settings (the =org= block), Packages (modern, tables, panels, calendar, roam, export)   |
+| Keybinds           | Global keys, which-key (always last)                                                    |
+
+=custom.el= is organised by theme: Declarations, Outline, Utils, Workspace, Version Control, Org, Org HTML Export.
+
+* Adding to the config
+
+1. Find the section that matches the topic in =init.el= (=C-c C-s= lists them). Do not create a section for one item.
+2. Prefer something native: a built-in mode or a variable of a package that is already installed. A new package needs a reason the built-in does not cover.
+3. Write the block with a =;>= note that says why it exists.
+   #+begin_src emacs-lisp
+     (use-package foo ;> one-line purpose
+       :hook (prog-mode . foo-mode) ;. the trigger: nothing loads without one
+       :bind ("C-c x" . foo-cmd)
+       :custom
+       (foo-option t)) ;. why this value
+   #+end_src
+4. Put functions in =custom.el= under the matching section, prefixed =me/=, with a docstring.
+5. Check the key against the table of used prefixes in [[file:Keybindings.org][Keybindings]]. =C-c <letter>= belongs to the user; =C-c C-<letter>= belongs to major modes.
+6. Run =make check=, then add the key to [[file:Keybindings.org][Keybindings]] and a paragraph to the page of the feature.
+
+* Local packages
+
+Each package lives in =local-packages/<name>/= with its own =Makefile= and ERT tests. They load with =:straight nil :load-path "local-packages/<name>"=: the /directory/ goes in =:load-path=, not the file.
+
+| Package          | Files                                  | Role                                                                                  | Page |
+|------------------+----------------------------------------+---------------------------------------------------------------------------------------+------|
+| =me-panel=       | =me-panel.el=                          | What the panel buffers share: tab line, header line, section index, keys               | [[file:Dashboard-and-Board.org][Dashboard and Board]] |
+| =me-dashboard=   | =me-dashboard.el=, =me-board.el=       | The project dashboard (buffer, HTML, agenda view) and the task board                   | [[file:Dashboard-and-Board.org][Dashboard and Board]] |
+| =me-task=        | =me-task.el=                           | Task files for agenda headings                                                         | [[file:Task-Files-and-Meetings.org][Task Files and Meetings]] |
+| =me-meeting=     | =me-meeting.el=                        | Meeting notes, their actions to the inbox, the daily                                   | [[file:Task-Files-and-Meetings.org][Task Files and Meetings]] |
+| =me-spec=        | =me-spec.el=, =me-spec-cockpit.el=, =me-spec-agents.el=, =me-spec-org.el= | OpenSpec lookup, cockpit, agents, Org links              | [[file:OpenSpec.org][OpenSpec]] |
+| =ob-json.el=     | one file                               | =json= babel blocks through =jq=                                                       | [[file:Export-and-Presentations.org][Export and Presentations]] |
+| =omarchy.el/=    | a separate clone, gitignored           | Omarchy theme and font sync                                                            | [[file:Appearance.org][Appearance]] |
+
+=init-panel= is a separate repository that straight fetches.
+
+* Licence
+
+The configuration is MIT-licensed (=LICENSE=). =local-packages/me-dashboard= and init-panel are GPL-3.0-or-later; each file carries its own notice.

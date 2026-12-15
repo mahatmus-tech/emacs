@@ -1,0 +1,82 @@
+#+TITLE: Dashboard and Board
+#+OPTIONS: toc:2 num:nil
+
+Back to [[file:Home.org][Home]].
+
+Four read-only buffers present the work: the *dashboard* (projects, milestones, risk), the *board* (tasks by TODO keyword), the *OpenSpec cockpit* ([[file:OpenSpec.org][OpenSpec]]) and the *daily* ([[file:Task-Files-and-Meetings.org][Task Files and Meetings]]). They are called /panels/ and share one set of keys (below). The dashboard and the board are the package =local-packages/me-dashboard=; what the panels share is =local-packages/me-panel=.
+
+* Dashboard (=C-c D=)
+
+~me/dashboard~ opens =*Dashboard*. It is drawn with =magit-section= and =svg.el=; no external program is needed.
+
+** What it shows
+
+- *Header line*: open milestones, milestones at risk or late, tasks closed in the sprint, tasks waiting, projects with no next action.
+- *Timeline* of milestones.
+- *Activity*: a heatmap of tasks closed per day over the last 16 weeks (a column per week, Monday on top, greener with more tasks, the days of the current sprint outlined, today outlined stronger; the tooltip names the day and its count), and the tasks closed in each of the last six sprints. Days come from the =CLOSED= lines of the agenda files and their =_archive= siblings, so archived tasks count.
+- *Sections* area → project → front → milestone, each with a progress bar and the project's next action. A burn-up sparkline appears next to a project once there are two days of history.
+
+** Keys
+
+| Key   | Does                                                                                          |
+|-------+-----------------------------------------------------------------------------------------------|
+| =TAB= | Fold a section (folds survive a refresh)                                                      |
+| =RET= | Open the heading in the other window                                                          |
+| =g=   | Rebuild                                                                                       |
+| =a=   | Show only the areas you name (comma-separated; empty shows all); totals, timeline and tag sections follow; the header line names the filter |
+| =b=   | The board                                                                                     |
+| =e=   | Export =agenda/dashboard.org= to HTML                                                         |
+| =q=   | Bury                                                                                          |
+
+** Risk and sprints
+
+- A project's /pace/ is the tasks it closed in the last 14 days divided by 14.
+- A dated milestone is *at risk* when its remaining tasks exceed pace × days left (at least one day), and *late* when the deadline is past.
+- A milestone bar on the timeline runs from its =START= property, else the earliest =CLOSED= among its tasks, else =CREATED=, to the =DEADLINE=.
+- ~me/org-sprint-start~ (a Monday, ="YYYY-MM-DD"=, in =local.el=) anchors 14-day sprints that roll forward by themselves. Unset, the sprint band and counts are omitted.
+- Every build appends one row per project to =agenda/dashboard-history.csv= (~me/dashboard-history-file~, nil disables): =date,project,done,total,closed14=, at most one row per project per day. An idle timer calls ~me/dashboard-snapshot~ after 10 idle minutes, so a day with the dashboard closed leaves no hole.
+
+** HTML export
+
+=agenda/dashboard.org= holds one dynamic block, =#+BEGIN: me-dashboard=. Refresh it with =C-u C-c C-x C-u= (or =e= in the buffer) and export with =C-c C-e h h=. The result is one self-contained, themed HTML file with the same numbers, collapsible task lists per project and per front, and a checkbox per area that hides its cards and recomputes the totals (untick Home before sharing the screen). The filter is a few lines of inline JavaScript; everything else works with scripts off.
+
+* Board (=C-c n b=)
+
+~me/board~ opens =*Board*, the second view of the package. One section per TODO keyword in the keyword's Org face, inside it one section per project, one row per task with aligned columns: the team's ID, title, day, tags. The header line has the sprint, the counts and the active filters.
+
+- A card is a heading with a keyword in an agenda file that has a =#+PROPERTY: TASK_PROFILE= line, or in the archive file of one. The project is the label the dashboard gives to the file.
+- The day of an open task is its deadline (or schedule) and how far it is; late is in the error face. The day of a closed task is its closing day.
+- The board starts on the current sprint: open tasks and the tasks closed in it.
+
+| Key        | Does                                                                                        |
+|------------+---------------------------------------------------------------------------------------------|
+| =TAB=      | Fold a keyword or a project                                                                 |
+| =D=        | Back to the dashboard                                                                       |
+| =s=        | Pick a sprint (days and task count shown; a past sprint shows what was closed; empty or =todas= shows all) |
+| =[= =]=    | The nearest older / newer sprint that has tasks                                             |
+| =k= =t=    | One keyword / one tag                                                                       |
+| =d=        | A period; each end is typed as Org reads a date (=2026-12-01=, =12-01=, =-3d=, =+1w=; empty leaves the end open). A task without a day does not pass |
+| =/=        | Text in the ID or title                                                                     |
+| =c=        | Clear filters                                                                               |
+| =g=        | Read the files again                                                                        |
+| =RET=      | The task file of the card, or its heading when it has none                                  |
+| =h=        | Export the task page of the card and open it in the browser                                 |
+| =e=        | Write the HTML board and open it: a full-width column per keyword in the dashboard colours, the same filters as controls, project, ticket, merge requests and task page on each card |
+
+=C-c n h= (~me/task-html~) on a task heading, an agenda line or inside a task file exports that task file to an HTML page and opens it. The summary table is refreshed in the export only; the task file is not changed. Pages go to =var/board/= (~me/board-directory~), outside the Org tree. Themes: ~me/board-html-theme~ (default ="default"=) for the board and ~me/board-task-html-themes~ (company → theme) for task pages, both in =local.el=.
+
+* Panel keys
+
+All four panels share these ([[file:Keybindings.org][Keybindings]] has the table).
+
+- A *tab line* at the top has one tab per panel; a click or =v= (=C-u v= backwards) goes to the next panel in the same window.
+- The *header line* keeps title, totals and active filters in view while the buffer scrolls.
+- =?= opens a transient menu of the panel's keys; in the cockpit and the board a key that does not apply at point is dimmed.
+- =n= =p= entry; =M-n= =M-p= sibling; =^= parent; =1= to =4= show that many levels; =j= jumps to a top-level section and unfolds it.
+- =M-g i= lists every section under its path (=Features › <feature> › Q3 <title>=) and unfolds what hides the one you pick.
+- A text cut with =…= is whole in the echo area when point is on its line, and in the mouse tooltip.
+- =g= keeps point on its entry even when lines were added above; when the entry is gone, point stays on its line number.
+- *Zoom*: =C-x C-+=, =C-x C--=, =C-wheel= scale one panel. Columns count characters of the panel's font, bars, gauges and charts scale with it. The header line and tabs keep the frame's size.
+- *Redraw*: a panel redraws itself 0.2 s after its font size, its window width, the frame font or the theme changes.
+- *Icons* (tabs, cockpit sections, board keywords, timeline, merge request rows, one icon per board task for its merge request, ticket and task file) need a graphic display and a Nerd Font. ~(setq me/panel-icons nil)~ turns them off.
+- *Badges* (=review=, =you=, =AT RISK=, =LATE=) are inverse-video text, so they grow with the font.

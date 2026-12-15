@@ -1,0 +1,68 @@
+#+TITLE: Mahatmus Emacs Wiki
+#+OPTIONS: toc:nil num:nil
+
+This wiki documents everything the configuration in =~/.emacs.d= does and how to use it: workspaces, the Org task system, the calendar, dashboards, Claude Code, OpenSpec, export and the look of the editor. The [[file:../README.org][README]] covers installation and the layout of the repository; the pages here cover the features.
+
+Each page starts with what you can do and which keys do it, and ends with the details of how it works. Configuration files carry the /why/ of every setting as a note next to the code (see [[file:Architecture.org][Architecture]]), so this wiki does not repeat those notes.
+
+* Notation
+
+| Written as          | Means                                                                 |
+|---------------------+-----------------------------------------------------------------------|
+| =C-c w=             | A key sequence (=C= control, =M= meta/alt, =S= shift, =s= super)      |
+| ~me/setup-workspaces~ | A command, function or variable; =M-x= runs a command, =C-h f= / =C-h v= describe one |
+| =custom.el=         | A file of the repository                                              |
+| =local.el=          | Your own values, outside version control (see [[file:Getting-Started.org][Getting Started]]) |
+| =me/= prefix        | Defined by this configuration (functions in =custom.el= or in =local-packages/=) |
+
+* I want to...
+
+| Goal                                                  | Go to                                  | Start with          |
+|-------------------------------------------------------+----------------------------------------+---------------------|
+| Install the configuration and set my own values       | [[file:Getting-Started.org][Getting Started]]                      | =cp local.el.example local.el= |
+| Find a key                                            | [[file:Keybindings.org][Keybindings]]                          | =C-h B= (embark bindings) |
+| Work on several repos without mixing buffers          | [[file:Workspaces.org][Workspaces]]                           | =C-c w=             |
+| Capture a task or idea and plan my day                | [[file:Tasks.org][Tasks]]                                | =C-c c=, =C-c a d=  |
+| See progress of projects and milestones               | [[file:Dashboard-and-Board.org][Dashboard and Board]]                  | =C-c D=, =C-c n b=  |
+| Keep notes for a ticket or a meeting                  | [[file:Task-Files-and-Meetings.org][Task Files and Meetings]]              | =C-c n t=, =C-c n m= |
+| See my calendar, sync Google Calendar, get reminders  | [[file:Calendar.org][Calendar]]                             | =C-c C=, =C-c g=    |
+| Keep linked notes                                     | [[file:Notes.org][Notes (org-roam)]]                     | =C-c n f=           |
+| Make Org files comfortable to read                    | [[file:Org-Reading-View.org][Org Reading View]]                     | opens by itself     |
+| Export Org to HTML, diagrams, slides                  | [[file:Export-and-Presentations.org][Export and Presentations]]             | =C-c C-e h h=       |
+| Use Claude Code from Emacs                            | [[file:Claude-Code.org][Claude Code]]                          | =C-c k=             |
+| Look up an OpenSpec decision, run the cockpit         | [[file:OpenSpec.org][OpenSpec]]                             | =C-c s=, =C-c O=    |
+| Write Clojure, YAML, Dockerfiles, ledgers             | [[file:Languages.org][Languages]]                            | open the file       |
+| Use Git, merge requests, reviews                      | [[file:Version-Control.org][Version Control]]                      | =M-x magit-status=  |
+| Search, complete, edit structurally                   | [[file:Editing-and-Completion.org][Editing and Completion]]               | =C-s=, =C-x b=      |
+| Change theme, font, icons                             | [[file:Appearance.org][Appearance]]                           | =M-x omarchy-theme-pick= |
+| Check performance, run the tests, fix a problem       | [[file:Maintenance.org][Maintenance]]                          | =make check=        |
+
+* Pages
+
+** Setup and reference
+- [[file:Getting-Started.org][Getting Started]]: requirements, first launch, every personal variable, the Org directory layout, fonts, secrets.
+- [[file:Architecture.org][Architecture]]: files and load order, where code goes, the outline convention, local packages, tests.
+- [[file:Keybindings.org][Keybindings]]: every global key, grouped, plus the keys inside each panel and mode.
+- [[file:Maintenance.org][Maintenance]]: startup time, checks and CI, troubleshooting, what must not be removed.
+
+** Daily work
+- [[file:Workspaces.org][Workspaces]]: tabs per repo, Dirvish side panel, projects, terminal, session restore.
+- [[file:Editing-and-Completion.org][Editing and Completion]]: Vertico, Corfu, Consult, Embark, Paredit, multiple cursors, navigation.
+- [[file:Languages.org][Languages]]: Clojure (CIDER, Eglot), tree-sitter modes, YAML, Docker, Ledger, Markdown.
+- [[file:Version-Control.org][Version Control]]: Magit, Forge, pr-review.
+
+** Tasks, calendar, notes
+- [[file:Tasks.org][Tasks]]: workflow, capture, refile, agenda views, categories, hierarchy, habits.
+- [[file:Dashboard-and-Board.org][Dashboard and Board]]: the project dashboard, the task board, HTML pages, the shared panel keys.
+- [[file:Task-Files-and-Meetings.org][Task Files and Meetings]]: one file per task, meeting notes, the daily summary, sending tasks to the team's system.
+- [[file:Calendar.org][Calendar]]: week blocks, Google Calendar two-way sync, desktop reminders.
+- [[file:Notes.org][Notes]]: org-roam, capture templates, where notes live.
+- [[file:Org-Reading-View.org][Org Reading View]]: prose font, spacing, tables, header grid, callouts.
+- [[file:Export-and-Presentations.org][Export and Presentations]]: HTML themes, Mermaid, jq blocks, reveal.js, trusted babel directories.
+
+** Claude and OpenSpec
+- [[file:Claude-Code.org][Claude Code]]: sessions per project, branch review, tab marks, comments to a session.
+- [[file:OpenSpec.org][OpenSpec]]: ID lookup, artifact viewer, the cockpit, changes linked to Org tasks.
+
+** Look and feel
+- [[file:Appearance.org][Appearance]]: Omarchy theme and font sync, icons, mode line, tab bar, the init-panel reading mode.

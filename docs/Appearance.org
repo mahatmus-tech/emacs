@@ -1,0 +1,64 @@
+#+TITLE: Appearance
+#+OPTIONS: toc:2 num:nil
+
+Back to [[file:Home.org][Home]].
+
+* Theme: follows Omarchy
+
+Emacs follows the active [[https://omarchy.org][Omarchy]] theme at startup through the local =omarchy.el= clone.
+
+- Shipped Omarchy themes use their bundled Emacs theme.
+- A theme you installed under =~/.config/omarchy/themes/= is derived from its =colors.toml=: a dark or light Modus base by =mode=, with the slot mapping Omarchy renders in Neovim. A new custom theme needs no config edit.
+- If the palette cannot be read, Emacs loads =omarchy-default-theme= (=modus-vivendi=) and says why in =*Messages*=.
+- ANSI colours (ghostel, compilation, eshell, shell) use the terminal palette of the active theme, read from the =foot.ini= that Omarchy renders (~me/omarchy-terminal-palette-file~), so programs look as in the terminal. Without the file the Emacs theme's colours stay.
+- The last theme's colours are saved to =frame-colors.el= and loaded by =early-init.el=, so the first frame of the next start is already painted in them.
+
+On a system that is not Omarchy the package loads cleanly, commands do nothing but say so, and the default theme is used.
+
+** Commands
+
+| Command                     | Does                                                      |
+|-----------------------------+-----------------------------------------------------------|
+| =M-x omarchy-theme-pick=    | Pick a theme and apply it system-wide                     |
+| =M-x omarchy-font-pick=     | Pick a font and apply it system-wide                      |
+| =M-x omarchy-set-font=      | Switch the system font to a name                          |
+| =M-x omarchy-toggle-nightlight= | Toggle the night-light filter                         |
+| =M-x omarchy-screenshot=    | Run Omarchy's screenshot command                          |
+| =M-x omarchy-terminal-at-cwd= | Open a terminal in the buffer's directory               |
+
+** What follows a theme switch
+
+Hooks on =enable-theme-functions= keep these correct after any switch: the editor and prose font weights and families, the ANSI palette, the tab-bar focus border, the Mermaid config file, the callout card colours, =frame-colors.el=, and the colours of the bars and charts in the panels.
+
+* Fonts
+
+The editor font is pinned, independent of the theme and of the desktop font.
+
+| Variable                         | Default                   |
+|----------------------------------+---------------------------|
+| ~me/editor-font-families~        | =GeistMono Nerd Font Mono=, then =GeistMono Nerd Font=, then =JetBrainsMono Nerd Font= |
+| ~me/editor-font-height~          | 130 (13 pt)               |
+| ~me/editor-font-weight~          | =regular=                 |
+| ~me/editor-bold-weight~          | =bold=                    |
+| ~me/editor-symbol-font~          | =CommitMono Nerd Font Mono= (draws =✓ ⇒ ≡=, which Geist Mono lacks, at the same cell width) |
+| ~me/prose-font-families~         | =GeistMono Nerd Font= (Org prose)                 |
+| ~me/prose-font-scale~            | 1.05                      |
+
+Both weights match the terminal. Override any of them in =local.el=. Missing fonts produce a message in =*Messages*= and a fallback; see [[file:Getting-Started.org][Getting Started]] for the font packages.
+
+* Icons
+
+=nerd-icons= (scale 1.2) feeds the mode line, Dirvish, the completion popup (=nerd-icons-corfu=) and the minibuffer (=nerd-icons-completion=). The family is =Symbols Nerd Font Mono=; Emacs says in =*Messages*= when it is missing. A terminal session keeps plain text.
+
+* Mode line and tab bar
+
+- =doom-modeline= shows paths relative to the project root; minor modes are hidden. The =appt= countdown appears there ([[file:Calendar.org][Calendar]]).
+- The tab bar lists workspaces ([[file:Workspaces.org][Workspaces]]); the focused tab has a border that follows the theme; at its right end it counts Claude sessions that wait or finished ([[file:Claude-Code.org][Claude Code]]).
+
+* The config as a panel
+
+The config files draw as panels through init-panel: section rules, icons, notes at column 70, key and symbol faces, a =Section › Subsection= header. It needs a Nerd Font and degrades to plain text without one. See [[file:Architecture.org][Architecture]].
+
+* Org
+
+The Org look has its own page: [[file:Org-Reading-View.org][Org Reading View]].
