@@ -77,11 +77,32 @@ A merge request line follows a feature (whose =goal.md= names a worktree and a b
 | =o=        | with an MR            | Open the merge request in the browser                                                                      |
 | =P=        | with an MR line       | Type the request to push the branch and open the merge request with the linked task's description (or only push when it is open) |
 | =C=        | change or delivery    | Close it after the merge: asks first, marks the change's open Org tasks =DONE=, then types =/openspec-archive-change …= |
+| =S=        | anywhere              | Pick the [[*Scope][scope]] of all panels (empty shows all)                                                  |
 | =q=        | anywhere              | Quit                                                                                                       |
 
 While the cockpit is shown, it redraws itself within 2 seconds when a session changes state or a =tasks.md=, =goal.md=, =decisions.md=, =state= or autopilot report file changes (~me/spec-cockpit-watch-interval~). Five seconds after Emacs first goes idle, ~me/spec-cockpit-prewarm~ loads the package, the agenda files and the store in separate idle steps, so the first =C-c O= takes 0.1 s instead of 0.9 s.
 
 The context gauge on an agent (=70k/250k 28%=) is orange from 75 % and red from 90 %; its size is =autoCompactWindow= of the Claude settings (~me/spec-agents-context-size~ overrides it).
+
+** Scope
+
+With a [[file:Dashboard-and-Board.org::*Panel keys][scope]] picked (=S=), the cockpit shows only the items of that scope, and every total is over them. =F= and =s= filter what is left. Marks on changes that the scope hides are dropped.
+
+The scope of a change is the first of these that answers:
+
+1. The scope of an Org heading that links it (its =OPENSPEC= property).
+2. Its worktree (from the feature's =goal.md=, or the one =w= made), under a directory of ~me/panel-scope-paths~.
+3. Its name, against the patterns of ~me/panel-scope-change-patterns~.
+4. ~me/panel-scope-default~ (=pessoal=).
+
+A feature takes the scope of its worktree, else of its first change outside the default scope. A running step takes the scope of its feature or change, a delivery that of its change, and an agent that of its directory. A delivery and a change list only the linked headings of the scope.
+
+Both lists are empty in the package and set in =local.el=:
+
+#+begin_src elisp
+(setq me/panel-scope-paths '(("~/repos/acme/" . "acme")))
+(setq me/panel-scope-change-patterns '(("\\`payments-" . "acme")))
+#+end_src
 
 * Changes linked to Org tasks
 

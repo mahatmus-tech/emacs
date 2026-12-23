@@ -21,6 +21,9 @@
 ;;   whole text of a cut row in the echo area and in a tooltip;
 ;; - `me/panel-header', the totals of a panel in its header line, which
 ;;   stays in place while the buffer scrolls;
+;; - the scope, the company or context of an item: `me/panel-scope', the
+;;   one active for every panel (S picks it), and what tells the scope of
+;;   an Org heading or of a directory;
 ;; - `me/panel-fit', which cuts a text and remembers the whole of it;
 ;; - `me/panel-icon' and `me/panel-badge', a Nerd Font icon where the
 ;;   display can draw one and a label in inverse video;
@@ -48,6 +51,75 @@
   "The panels: a list of (NAME COMMAND BUFFER-NAME ICON), in tab order.
 COMMAND opens the panel, BUFFER-NAME is the buffer it shows and ICON,
 optional, the Nerd Font character of its tab.")
+
+;;; Scope
+
+;; The company or context an item belongs to.  It comes from the
+;; TASK_PROFILE property of Org, and one active scope is shared by every
+;; panel.
+
+(declare-function org-entry-get "org" (epom property &optional inherit literal-nil))
+(declare-function org-agenda-files "org" (&optional unrestricted archives))
+
+(defvar me/panel-scope-default "pessoal" ;> the scope of whatever names no company
+  "Scope of a heading or an OpenSpec item that nothing assigns to another.")
+
+(defvar me/panel-scope nil ;> the active scope, one for every panel; nil shows all
+  "Scope every panel shows, a string, or nil to show every scope.
+Set it in local.el for a start value.")
+
+(defvar me/panel-scope-paths nil ;> (PREFIX . SCOPE): the directories of each company; values in local.el
+  "Alist of (PREFIX . SCOPE): what is under the directory PREFIX is of SCOPE.
+The longest matching prefix wins.  Set the values in local.el.")
+
+(defvar me/panel-scope-change-patterns nil ;> (REGEXP . SCOPE) over the names of OpenSpec changes; values in local.el
+  "Alist of (REGEXP . SCOPE) matched against the name of an OpenSpec change.
+The first matching entry wins.  Set the values in local.el.")
+
+(defun me/panel-scope-p (scope)
+  "Return non-nil when an item of SCOPE is shown.
+That is when no scope is active or SCOPE is the active one."
+  (or (null me/panel-scope) (equal me/panel-scope scope)))
+
+(defun me/panel-scope-of-heading (&optional fallback)
+  "Return the scope of the Org heading at point.
+It is the TASK_PROFILE property of the heading, inherited from its
+ancestors and from the file.  Without one it is FALLBACK, the profile
+of the file an archived heading came from, else
+`me/panel-scope-default'."
+  (or (org-entry-get nil "TASK_PROFILE" t) fallback me/panel-scope-default))
+
+(defun me/panel-scope-of-path (dir)
+  "Return the scope `me/panel-scope-paths' gives the directory DIR, or nil."
+  (when dir
+    (let ((dir (file-name-as-directory (expand-file-name dir)))
+          (best 0)
+          scope)
+      (dolist (entry me/panel-scope-paths scope)
+        (let ((prefix (file-name-as-directory (expand-file-name (car entry)))))
+          (when (and (> (length prefix) best) (string-prefix-p prefix dir))
+            (setq best (length prefix)
+                  scope (cdr entry))))))))
+
+(defun me/panel-scopes ()
+  "Return the known scopes, sorted: the candidates of the scope picker.
+They are the TASK_PROFILE values of the agenda files, of a file or of a
+heading, `me/panel-scope-default' and the scopes named in
+`me/panel-scope-paths' and `me/panel-scope-change-patterns'.  The files
+are searched as text, so none is visited in Org mode."
+  (require 'org)
+  (let ((scopes (cons me/panel-scope-default
+                      (mapcar #'cdr (append me/panel-scope-paths
+                                            me/panel-scope-change-patterns)))))
+    (dolist (file (seq-filter #'file-readable-p (org-agenda-files)))
+      (with-temp-buffer
+        (insert-file-contents file)
+        (let ((case-fold-search t))
+          (while (re-search-forward
+                  "^\\(?:#\\+PROPERTY:[ \t]+TASK_PROFILE\\|[ \t]*:TASK_PROFILE:\\)[ \t]+\\([^ \t\n].*?\\)[ \t]*$"
+                  nil t)
+            (push (match-string-no-properties 1) scopes)))))
+    (sort (delete-dups scopes) #'string<)))
 
 ;;; Icons and badges
 
@@ -330,20 +402,37 @@ For `enable-theme-functions'."
   "Show the strings PARTS, joined, in the header line of the current buffer.
 A nil part is left out and a percent sign shows as itself."
   (setq me/panel--drawn (cons (me/panel-columns) (me/panel-scale))) ;. every panel sets its header while it draws: the moment to note what the drawing was made for
+  (when me/panel-scope
+    (setq parts (append parts (list "   " (propertize (concat "scope: " me/panel-scope)
+                                                      'face 'warning)))))
   (setq header-line-format
         (replace-regexp-in-string "%" "%%" (apply #'concat " " (delq nil parts)) t t)))
+
+(defun me/panel-scope-set ()
+  "Pick the scope every panel shows and draw the open panels again.
+An empty answer shows every scope."
+  (interactive)
+  (let ((scope (completing-read "Scope (empty = all): " (me/panel-scopes)
+                                nil t nil nil ""))) ;. [fix]: without the "" default Vertico preselects the first scope, and RET on nothing picks it
+    (setq me/panel-scope (if (equal scope "") nil scope))
+    (dolist (panel me/panel-list)
+      (when-let* ((buffer (get-buffer (nth 2 panel)))
+                  ((buffer-local-value 'me/panel-redraw-function buffer)))
+        (me/panel--redraw buffer)))))
 
 ;;; Mode
 
 (defvar-keymap me/panel-mode-map
   :doc "Keymap of `me/panel-mode'."
   "j" #'me/panel-jump
-  "v" #'me/panel-next)
+  "v" #'me/panel-next
+  "S" #'me/panel-scope-set)
 
 (define-minor-mode me/panel-mode
   "Tabs, keys, index and echo text shared by the panel buffers.
 The tab line has one tab per panel of `me/panel-list'; \\`v' goes to the
-next panel and \\`j' to a top-level section.  In a panel made of
+next panel, \\`j' to a top-level section and \\`S' picks the scope all
+panels show.  In a panel made of
 sections, imenu lists every section and the echo area shows the whole
 text of a row that is cut.  A panel that sets `me/panel-redraw-function'
 is drawn again when the size of its font, the width of its window or

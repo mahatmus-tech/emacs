@@ -24,6 +24,7 @@ Four read-only buffers present the work: the *dashboard* (projects, milestones, 
 | =RET= | Open the heading in the other window                                                          |
 | =g=   | Rebuild                                                                                       |
 | =a=   | Show only the areas you name (comma-separated; empty shows all); totals, timeline and tag sections follow; the header line names the filter |
+| =S=   | Pick the [[*Panel keys][scope]] of all panels (empty shows all)                                                  |
 | =b=   | The board                                                                                     |
 | =e=   | Export =agenda/dashboard.org= to HTML                                                         |
 | =q=   | Bury                                                                                          |
@@ -45,6 +46,7 @@ Four read-only buffers present the work: the *dashboard* (projects, milestones, 
 ~me/board~ opens =*Board*, the second view of the package. One section per TODO keyword in the keyword's Org face, inside it one section per project, one row per task with aligned columns: the team's ID, title, day, tags. The header line has the sprint, the counts and the active filters.
 
 - A card is a heading with a keyword in an agenda file that has a =#+PROPERTY: TASK_PROFILE= line, or in the archive file of one. The project is the label the dashboard gives to the file.
+- A card belongs to the [[*Panel keys][scope]] of its heading (=TASK_PROFILE=). The board, its sprint and tag lists and its HTML page hold only the cards of the active scope; the page's title names it.
 - The day of an open task is its deadline (or schedule) and how far it is; late is in the error face. The day of a closed task is its closing day.
 - The board starts on the current sprint: open tasks and the tasks closed in it.
 
@@ -57,7 +59,8 @@ Four read-only buffers present the work: the *dashboard* (projects, milestones, 
 | =k= =t=    | One keyword / one tag                                                                       |
 | =d=        | A period; each end is typed as Org reads a date (=2026-12-01=, =12-01=, =-3d=, =+1w=; empty leaves the end open). A task without a day does not pass |
 | =/=        | Text in the ID or title                                                                     |
-| =c=        | Clear filters                                                                               |
+| =c=        | Clear filters (the scope stays)                                                             |
+| =S=        | Pick the scope of all panels (empty shows all)                                              |
 | =g=        | Read the files again                                                                        |
 | =RET=      | The task file of the card, or its heading when it has none                                  |
 | =h=        | Export the task page of the card and open it in the browser                                 |
@@ -70,6 +73,7 @@ Four read-only buffers present the work: the *dashboard* (projects, milestones, 
 All four panels share these ([[file:Keybindings.org][Keybindings]] has the table).
 
 - A *tab line* at the top has one tab per panel; a click or =v= (=C-u v= backwards) goes to the next panel in the same window.
+- *Scope*: =S= picks one company or context for all the panels; an empty answer shows all, and the header line names the scope. A heading's scope is its =TASK_PROFILE=, inherited from the headings above it or from the file's =#+PROPERTY:= line, else =pessoal=. The dashboard's export (=e=) follows the scope; the burn-up history always records every scope, so a project whose file holds more than one scope has no burn-up under one.
 - The *header line* keeps title, totals and active filters in view while the buffer scrolls.
 - =?= opens a transient menu of the panel's keys; in the cockpit and the board a key that does not apply at point is dimmed.
 - =n= =p= entry; =M-n= =M-p= sibling; =^= parent; =1= to =4= show that many levels; =j= jumps to a top-level section and unfolds it.

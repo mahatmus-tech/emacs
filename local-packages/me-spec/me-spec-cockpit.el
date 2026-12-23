@@ -604,6 +604,64 @@ TITLE gets its icon of `me/spec-cockpit-icons' where one can be drawn."
                         (t (format "%dd left" days))))
           (cond ((< days 0) 'error) ((<= days 3) 'warning) (t 'shadow)))))
 
+;;; Scope
+
+;; The company or context of each item (`me/panel-scope').  Scopes are read
+;; from every heading and feature, shown or not, so the scope of an item never
+;; depends on the one that is active.
+
+(defun me/spec-cockpit--change-scope (name linked features) ;> the first rule that answers: linked heading, worktree, name
+  "Return the scope of the change NAME.
+The first rule that gives one decides: the scope of the first heading
+that links it in LINKED, the result of `me/spec-org-linked'; its
+worktree, from FEATURES or `w', under `me/panel-scope-paths'; its name
+in `me/panel-scope-change-patterns'; else `me/panel-scope-default'."
+  (or (when-let* ((marker (cdr (cadr (assoc name linked)))))
+        (org-with-point-at marker (me/panel-scope-of-heading)))
+      (me/panel-scope-of-path (car (me/spec-cockpit--change-target name features)))
+      (cdr (seq-find (lambda (entry) (string-match-p (car entry) name))
+                     me/panel-scope-change-patterns))
+      me/panel-scope-default))
+
+(defun me/spec-cockpit--feature-scope (feature linked features)
+  "Return the scope of FEATURE, a plist of `me/spec-cockpit--feature-data'.
+It is the scope of its worktree under `me/panel-scope-paths', else that
+of the first of its changes with a scope other than the default, else
+`me/panel-scope-default'.  LINKED and FEATURES are those of
+`me/spec-cockpit--change-scope'."
+  (or (me/panel-scope-of-path (car (plist-get feature :target)))
+      (seq-some (lambda (change)
+                  (let ((scope (me/spec-cockpit--change-scope change linked features)))
+                    (and (not (equal scope me/panel-scope-default)) scope)))
+                (plist-get feature :changes))
+      me/panel-scope-default))
+
+(defun me/spec-cockpit--run-scope (run linked features)
+  "Return the scope of RUN, a step of `me/spec-runs'.
+It is the scope of its feature among FEATURES, else of its change.
+LINKED is that of `me/spec-cockpit--change-scope'."
+  (let ((feature (seq-find (lambda (data) (equal (plist-get data :name) (plist-get run :feature)))
+                           features))
+        (change (plist-get run :change)))
+    (cond (feature (me/spec-cockpit--feature-scope feature linked features))
+          (change (me/spec-cockpit--change-scope change linked features))
+          (t me/panel-scope-default))))
+
+(defun me/spec-cockpit--agent-scope (agent)
+  "Return the scope of AGENT, a plist of `me/spec-agents': that of its directory."
+  (or (me/panel-scope-of-path (plist-get agent :dir)) me/panel-scope-default))
+
+(defun me/spec-cockpit--in-scope (scope-of items)
+  "Return those of ITEMS to show: SCOPE-OF gives the scope of each.
+Without an active scope return ITEMS and call nothing."
+  (if me/panel-scope
+      (seq-filter (lambda (item) (me/panel-scope-p (funcall scope-of item))) items)
+    items))
+
+(defun me/spec-cockpit--heading-shown-p (marker)
+  "Return non-nil when the Org heading at MARKER is of a shown scope."
+  (me/panel-scope-p (org-with-point-at marker (me/panel-scope-of-heading))))
+
 ;;; Sections
 
 (defun me/spec-cockpit--feature-data (name dir running)
@@ -1023,15 +1081,35 @@ SCOPE goes to the Complete section, folded."
                            (not (member (car change) hot-changes))
                            (seq-every-p #'me/spec-cockpit--user-task-p tasks)))))
          (focus me/spec-cockpit--focus)
+         (linked (me/spec-org-linked))
+         (known features) ;. every feature, shown or not: the scope of an item is read from them
+         (change-scope (lambda (name) (me/spec-cockpit--change-scope name linked known)))
+         (features (me/spec-cockpit--in-scope ;. the scope applies before any count, F and s after it
+                    (lambda (feature) (me/spec-cockpit--feature-scope feature linked known))
+                    features))
+         (changes (me/spec-cockpit--in-scope (lambda (change) (funcall change-scope (car change)))
+                                             changes))
          (yours (seq-filter yours-p (seq-remove complete-p changes)))
          (open (seq-remove (lambda (change) (or (funcall complete-p change) (funcall yours-p change)))
                            changes))
          (complete (seq-filter complete-p changes))
          (all-features (setq me/spec-cockpit--features features)) ;. a run's feature gives its round, whatever section the feature lands in
-         (runs (me/spec-runs))
-         (linked (me/spec-org-linked))
-         (agents (me/spec-agents))
-         (all (me/spec-org-deliveries))
+         (runs (me/spec-cockpit--in-scope
+                (lambda (run) (me/spec-cockpit--run-scope run linked known))
+                (me/spec-runs)))
+         (agents (me/spec-cockpit--in-scope #'me/spec-cockpit--agent-scope (me/spec-agents)))
+         (all (me/spec-cockpit--in-scope
+               (lambda (delivery) (funcall change-scope (plist-get delivery :change)))
+               (if me/panel-scope ;. a delivery lists, and takes its date from, the shown headings only
+                   (me/spec-org-deliveries #'me/spec-cockpit--heading-shown-p)
+                 (me/spec-org-deliveries))))
+         (linked (if me/panel-scope ;. a change may be linked from headings of two scopes
+                     (mapcar (lambda (entry)
+                               (cons (car entry)
+                                     (seq-filter (lambda (task) (me/spec-cockpit--heading-shown-p (cdr task)))
+                                                 (cdr entry))))
+                             linked)
+                   linked))
          (deliveries (seq-filter (lambda (delivery)
                                    (or (null me/spec-cockpit--sprint-end)
                                        (and (plist-get delivery :due)
@@ -1059,6 +1137,9 @@ SCOPE goes to the Complete section, folded."
          (all-questions (funcall count-questions features))
          (features (seq-remove (lambda (f) (or (funcall finished-p f) (funcall idle-p f))) features))
          (questions (funcall count-questions features)))
+    (when me/panel-scope ;. a mark on a hidden change would be archived unseen by A
+      (setq me/spec-cockpit--marked
+            (seq-filter (lambda (name) (assoc name changes)) me/spec-cockpit--marked)))
     (let ((count (lambda (label n face) ;. a count that asks for you stands out
                    (propertize (format "%s %d" label n) 'face (and (> n 0) face))))) ;. [fix]: not `default', which `text-scale-adjust' remaps: the count would be bigger than the rest of the header
       (me/panel-header ;. stays in place while the buffer scrolls
@@ -1844,6 +1925,7 @@ existing worktree there is reused."
     ("g" "refresh" me/spec-cockpit-refresh)
     ("s" "sprint window of Deliveries" me/spec-cockpit-sprint)
     ("F" "focus: only what waits for you" me/spec-cockpit-focus)
+    ("S" "scope (all panels)" me/panel-scope-set)
     ("j" "jump to a section" me/panel-jump)
     ("v" "next panel" me/panel-next)
     ("n" "next entry" magit-section-forward)
@@ -1857,6 +1939,7 @@ existing worktree there is reused."
 TAB folds the section at point, RET shows its source, g reads the store
 again, s limits Deliveries to a sprint window (`me/spec-cockpit-sprint'),
 F shows only what waits for you (`me/spec-cockpit-focus'),
+S limits every panel to one scope (`me/panel-scope-set'),
 t creates the Org task of the change at point, a types
 /openspec-apply-change for the change or task at point into a Claude
 session (`me/spec-cockpit-apply'), w opens the change in its own git

@@ -8,6 +8,7 @@
 
 (require 'ert)
 (require 'me-panel)
+(require 'org)
 (require 'svg)
 
 (defmacro me-panel-tests--with-panel (&rest body)
@@ -178,6 +179,83 @@
           (me/panel--redraw-timer nil))
       (me/panel--theme-changed) ;. a buffer without a redraw function is left alone
       (should-not me/panel--redraw-timer))))
+
+(defun me-panel-tests--scopes (text &optional fallback)
+  "Return (TITLE . SCOPE) of each heading of the Org TEXT, with FALLBACK."
+  (with-temp-buffer
+    (insert text)
+    (let ((org-inhibit-startup t))
+      (delay-mode-hooks (org-mode)))
+    (org-map-entries (lambda () (cons (org-get-heading t t t t)
+                                      (me/panel-scope-of-heading fallback))))))
+
+(ert-deftest me-panel-scope-of-heading ()
+  "The scope is the inherited TASK_PROFILE, else the fallback, else the default."
+  (let ((file (concat "#+PROPERTY: TASK_PROFILE acme\n* A\n"
+                      "* B\n:PROPERTIES:\n:TASK_PROFILE: globex\n:END:\n** C\n* D\n")))
+    (should (equal (me-panel-tests--scopes file)
+                   '(("A" . "acme") ("B" . "globex")
+                     ("C" . "globex") ("D" . "acme"))))
+    (should (equal (me-panel-tests--scopes file "other") (me-panel-tests--scopes file))))
+  (should (equal (me-panel-tests--scopes "* E\n") '(("E" . "pessoal"))))
+  (should (equal (me-panel-tests--scopes "* E\n" "acme")
+                 '(("E" . "acme")))))
+
+(ert-deftest me-panel-scope-of-path-and-active ()
+  "The longest path prefix wins; only the active scope is shown."
+  (let ((me/panel-scope-paths '(("~/repos/" . "outer") ("~/repos/acme" . "acme"))))
+    (should (equal (me/panel-scope-of-path "~/repos/acme/web-app") "acme"))
+    (should (equal (me/panel-scope-of-path (expand-file-name "~/repos/acme")) "acme"))
+    (should (equal (me/panel-scope-of-path "~/repos/acmex") "outer"))
+    (should-not (me/panel-scope-of-path "~/.emacs.d"))
+    (should-not (me/panel-scope-of-path nil)))
+  (let ((me/panel-scope nil))
+    (should (me/panel-scope-p "pessoal")))
+  (let ((me/panel-scope "globex"))
+    (should (me/panel-scope-p "globex"))
+    (should-not (me/panel-scope-p "pessoal"))))
+
+(ert-deftest me-panel-scope-candidates ()
+  "The picker offers the file and heading profiles, the rules and the default."
+  (let* ((directory (make-temp-file "me-panel" t))
+         (work (expand-file-name "work.org" directory))
+         (inbox (expand-file-name "inbox.org" directory)))
+    (unwind-protect
+        (progn
+          (with-temp-file work
+            (insert "#+PROPERTY: TASK_PROFILE acme\n* TODO One\n"))
+          (with-temp-file inbox
+            (insert "* TODO Two\n:PROPERTIES:\n:TASK_PROFILE: globex\n:END:\n"))
+          (let ((org-agenda-files (list work inbox))
+                (me/panel-scope-paths '(("~/repos/initech/" . "initech")))
+                (me/panel-scope-change-patterns nil))
+            (should (equal (me/panel-scopes)
+                           '("acme" "globex" "initech" "pessoal")))))
+      (delete-directory directory t))))
+
+(ert-deftest me-panel-scope-set-redraws-and-names-it ()
+  "S sets the scope, draws the open panel again and the header names it."
+  (let ((me/panel-list '(("One" ignore "*me-panel-scope*")))
+        (me/panel-scope nil)
+        (answer "globex")
+        (drawn 0))
+    (should (eq (keymap-lookup me/panel-mode-map "S") 'me/panel-scope-set))
+    (with-current-buffer (get-buffer-create "*me-panel-scope*")
+      (unwind-protect
+          (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) answer))
+                    ((symbol-function 'me/panel-scopes) #'ignore))
+            (setq me/panel-redraw-function (lambda () (setq drawn (1+ drawn))))
+            (me/panel-scope-set)
+            (should (equal me/panel-scope "globex"))
+            (should (= drawn 1))
+            (me/panel-header "Panel")
+            (should (string-search "scope: globex" header-line-format))
+            (setq answer "")
+            (me/panel-scope-set)
+            (should-not me/panel-scope)
+            (me/panel-header "Panel")
+            (should-not (string-search "scope:" header-line-format)))
+        (kill-buffer)))))
 
 (provide 'me-panel-tests)
 ;;; me-panel-tests.el ends here

@@ -9,6 +9,8 @@ An agenda heading is one line. When a task needs text (what to do, context for a
 
 The company comes from the agenda or calendar file: a line =#+PROPERTY: TASK_PROFILE <company>= at the top. Without it the commands stop and say so. Only files that have this line take part in the board, the daily and the exports.
 
+A heading can override its file's company with =:TASK_PROFILE: globex= in its property drawer. That sets the scope of the heading and of the headings below it; a heading with no value anywhere has the scope =pessoal=.
+
 * Task files (=C-c n t=)
 
 =C-c n t= (~me/task-open~) on a heading, or on a task line of an agenda buffer, opens its task file, creating it the first time under =roam/projects/<company>/tasks/= from =roam/resources/task-template.org=.
@@ -38,5 +40,7 @@ A meeting is a calendar event: a heading that org-gcal keeps in =agenda/gcal-*.o
 - what was closed since the previous workday (archive files included) and the =Log= lines written in task files since then,
 - today's work (=NEXT= tasks and open tasks scheduled or due up to today) and today's meetings,
 - the =WAIT= tasks as impediments.
+
+The daily follows the active scope, picked with =S= (empty shows all): it lists only the headings of that scope, meetings included, and the header line names it.
 
 =C-u C-c n d= asks for the first day of the period, for the return from a holiday. The panel keys are in [[file:Dashboard-and-Board.org][Dashboard and Board]].

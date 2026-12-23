@@ -226,5 +226,29 @@ Bind `root'.  The second sprint starts today, so yesterday is the previous one.
   (should (equal (me/board--read-day "+0d") (format-time-string "%Y-%m-%d")))
   (should (equal (me/board--read-day "01-01") (format-time-string "%Y-01-01")))) ;. this year, also when the day is past
 
+(ert-deftest me-board-scope-keeps-only-its-cards ()
+  "Under a scope the board and its page hold the cards of that scope only."
+  (me-board-tests--with-root
+    (write-region "** TODO Do desafio\n:PROPERTIES:\n:TASK_PROFILE: globex\n:END:\n" nil
+                  (expand-file-name "agenda/work.org" root) t 'silent)
+    (let ((me/panel-scope nil))
+      (should (equal (mapcar (lambda (card) (plist-get card :scope)) (me/board-cards))
+                     '("acme" "acme" "acme" "globex" "acme"))) ;. the archived one falls back to the profile of work.org
+      (should (equal (me/board--sprints (me/board-cards)) '(0 -1)))
+      (setq me/panel-scope "globex")
+      (should (equal (me-board-tests--titles (me/board-cards)) '("Do desafio")))
+      (should (equal (me/board--sprints (me/board-cards)) '(0)))
+      (let ((html (with-temp-buffer (insert-file-contents (me/board-export)) (buffer-string))))
+        (should (string-match-p "scope: globex" html))
+        (should (string-match-p "Do desafio" html))
+        (should-not (string-match-p "Em andamento\\|Sem data\\|Fechada hoje\\|Arquivada ontem" html)))
+      (me/board)
+      (set-buffer "*Board*")
+      (me/board-filter-clear)
+      (should (equal me/panel-scope "globex"))
+      (should (string-match-p "scope: globex" header-line-format))
+      (should (string-match-p "Do desafio" (buffer-string)))
+      (should-not (string-match-p "Sem data" (buffer-string))))))
+
 (provide 'me-board-tests)
 ;;; me-board-tests.el ends here

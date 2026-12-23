@@ -40,6 +40,11 @@
 
 (declare-function me/org-file "custom" (relative))
 (declare-function me/panel-mode "me-panel" (&optional arg))
+(declare-function me/panel-header "me-panel" (&rest parts))
+(declare-function me/panel-scope-p "me-panel" (scope))
+(declare-function me/panel-scope-of-heading "me-panel" (&optional fallback))
+(defvar me/panel-scope)
+(defvar me/panel-redraw-function)
 
 (defvar me/meeting-template-file "roam/resources/meeting-template.org" ;> the meeting note skeleton, relative to `me/org-directory'
   "Template of a meeting note, relative to `me/org-directory'.
@@ -198,13 +203,16 @@ item becomes a link to it, so a second run sends only new items."
     (encode-time (list 0 0 0 (- (decoded-time-day now) back)
                        (decoded-time-month now) (decoded-time-year now) nil -1 nil))))
 
+(defun me/daily--file-profile (file)
+  "Return the value of the TASK_PROFILE line of FILE, or nil."
+  (with-temp-buffer
+    (insert-file-contents file)
+    (and (re-search-forward "^#\\+PROPERTY:[ \t]+TASK_PROFILE[ \t]+\\(.*[^ \t\n]\\)" nil t)
+         (match-string 1))))
+
 (defun me/daily--profile-files ()
   "Return the agenda files that have a TASK_PROFILE line."
-  (seq-filter (lambda (file)
-                (with-temp-buffer
-                  (insert-file-contents file)
-                  (re-search-forward "^#\\+PROPERTY:[ \t]+TASK_PROFILE[ \t]+[^ \t\n]" nil t)))
-              (org-agenda-files)))
+  (seq-filter #'me/daily--file-profile (org-agenda-files)))
 
 (defun me/daily--log-lines (file since)
   "Return the texts of the Log lines of the task FILE dated SINCE or later.
@@ -242,42 +250,46 @@ count; read a temporary buffer otherwise."
   "Return the daily items since the time START, as a plist.
 The keys are :done, :log, :next, :waiting and :events; each value is a
 list of items without the list marker.  A :log item is a task title
-followed by its Log lines as a nested list."
-  (let* ((since (format-time-string "%Y-%m-%d" start))
+followed by its Log lines as a nested list.  With me-panel loaded,
+only the headings of the active `me/panel-scope' count."
+  (let* ((scoped (require 'me-panel nil t)) ;. before the first read: a scope set in local.el holds on the first daily too
+         (since (format-time-string "%Y-%m-%d" start))
          (today (format-time-string "%Y-%m-%d"))
          (files (me/daily--profile-files))
          (archives (seq-filter #'file-exists-p (mapcar (lambda (f) (concat f "_archive")) files)))
          done log next waiting events)
     (dolist (file (append files archives))
-      (me/daily--map-file
-       file
-       (lambda ()
-         (let* ((ref (org-entry-get nil "TASK_REF"))
-                (title (concat (if ref (concat ref " ") "") (org-get-heading t t t t)))
-                (state (org-get-todo-state))
-                (closed (org-entry-get nil "CLOSED"))
-                (task-file (org-entry-get nil "TASK_FILE"))
-                (due (seq-some (lambda (property)
-                                 (when-let* ((stamp (org-entry-get nil property)))
-                                   (not (string< today (substring stamp 1 11)))))
-                               '("SCHEDULED" "DEADLINE"))))
-           (cond
-            ((org-entry-get nil "entry-id")
-             (save-excursion
-               (when (re-search-forward
-                      (concat "<" today "[^>\n]*?\\([0-9]\\{1,2\\}:[0-9]\\{2\\}\\(?:-[0-9]\\{1,2\\}:[0-9]\\{2\\}\\)?\\)?>")
-                      (save-excursion (outline-next-heading) (point)) t)
-                 (push (concat (or (match-string 1) "dia todo") " " title) events))))
-            (t
-             (when (and closed (not (time-less-p (org-time-string-to-time closed) start)))
-               (push (concat state " " title) done))
-             (when task-file
-               (when-let* ((lines (me/daily--log-lines (me/org-file task-file) since)))
-                 (push (concat title (mapconcat (lambda (line) (concat "\n  - " line)) lines "")) log)))
-             (cond ((member state me/daily-waiting-keywords) (push title waiting))
-                   ((and state (not (member state org-done-keywords))
-                         (or due (member state me/daily-next-keywords)))
-                    (push title next)))))))))
+      (let ((profile (me/daily--file-profile (string-remove-suffix "_archive" file)))) ;. the archive has no line of its own
+        (me/daily--map-file
+         file
+         (lambda ()
+           (when (or (not scoped) (me/panel-scope-p (me/panel-scope-of-heading profile)))
+             (let* ((ref (org-entry-get nil "TASK_REF"))
+                    (title (concat (if ref (concat ref " ") "") (org-get-heading t t t t)))
+                    (state (org-get-todo-state))
+                    (closed (org-entry-get nil "CLOSED"))
+                    (task-file (org-entry-get nil "TASK_FILE"))
+                    (due (seq-some (lambda (property)
+                                     (when-let* ((stamp (org-entry-get nil property)))
+                                       (not (string< today (substring stamp 1 11)))))
+                                   '("SCHEDULED" "DEADLINE"))))
+               (cond
+                ((org-entry-get nil "entry-id")
+                 (save-excursion
+                   (when (re-search-forward
+                          (concat "<" today "[^>\n]*?\\([0-9]\\{1,2\\}:[0-9]\\{2\\}\\(?:-[0-9]\\{1,2\\}:[0-9]\\{2\\}\\)?\\)?>")
+                          (save-excursion (outline-next-heading) (point)) t)
+                     (push (concat (or (match-string 1) "dia todo") " " title) events))))
+                (t
+                 (when (and closed (not (time-less-p (org-time-string-to-time closed) start)))
+                   (push (concat state " " title) done))
+                 (when task-file
+                   (when-let* ((lines (me/daily--log-lines (me/org-file task-file) since)))
+                     (push (concat title (mapconcat (lambda (line) (concat "\n  - " line)) lines "")) log)))
+                 (cond ((member state me/daily-waiting-keywords) (push title waiting))
+                       ((and state (not (member state org-done-keywords))
+                             (or due (member state me/daily-next-keywords)))
+                        (push title next)))))))))))
     (list :done (nreverse done) :log (nreverse log) :next (nreverse next)
           :waiting (nreverse waiting) :events (sort events #'string<))))
 
@@ -296,6 +308,24 @@ followed by its Log lines as a nested list."
             "\n* Impedimentos\n"
             (funcall bullets (plist-get items :waiting)))))
 
+(defvar-local me/daily--start nil
+  "The first day, as a time, of the period this daily buffer shows.")
+
+(defun me/daily--header ()
+  "Name the active scope in the header line of the daily buffer."
+  (me/panel-header (propertize "Daily" 'face 'bold))
+  (unless me/panel-scope ;. without a scope the buffer looks as before; the call above still notes the width, so a resize does not read the files again
+    (setq header-line-format nil)))
+
+(defun me/daily--redraw ()
+  "Write the daily of this buffer again, keeping point."
+  (let ((inhibit-read-only t)
+        (point (point)))
+    (erase-buffer)
+    (insert (me/daily--text me/daily--start))
+    (goto-char (min point (point-max)))
+    (me/daily--header)))
+
 ;;;###autoload
 (defun me/daily (&optional ask)
   "Show the summary for the team's daily.
@@ -313,10 +343,13 @@ argument ASK, ask for the first day of the period."
         (insert text)
         (org-mode)
         (goto-char (point-min))
-        (view-mode 1)
-        (when (require 'me-panel nil t) ;. the tab line of the panels and v to the next one; optional, so the package stands alone
-          (me/panel-mode 1)))
-      (pop-to-buffer (current-buffer)))))
+        (view-mode 1))
+      (pop-to-buffer (current-buffer))
+      (when (require 'me-panel nil t) ;. the tab line of the panels, v to the next one and S for the scope; optional, so the package stands alone
+        (me/panel-mode 1)
+        (setq me/daily--start start)
+        (setq-local me/panel-redraw-function #'me/daily--redraw)
+        (me/daily--header))))) ;. after the buffer is shown, so it notes the width of its window
 
 (provide 'me-meeting)
 ;;; me-meeting.el ends here

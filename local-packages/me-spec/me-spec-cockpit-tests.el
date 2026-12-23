@@ -841,5 +841,81 @@ fb has the state phase=stop with reason cap.  Each change has one open task."
         (me/spec-cockpit-focus)
         (should (string-match-p "^Changes  3$" (buffer-string)))))))
 
+(defun me-spec-cockpit-tests--heading (title &optional scope)
+  "Add the heading TITLE of SCOPE to the current Org buffer and return its marker."
+  (goto-char (point-max))
+  (let ((start (point)))
+    (insert "* TODO " title "\n"
+            (if scope (format ":PROPERTIES:\n:TASK_PROFILE: %s\n:END:\n" scope) ""))
+    (copy-marker start)))
+
+(ert-deftest me-spec-cockpit-scope-rules ()
+  "A change takes its linked heading's scope, else its worktree's, else its name's."
+  (let ((me/panel-scope-paths '(("~/repos/acme/" . "acme")))
+        (me/panel-scope-change-patterns '(("\\`payments-" . "acme")
+                                          ("\\`linked-" . "pessoal")))
+        (features '((:name "f1" :target ("~/repos/acme/wt" . "b") :changes ("in-worktree"))
+                    (:name "f2" :changes ("add-dota2" "payments-x")))))
+    (cl-letf (((symbol-function 'me/spec-cockpit--worktree-dir) #'ignore))
+      (with-temp-buffer
+        (org-mode)
+        (let ((linked `(("linked-x" ("TODO Work" . ,(me-spec-cockpit-tests--heading
+                                                     "Work" "acme"))))))
+          (should (equal (me/spec-cockpit--change-scope "linked-x" linked features)
+                         "acme"))
+          (should (equal (me/spec-cockpit--change-scope "in-worktree" linked features)
+                         "acme"))
+          (should (equal (me/spec-cockpit--change-scope "payments-backoffice-x" linked features)
+                         "acme"))
+          (should (equal (me/spec-cockpit--change-scope "add-dota2" linked features)
+                         "pessoal"))
+          (should (equal (me/spec-cockpit--feature-scope (cadr features) linked features)
+                         "acme"))
+          (should (equal (me/spec-cockpit--run-scope '(:feature "f1") linked features)
+                         "acme"))
+          (should (equal (me/spec-cockpit--run-scope '(:change "add-dota2") linked features)
+                         "pessoal")))))
+    (should (equal (me/spec-cockpit--agent-scope '(:dir "~/repos/acme/x/")) "acme"))
+    (should (equal (me/spec-cockpit--agent-scope '(:dir "~/.emacs.d/")) "pessoal"))))
+
+(ert-deftest me-spec-cockpit-scope ()
+  "Under a scope the totals, the sections and the linked headings are only its own."
+  (me-spec-cockpit-tests--with-store store
+    (dolist (change '("payments-refund" "dotfiles-cleanup"))
+      (me-spec-cockpit-tests--write
+       store (format "changes/%s/tasks.md" change) "## 1. T\n\n- [ ] 1.1 Do it\n"))
+    (let ((me/panel-scope "acme")
+          (me/panel-scope-change-patterns '(("\\`payments-" . "acme"))))
+      (with-temp-buffer
+        (org-mode)
+        (let ((linked `(("payments-refund"
+                         ("TODO Refund work" . ,(me-spec-cockpit-tests--heading
+                                                 "Refund work" "acme"))
+                         ("TODO Home note" . ,(me-spec-cockpit-tests--heading "Home note")))
+                        ("dotfiles-cleanup"
+                         ("TODO Dotfiles" . ,(me-spec-cockpit-tests--heading "Dotfiles"))))))
+          (cl-letf (((symbol-function 'me/spec-agents) #'ignore)
+                    ((symbol-function 'me/spec-runs) #'ignore)
+                    ((symbol-function 'me/spec-cockpit--worktree-dir) #'ignore)
+                    ((symbol-function 'me/spec-org-linked) (lambda () linked)))
+            (with-temp-buffer
+              (me/spec-cockpit-mode)
+              (setq me/spec-cockpit--marked '("dotfiles-cleanup"))
+              (me/spec-cockpit-refresh)
+              (should (eq (key-binding "S") #'me/panel-scope-set))
+              (should (string-search "changes open 1 · " header-line-format))
+              (should (string-search "deliveries 1 · " header-line-format))
+              (should (string-search "scope: acme" header-line-format))
+              (should-not (string-search "marked" header-line-format))
+              (should (string-search "payments-refund" (buffer-string)))
+              (should (string-search "Refund work" (buffer-string)))
+              (should-not (string-search "Home note" (buffer-string)))
+              (should-not (string-search "dotfiles-cleanup" (buffer-string)))
+              (let ((me/panel-scope "globex"))
+                (me/spec-cockpit-refresh)
+                (should (string-search "changes open 0 · " header-line-format))
+                (should (string-search "deliveries 0 · " header-line-format))
+                (should-not (string-search "payments-refund" (buffer-string)))))))))))
+
 (provide 'me-spec-cockpit-tests)
 ;;; me-spec-cockpit-tests.el ends here

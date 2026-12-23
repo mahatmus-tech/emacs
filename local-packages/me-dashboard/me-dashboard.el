@@ -123,13 +123,15 @@ and properties."
   "Return the clean title of the heading at point."
   (me/dashboard--clean (org-get-heading t t t t)))
 
-(defun me/dashboard--subtree-stats () ;> (done total earliest-closed-date) over the TODO descendants of the heading at point
-  "Return (DONE TOTAL EARLIEST) for TODO descendants of the heading at point."
+(defun me/dashboard--subtree-stats (&optional scope) ;> (done total earliest-closed-date) over the TODO descendants of the heading at point
+  "Return (DONE TOTAL EARLIEST) for TODO descendants of the heading at point.
+With SCOPE, count only the descendants of that scope."
   (let ((level (org-current-level)) (done 0) (total 0) earliest)
     (org-map-entries
      (lambda ()
        (when (> (org-current-level) level)
-         (when-let* ((state (org-get-todo-state)))
+         (when-let* ((state (org-get-todo-state))
+                     ((or (null scope) (equal scope (me/panel-scope-of-heading)))))
            (cl-incf total)
            (when (member state org-done-keywords)
              (cl-incf done)
@@ -138,27 +140,32 @@ and properties."
      nil 'tree)
     (list done total earliest)))
 
-(defun me/dashboard--scan-file (file) ;> one pass over FILE: counts, fronts, milestones, next action, active tasks
+(defun me/dashboard--scan-file (file &optional scope) ;> one pass over FILE: counts, fronts, milestones, next action, active tasks
   "Return a plist describing the org FILE for the dashboard.
 Keys: :done :total :closed14 :closed-sprint :wait :next :fronts :milestones
-:tasks."
+:tasks.  With SCOPE, only the headings of that scope are counted and
+listed, and :mixed says whether the file holds more than one scope."
   (with-current-buffer (find-file-noselect file)
     (org-with-wide-buffer
      (let* ((today (me/dashboard--today))
             (since (me/dashboard--day-string (- (me/dashboard--day-number today) 13)))
             (sprint (me/dashboard--sprint-range))
             (done 0) (total 0) (closed14 0) (closed-sprint 0) (wait 0)
-            next fronts front loose milestones tasks)
+            next fronts front loose milestones tasks seen mixed)
        (org-map-entries
         (lambda ()
           (let* ((level (org-current-level))
                  (state (org-get-todo-state))
                  (title (me/dashboard--title))
-                 (path (mapcar #'me/dashboard--clean (org-get-outline-path))))
-            (when (= level 1)
+                 (path (mapcar #'me/dashboard--clean (org-get-outline-path)))
+                 (own (and scope (me/panel-scope-of-heading)))) ;. nil without a scope, so it then equals SCOPE: every heading counts
+            (when own
+              (cond ((null seen) (setq seen own))
+                    ((not (equal own seen)) (setq mixed t))))
+            (when (= level 1) ;. a front is structure: it is kept when it holds a counted task, whatever its own scope
               (setq front (list title 0 0 (point-marker)))
               (push front fronts))
-            (when state
+            (when (and state (equal own scope))
               (let ((donep (member state org-done-keywords)))
                 (cl-incf total)
                 (when donep (cl-incf done))
@@ -185,17 +192,18 @@ Keys: :done :total :closed14 :closed-sprint :wait :next :fronts :milestones
                               :marker (point-marker))
                         tasks))))
             (when (member "milestone" (org-get-tags nil t)) ;. local tag: no dependence on inheritance settings
-              (pcase-let ((`(,mdone ,mtotal ,earliest) (me/dashboard--subtree-stats)))
-                (push (list :title title :file file :path path
-                            :front (and (> level 1) (car path)) ;. nil when the milestone is itself a front
-                            :deadline (me/org-milestone--date "DEADLINE")
-                            :start (or (me/org-milestone--date "START") earliest
-                                       (me/org-milestone--date "CREATED"))
-                            :done mdone :total mtotal :marker (point-marker))
-                      milestones)))))
+              (pcase-let ((`(,mdone ,mtotal ,earliest) (me/dashboard--subtree-stats scope)))
+                (unless (and scope (= mtotal 0)) ;. no task of the scope under it: not a milestone of that company
+                  (push (list :title title :file file :path path
+                              :front (and (> level 1) (car path)) ;. nil when the milestone is itself a front
+                              :deadline (me/org-milestone--date "DEADLINE")
+                              :start (or (me/org-milestone--date "START") earliest
+                                         (me/org-milestone--date "CREATED"))
+                              :done mdone :total mtotal :marker (point-marker))
+                        milestones))))))
         nil)
        (list :done done :total total :closed14 closed14 :closed-sprint closed-sprint
-             :wait wait :next next
+             :wait wait :next next :mixed mixed
              :fronts (seq-filter (lambda (f) (> (nth 2 f) 0))
                                  (append (nreverse fronts) (and loose (list loose))))
              :milestones (nreverse milestones) :tasks (nreverse tasks))))))
@@ -212,32 +220,44 @@ CLOSED14 is the project's count of tasks closed in the last 14 days."
                                    (me/dashboard--day-number (me/dashboard--today))))))
                (if (> remaining (* (/ closed14 14.0) days)) 'risk 'ok))))))
 
-(defun me/dashboard--closed-days (file) ;> the day of every CLOSED line of FILE and of its archive: what the activity heatmap counts
+(defun me/dashboard--closed-days (file &optional scope) ;> the day of every CLOSED line of FILE and of its archive: what the activity heatmap counts
   "Return the day, \"YYYY-MM-DD\", of every CLOSED line of FILE and its archive.
-The files are read from disk as text, the archive too (FILE_archive), so
-a task archived after it was closed still counts."
-  (let (days)
+The files are read from disk, the archive too (FILE_archive), so a task
+archived after it was closed still counts.  With SCOPE, only the
+headings of that scope count."
+  (let (days profile)
     (dolist (source (list file (concat file "_archive")))
       (when (file-exists-p source)
         (with-temp-buffer
           (insert-file-contents source)
-          (while (re-search-forward
-                  "^[ \t]*CLOSED: \\[\\([0-9]\\{4\\}-[0-9][0-9]-[0-9][0-9]\\)" nil t)
-            (push (match-string 1) days)))))
+          (if (not scope) ;. a text search: parsing Org is only worth it to tell the scopes apart
+              (while (re-search-forward
+                      "^[ \t]*CLOSED: \\[\\([0-9]\\{4\\}-[0-9][0-9]-[0-9][0-9]\\)" nil t)
+                (push (match-string 1) days))
+            (when (and (equal source file) ;. the archive has no #+PROPERTY line: its headings fall back to the one of FILE
+                       (re-search-forward "^#\\+PROPERTY:[ \t]+TASK_PROFILE[ \t]+\\(.*[^ \t\n]\\)" nil t))
+              (setq profile (match-string-no-properties 1)))
+            (let ((org-inhibit-startup t))
+              (delay-mode-hooks (org-mode)))
+            (org-map-entries
+             (lambda ()
+               (when-let* ((closed (me/org-milestone--date "CLOSED"))
+                           ((equal scope (me/panel-scope-of-heading profile))))
+                 (push closed days))))))))
     days))
 
-(defun me/dashboard--project (label file &rest props) ;> scan FILE and wrap it as a project plist labelled LABEL; nil when the file is missing
+(defun me/dashboard--project (label file &optional scope &rest props) ;> scan FILE and wrap it as a project plist labelled LABEL; nil when the file is missing
   "Return a project plist labelled LABEL for FILE.
-Return nil when FILE is missing or has nothing to show.  PROPS are extra
-keys merged into the plist."
+Return nil when FILE is missing or has nothing to show, under SCOPE
+nothing of that scope.  PROPS are extra keys merged into the plist."
   (when (file-exists-p file)
-    (let* ((scan (me/dashboard--scan-file file))
+    (let* ((scan (me/dashboard--scan-file file scope))
            (closed14 (plist-get scan :closed14))
            (milestones (mapcar (lambda (m)
                                  (append m (list :project label :risk (me/dashboard--risk m closed14))))
                                (plist-get scan :milestones))))
       (when (or (> (plist-get scan :total) 0) milestones)
-        (append (list :label label :file file :closed-days (me/dashboard--closed-days file))
+        (append (list :label label :file file :closed-days (me/dashboard--closed-days file scope))
                 props (plist-put (copy-sequence scan) :milestones milestones))))))
 
 (defvar me/dashboard--rows-cache nil
@@ -310,6 +330,14 @@ logged.  See `me/dashboard--snapshot'."
                (not (assoc (me/dashboard--today) (me/dashboard--history-rows))))
       (me/dashboard--snapshot (plist-get (me/dashboard-data) :areas)))))
 
+(defun me/dashboard--record (data) ;> the history rows of a build: always over every scope
+  "Append today's history rows after building the model DATA.
+The history holds the numbers of every scope, so a scoped DATA is not
+used: the files are scanned once more, and only when today has no row."
+  (if (plist-get data :scope)
+      (me/dashboard-snapshot)
+    (me/dashboard--snapshot (plist-get data :areas))))
+
 (defun me/dashboard--history (project) ;> last 30 snapshots (one per day it was opened) of (date done total) for PROJECT, oldest first
   "Return the burn-up series of PROJECT (a label) from the snapshot file."
   (let ((label (replace-regexp-in-string "," " " project))
@@ -319,9 +347,10 @@ logged.  See `me/dashboard--snapshot'."
         (setf (alist-get (nth 0 r) by-date nil nil #'equal) (list (nth 2 r) (nth 3 r)))))
     (last (sort by-date (lambda (a b) (string< (car a) (car b)))) 30)))
 
-(defun me/dashboard-data () ;> the whole dashboard model: areas → projects → fronts, milestones, signals; one scan feeds buffer and HTML
-  "Return (:areas AREAS :today DATE :sprint RANGE).
-Each area is a plist with :label and :projects."
+(defun me/dashboard-data (&optional scope) ;> the whole dashboard model: areas → projects → fronts, milestones, signals; one scan feeds buffer and HTML
+  "Return (:areas AREAS :today DATE :sprint RANGE :scope SCOPE).
+Each area is a plist with :label and :projects.  With SCOPE, the areas,
+projects and numbers are those of that scope only."
   (let (areas listed)
     (dolist (cat (me/org-agenda--categories))
       (unless (nth 5 cat) ;. top-level entries are the areas
@@ -331,11 +360,11 @@ Each area is a plist with :label and :projects."
           (dolist (child children)
             (let ((file (me/org-file (nth 2 child))))
               (push file listed)
-              (when-let* ((p (me/dashboard--project (nth 1 child) file :area (nth 1 cat))))
+              (when-let* ((p (me/dashboard--project (nth 1 child) file scope :area (nth 1 cat))))
                 (push p projects))))
           (push own listed)
           (when-let* ((p (me/dashboard--project (if children (format "%s (general)" (nth 1 cat)) (nth 1 cat))
-                                                own :area (nth 1 cat) :own t)))
+                                                own scope :area (nth 1 cat) :own t)))
             (push p projects))
           (when projects
             (push (list :label (nth 1 cat) :projects (nreverse projects)) areas)))))
@@ -345,12 +374,13 @@ Each area is a plist with :label and :projects."
           (when-let* ((p (me/dashboard--project
                           (with-current-buffer (find-file-noselect file)
                             (org-with-wide-buffer (org-get-category (point-min))))
-                          file :area nil)))
+                          file scope :area nil)))
             (push p others))))
       (when others
         (push (list :label "Other" :projects (nreverse others) :other t) areas)))
     (setq areas (nreverse areas))
-    (list :areas areas :today (me/dashboard--today) :sprint (me/dashboard--sprint-range))))
+    (list :areas areas :today (me/dashboard--today) :sprint (me/dashboard--sprint-range)
+          :scope scope)))
 
 ;; ---- dashboard SVG renderers: each returns an `svg' object, shared by the buffer (`svg-image') and the HTML block (`svg-print')
 
@@ -728,7 +758,8 @@ It holds LABEL in FACE, a bar for DONE/TOTAL in COLOR, then STATS."
 										   (plist-get m :marker))
 							     nil)
 						  (insert (me/dashboard--milestone-line m 4) "\n")))
-			  (when-let* ((series (me/dashboard--sparkline-svg (me/dashboard--history label))))
+			  (when-let* (((not (plist-get project :mixed))) ;. the history counts every scope of the file
+				      (series (me/dashboard--sparkline-svg (me/dashboard--history label))))
 			    (insert "    " (propertize "burn-up " 'face 'shadow) (me/panel-image series) "\n")))))
 
 (defvar-local me/dashboard--areas nil ;> labels of the areas the buffer shows (a); nil shows all
@@ -826,7 +857,7 @@ CELLS is the list `me/dashboard--heatmap-svg' returns with SVG."
   (interactive)
   (let* ((inhibit-read-only t)
          (ident (and (magit-current-section) (magit-section-ident (magit-current-section))))
-         (data (me/dashboard--visible (or data (me/dashboard-data))))) ;. the daily snapshot was taken before, over every area
+         (data (me/dashboard--visible (or data (me/dashboard-data me/panel-scope))))) ;. the daily snapshot was taken before, over every area
     (clrhash me/dashboard--targets)
     (erase-buffer)
     (magit-insert-section (dashboard nil nil)
@@ -862,7 +893,7 @@ CELLS is the list `me/dashboard--heatmap-svg' returns with SVG."
   "Ask for the areas to show, separated by commas; an empty answer shows all.
 The totals, the timeline and the tag sections follow the areas shown."
   (interactive)
-  (let ((data (me/dashboard-data)))
+  (let ((data (me/dashboard-data me/panel-scope)))
     (setq me/dashboard--areas
           (completing-read-multiple
            "Areas (empty = all): "
@@ -890,6 +921,7 @@ The totals, the timeline and the tag sections follow the areas shown."
     ("RET" "open the heading" me/dashboard-visit)
     ("g" "refresh" me/dashboard-refresh)
     ("a" "areas to show" me/dashboard-filter-area)
+    ("S" "scope (all panels)" me/panel-scope-set)
     ("e" "export to HTML" me/dashboard-export)
     ("b" "task board" me/board)]
    ["Panel"
@@ -904,7 +936,8 @@ The totals, the timeline and the tag sections follow the areas shown."
 (define-derived-mode me/dashboard-mode magit-section-mode "Dashboard" ;> read-only panel of projects, milestones and risk
   "Major mode of the `*Dashboard*' buffer.
 ? shows the keys in a menu (`me/dashboard-menu'); the totals stay in the
-header line.  a shows only some areas (`me/dashboard-filter-area').
+header line.  a shows only some areas (`me/dashboard-filter-area') and S
+one company or context, in every panel (`me/panel-scope-set').
 n and p go to the next and the previous entry, j to an area and v to
 the next panel (`me/panel-mode')."
   (setq-local me/dashboard--targets (make-hash-table :test 'equal)
@@ -930,8 +963,8 @@ the next panel (`me/panel-mode')."
     (with-current-buffer buffer
       (unless (derived-mode-p 'me/dashboard-mode) (me/dashboard-mode)))
     (pop-to-buffer-same-window buffer) ;. before the drawing, which is made for the width of its window
-    (let ((data (me/dashboard-data)))
-      (me/dashboard--snapshot (plist-get data :areas)) ;. a snapshot per day: opening the dashboard is the trigger, `g' is not
+    (let ((data (me/dashboard-data me/panel-scope)))
+      (me/dashboard--record data) ;. a snapshot per day: opening the dashboard is the trigger, `g' is not
       (me/dashboard-refresh data))))
 
 (defun me/org-milestone-finished-p (milestone) ;> true when it has TODO descendants and every one is done
@@ -1147,7 +1180,8 @@ boxes.forEach(function(b){b.addEventListener('change',upd)});upd()})})();"
            (mapconcat (lambda (m) (concat (me/dashboard--html-milestone m) "\n")) ms ""))))
       (car layout) "")
      (mapconcat (lambda (m) (concat (me/dashboard--html-milestone m) "\n")) (cdr layout) "")
-     (if-let* ((series (me/dashboard--sparkline-svg (me/dashboard--history label) 160 28 nil colors)))
+     (if-let* (((not (plist-get project :mixed))) ;. the history counts every scope of the file
+               (series (me/dashboard--sparkline-svg (me/dashboard--history label) 160 28 nil colors)))
          (format "<div class=\"md-sig\">burn-up %s</div>\n" (me/dashboard--html-svg series))
        "")
      (if tasks
@@ -1179,8 +1213,11 @@ boxes.forEach(function(b){b.addEventListener('change',upd)});upd()})})();"
                      (me/dashboard--timeline-range all today))))
     (concat
      (format "<div class=\"me-dashboard\">\n<style>%s</style>\n" me/dashboard-html-style)
-     (format "<p class=\"md-sig\">%s%s</p>\n" today
-             (if sprint (format " · sprint %s → %s" (car sprint) (cdr sprint)) ""))
+     (format "<p class=\"md-sig\">%s%s%s</p>\n" today
+             (if sprint (format " · sprint %s → %s" (car sprint) (cdr sprint)) "")
+             (if-let* ((scope (plist-get data :scope))) ;. the page says it is not the whole of the work
+                 (format " · scope: %s" (me/dashboard--esc scope))
+               ""))
      "<div class=\"md-filter\">"
      (mapconcat (lambda (a) (format "<label><input type=\"checkbox\" value=\"%s\" checked> %s</label>"
                                     (me/dashboard--esc (plist-get a :label)) (me/dashboard--esc (plist-get a :label))))
@@ -1235,8 +1272,8 @@ boxes.forEach(function(b){b.addEventListener('change',upd)});upd()})})();"
   (let ((file (me/org-file me/dashboard-file)))
     (unless (file-exists-p file)
       (user-error "No dashboard document at %s" file))
-    (let ((me/dashboard--export-data (me/dashboard-data)))
-      (me/dashboard--snapshot (plist-get me/dashboard--export-data :areas))
+    (let ((me/dashboard--export-data (me/dashboard-data me/panel-scope)))
+      (me/dashboard--record me/dashboard--export-data)
       (with-current-buffer (find-file-noselect file)
         (org-update-all-dblocks)
         (save-buffer)

@@ -160,5 +160,160 @@ backed by proj.org.  The history file is agenda/history.csv in the root."
         (should (= scans 0))
         (should (equal text (with-temp-buffer (insert-file-contents file) (buffer-string))))))))
 
+(defconst me-dashboard-tests--scoped-files
+  '(("work.org" . "#+PROPERTY: TASK_PROFILE acme
+* Front A
+** TODO a1
+** DONE a2
+** Release :milestone:
+*** DONE r1
+*** TODO r2
+*** TODO other
+:PROPERTIES:
+:TASK_PROFILE: globex
+:END:
+* Front B
+:PROPERTIES:
+:TASK_PROFILE: globex
+:END:
+** TODO b1
+")
+    ("mixed.org" . "* Chores
+** TODO wash
+** DONE send invoice
+:PROPERTIES:
+:TASK_PROFILE: acme
+:END:
+* Trips
+** TODO book
+** Pack :milestone:
+*** TODO bag
+")
+    ("home.org" . "* House
+** TODO paint
+"))
+  "A company file, a personal file with one company heading and a personal file.")
+
+(defmacro me-dashboard-tests--with-scoped-files (&rest body)
+  "Run BODY in a temp org root holding `me-dashboard-tests--scoped-files'.
+Each file is an area named after it."
+  (declare (indent 0))
+  `(let* ((root (make-temp-file "me-dash-scope" t))
+          (me/dashboard-history-file "history.csv")
+          (me/dashboard-today nil)
+          (me/org-sprint-start nil)
+          (me/dashboard--rows-cache nil)
+          (me/panel-scope nil)
+          (files (mapcar (lambda (file) (expand-file-name (car file) root))
+                         me-dashboard-tests--scoped-files)))
+     (unwind-protect
+         (progn
+           (dolist (file me-dashboard-tests--scoped-files)
+             (with-temp-file (expand-file-name (car file) root) (insert (cdr file))))
+           (let ((org-agenda-files files)
+                 (org-inhibit-startup t))
+             (cl-letf (((symbol-function 'me/org-file)
+                        (lambda (rel) (expand-file-name rel root)))
+                       ((symbol-function 'me/org-agenda--categories)
+                        (lambda () (mapcar (lambda (file)
+                                             (list (car file) (file-name-base (car file)) (car file) nil nil nil))
+                                           me-dashboard-tests--scoped-files)))
+                       ((symbol-function 'me/org-agenda-category-children) #'ignore)
+                       ((symbol-function 'me/org-agenda-category-for-file) #'ignore))
+               ,@body)))
+       (dolist (b (buffer-list))
+         (when (and (buffer-file-name b) (string-prefix-p root (buffer-file-name b)))
+           (with-current-buffer b (set-buffer-modified-p nil))
+           (kill-buffer b)))
+       (delete-directory root t))))
+
+(defun me-dashboard-tests--summary (data)
+  "Return (AREA DONE TOTAL FRONTS MILESTONES) of each one-project area of DATA."
+  (mapcar (lambda (area)
+            (let ((project (car (plist-get area :projects))))
+              (list (plist-get area :label)
+                    (plist-get project :done) (plist-get project :total)
+                    (mapcar (lambda (front) (seq-take front 3)) (plist-get project :fronts))
+                    (mapcar (lambda (m) (list (plist-get m :title) (plist-get m :done) (plist-get m :total)))
+                            (plist-get project :milestones)))))
+          (plist-get data :areas)))
+
+(ert-deftest me-dashboard-scope-counts-only-its-headings ()
+  "Under a scope the areas, numbers, fronts and milestones are of that scope."
+  (me-dashboard-tests--with-scoped-files
+    (should (equal (me-dashboard-tests--summary (me/dashboard-data "acme"))
+                   '(("work" 2 4 (("Front A" 2 4)) (("Release" 1 2))) ;. a1 a2 r1 r2: not "other", not b1
+                     ("mixed" 1 1 (("Chores" 1 1)) nil)))) ;. the one company heading; home is absent
+    (should (equal (mapcar (lambda (row) (seq-take row 3))
+                           (me-dashboard-tests--summary (me/dashboard-data)))
+                   '(("work" 2 6) ("mixed" 1 4) ("home" 0 1))))
+    (should-not (plist-get (me/dashboard-data "nobody") :areas))
+    (should (string-search "scope: acme"
+                           (me/dashboard--html (me/dashboard-data "acme"))))
+    (should-not (string-search "scope:" (me/dashboard--html (me/dashboard-data))))
+    (should-not (string-search "paint" (me/dashboard--html (me/dashboard-data "acme"))))))
+
+(ert-deftest me-dashboard-scope-snapshot-keeps-every-project ()
+  "A history written while a scope is active has every project's whole numbers."
+  (me-dashboard-tests--with-scoped-files
+    (setq me/panel-scope "acme")
+    (me/dashboard--record (me/dashboard-data me/panel-scope))
+    (should (equal (mapcar (lambda (row) (seq-take (cdr row) 3)) (me/dashboard--history-rows))
+                   '(("work" 2 6) ("mixed" 1 4) ("home" 0 1))))))
+
+(ert-deftest me-dashboard-scope-buffer ()
+  "The buffer shows the scope's projects, and only the header under an empty one."
+  (me-dashboard-tests--with-scoped-files
+    (with-temp-buffer
+      (me/dashboard-mode)
+      (setq me/panel-scope "acme")
+      (me/dashboard-refresh)
+      (should (string-search "scope: acme" header-line-format))
+      (should (string-search "Chores" (buffer-string)))
+      (should-not (string-search "House" (buffer-string)))
+      (setq me/panel-scope "nobody")
+      (me/dashboard-refresh)
+      (should (string-search "open milestones 0" header-line-format))
+      (should-not (string-search "Chores" (buffer-string))))))
+
+(ert-deftest me-dashboard-scope-closed-days ()
+  "Under a scope the heatmap counts its headings, of the file and the archive."
+  (let* ((dir (make-temp-file "me-dashboard-closed" t))
+         (file (expand-file-name "work.org" dir))
+         (mine ":PROPERTIES:\n:TASK_PROFILE: pessoal\n:END:\n"))
+    (unwind-protect
+        (progn
+          (with-temp-file file
+            (insert "#+PROPERTY: TASK_PROFILE acme\n"
+                    "* DONE a\nCLOSED: [2020-01-07 Tue 10:00]\n"
+                    "* DONE b\nCLOSED: [2020-01-08 Wed 10:00]\n" mine))
+          (with-temp-file (concat file "_archive")
+            (insert "* DONE old\nCLOSED: [2019-12-30 Mon 09:00]\n"
+                    "* DONE other\nCLOSED: [2019-12-31 Tue 09:00]\n" mine))
+          (cl-flet ((days (&optional scope)
+                      (sort (me/dashboard--closed-days file scope) #'string<)))
+            (should (equal (days "acme") '("2019-12-30" "2020-01-07")))
+            (should (equal (days "pessoal") '("2019-12-31" "2020-01-08")))
+            (should (equal (days) '("2019-12-30" "2019-12-31" "2020-01-07" "2020-01-08")))))
+      (delete-directory dir t))))
+
+(ert-deftest me-dashboard-scope-hides-mixed-burn-up ()
+  "Under a scope a file of several scopes draws no burn-up; one of a single scope does."
+  (me-dashboard-tests--with-scoped-files
+    (with-temp-file (me/org-file me/dashboard-history-file)
+      (insert "date,project,done,total,closed14\n"
+              "2020-01-01,mixed,0,4,0\n2020-01-02,mixed,1,4,0\n"
+              "2020-01-01,home,0,1,0\n2020-01-02,home,0,1,0\n"))
+    (cl-flet ((burn-ups (scope)
+                (with-temp-buffer
+                  (me/dashboard-mode)
+                  (setq me/panel-scope scope)
+                  (me/dashboard-refresh)
+                  (list (how-many "burn-up" (point-min) (point-max))
+                        (1- (length (split-string (me/dashboard--html (me/dashboard-data scope))
+                                                  "burn-up ")))))))
+      (should (equal (burn-ups nil) '(2 2)))
+      (should (equal (burn-ups "pessoal") '(1 1)))))) ;. home only: mixed also has a company heading
+
 (provide 'me-dashboard-tests)
 ;;; me-dashboard-tests.el ends here

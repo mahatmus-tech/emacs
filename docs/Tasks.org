@@ -30,6 +30,8 @@ Closing logs the time. Logs go into a drawer. Changing a deadline or a schedule 
 - Context tags (mutually exclusive, set with =C-c C-q=): =@work= =@home= =@computer= =@phone= =@errand=.
 - Free tags: =recurring=, =milestone=, =someday=, =urgent=. =milestone= is never inherited ([[file:Dashboard-and-Board.org][Dashboard and Board]]).
 
+A =TASK_PROFILE= property on a heading (inherited by its children, or set for a whole file with =#+PROPERTY:=) sets the heading's scope, the company it belongs to, for the [[file:Dashboard-and-Board.org::*Panel keys][panels]]. Without one the scope is =pessoal=.
+
 ** Categories: one list drives everything
 
 ~me/org-agenda-categories~ in =custom.el= has one entry per category: =(key label file has-agenda-view face [parent])=. From one entry the config derives:

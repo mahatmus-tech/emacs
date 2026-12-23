@@ -7,6 +7,7 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'me-meeting)
+(require 'me-panel)
 
 (defconst me-meeting-tests--template
   ":PROPERTIES:\n:ID:       {{ID}}\n:MEETING_EVENT: {{EVENT_ID}}\n:MEETING_PROFILE: {{PROFILE}}\n:END:\n#+title: {{TITLE}}\n#+filetags: :meeting:{{PROFILE}}:\n#+date: {{DATE}}\n\nQuando: {{WHEN}}\n\n* Pauta\n\n* Notas\n\n* Decisões\n\n* Ações\n"
@@ -156,6 +157,43 @@ the root, the template is in place and the TODO keywords are the real ones."
     (should (= 4 (with-temp-buffer
                    (insert (me/daily--text (current-time)))
                    (count-matches "^- nada$" (point-min) (point-max)))))))
+
+(ert-deftest me-daily-scope-lists-only-its-headings ()
+  "Under a scope the daily lists the headings of that scope, and S redraws it."
+  (let ((stamp (let ((system-time-locale "C")) (format-time-string "%Y-%m-%d %a")))
+        (mine ":PROPERTIES:\n:TASK_PROFILE: pessoal\n:END:\n")
+        (me/panel-scope nil))
+    (me-meeting-tests--with-root
+        `(("work.org" . ,(concat "#+PROPERTY: TASK_PROFILE acme\n\n* Inbox\n"
+                                 "** NEXT Da empresa\n"
+                                 "** NEXT Minha\n" mine
+                                 "** WAIT Bloqueada\n"))
+          ("work.org_archive" . ,(concat "* DONE Arquivada\nCLOSED: [" stamp " 08:00]\n"
+                                         "* DONE Minha arquivada\nCLOSED: [" stamp " 08:00]\n" mine))
+          ("gcal.org" . ,(concat "#+PROPERTY: TASK_PROFILE acme\n\n"
+                                 "* Planning\n:PROPERTIES:\n:entry-id: e1\n:END:\n:org-gcal:\n<" stamp " 14:00-15:00>\n:END:\n"
+                                 "* Médico\n:PROPERTIES:\n:entry-id: e2\n:TASK_PROFILE: pessoal\n:END:\n:org-gcal:\n<" stamp " 09:00-10:00>\n:END:\n")))
+      (let ((start (org-time-string-to-time (format-time-string "%Y-%m-%d 00:00"))))
+        (setq me/panel-scope "acme")
+        (should (equal (me/daily--collect start)
+                       '(:done ("DONE Arquivada") :log nil :next ("Da empresa")
+                         :waiting ("Bloqueada") :events ("14:00-15:00 Planning"))))
+        (setq me/panel-scope nil)
+        (should (equal (plist-get (me/daily--collect start) :next) '("Da empresa" "Minha"))))
+      (unwind-protect
+          (save-window-excursion
+            (me/daily)
+            (with-current-buffer "*Daily*"
+              (should (eq (key-binding "S") 'me/panel-scope-set))
+              (should-not header-line-format)
+              (should (string-search "Minha" (buffer-string)))
+              (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) "acme")))
+                (me/panel-scope-set))
+              (should (string-search "scope: acme" header-line-format))
+              (should (string-search "Da empresa" (buffer-string)))
+              (should-not (string-search "Minha" (buffer-string)))
+              (should view-mode)))
+        (when (get-buffer "*Daily*") (kill-buffer "*Daily*"))))))
 
 (provide 'me-meeting-tests)
 ;;; me-meeting-tests.el ends here

@@ -215,13 +215,15 @@ Both tasks.md and tasks.done.md are counted."
      (goto-char marker)
      (not (org-entry-is-done-p)))))
 
-(defun me/spec-org-deliveries ()
+(defun me/spec-org-deliveries (&optional shown-p)
   "Return the deliveries: changes with open linked Org tasks, nearest first.
 Each is a plist (:change NAME :progress (DONE . TOTAL) :due TIME :tasks
 TASKS), TASKS being plists (:title TITLE :marker MARKER :due TIME) of
 the open linked headings, nearest due first.  A task's due time is its
 deadline, else its scheduled time; :due of a change is the nearest one,
-nil when no task has a date.  Changes without a date come last, by name."
+nil when no task has a date.  Changes without a date come last, by name.
+With SHOWN-P, a function of a heading's marker, only the headings it
+accepts count."
   (let ((before (lambda (a b)
                   (cond ((and a b) (time-less-p a b))
                         (a t)))))
@@ -232,7 +234,9 @@ nil when no task has a date.  Changes without a date come last, by name."
               (let ((tasks
                      (sort (delq nil
                                  (mapcar (lambda (task)
-                                           (when (me/spec-org--open-p (cdr task))
+                                           (when (and (me/spec-org--open-p (cdr task))
+                                                      (or (null shown-p)
+                                                          (funcall shown-p (cdr task))))
                                              (list :title (car task)
                                                    :marker (cdr task)
                                                    :due (me/spec-org--due (cdr task)))))

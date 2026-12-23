@@ -135,7 +135,8 @@ set."
 (defun me/board-cards ()
   "Return the cards of every work agenda file and of its archive file.
 A card also carries the project of its file (the file title up to a
-colon), the company and the tags of the whole file."
+colon), the company and the tags of the whole file, and the :scope of its
+heading.  Cards out of the active `me/panel-scope' are left out."
   (let (cards)
     (dolist (file (me/daily--profile-files))
       (let ((head (with-temp-buffer
@@ -151,8 +152,10 @@ colon), the company and the tags of the whole file."
             (me/daily--map-file
              source
              (lambda ()
-               (when-let* ((card (me/board--card)))
-                 (push (append (list :file source) head card) cards))))))))
+               (when-let* ((card (me/board--card))
+                           (scope (me/panel-scope-of-heading (plist-get head :profile))) ;. the archive has no #+PROPERTY line: the one of FILE
+                           ((me/panel-scope-p scope))) ;. here, before any filter: sprints, tags and counts are of these cards
+                 (push (append (list :file source :scope scope) head card) cards))))))))
     (nreverse cards)))
 
 (defun me/board--sprint-of (card)
@@ -425,7 +428,9 @@ board in the browser and return its path."
         (when (file-exists-p (me/org-file task-file))
           (me/board--export-task task-file (plist-get card :profile)))))
     (with-temp-buffer
-      (insert "#+TITLE: Quadro de tasks\n#+HTML_THEME: " me/board-html-theme
+      (insert "#+TITLE: Quadro de tasks"
+              (if me/panel-scope (format " (scope: %s)" me/panel-scope) "") ;. the page says it is not the whole of the work
+              "\n#+HTML_THEME: " me/board-html-theme
               "\n#+OPTIONS: toc:nil num:nil\n\nGerado em "
               (format-time-string "%Y-%m-%d %H:%M") ".\n\n#+begin_export html\n"
               (me/board--html cards) "\n#+end_export\n")
@@ -730,6 +735,7 @@ answer leaves that side open."
    ["Painel"
     ("j" "ir a uma seção" me/panel-jump)
     ("v" "próximo painel" me/panel-next)
+    ("S" "scope (all panels)" me/panel-scope-set)
     ("n" "próxima linha" magit-section-forward)
     ("p" "linha anterior" magit-section-backward)
     ("^" "seção acima" magit-section-up)
