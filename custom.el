@@ -422,10 +422,15 @@ that reads back."
   "Set `tab-bar-tab's box border color from the active `mode-line' face.
 Wired in init.el to run once at startup and again on every theme change,
 so the border always matches whichever theme is active — regardless of
-which theme package (or none) applied it."
-  (set-face-attribute 'tab-bar-tab nil
-                       :box (list :line-width 2
-                                  :color (face-attribute 'mode-line :background nil t))))
+which theme package (or none) applied it.
+
+[fix]: a daemon has no frame at `after-init', so the mode-line background
+is `unspecified'; setting that as the box color signals \"Invalid face
+box\" and the init error kills `emacs --daemon' (2026-12-16)."
+  (let ((color (face-attribute 'mode-line :background nil t)))
+    (when (stringp color) ;. skip until a frame gives the face a real color
+      (set-face-attribute 'tab-bar-tab nil
+                          :box (list :line-width 2 :color color)))))
 
 (defvar me/workspace-default-repos ;> repos auto-opened by me/setup-workspaces
   (list user-emacs-directory)) ;. this config itself; add your own repos in local.el (gitignored, see local.el.example)
@@ -907,6 +912,18 @@ Set it with \\[eval-expression] and run `me/org-reading-retune'.")
   "Return the value for LEVEL in ALIST, or the value of its `t' entry."
   (alist-get level alist (alist-get t alist)))
 
+(defun me/org-gap-hidden-p (pos) ;> [fix]: a gap on the newline that ends a folded heading's row makes Emacs's backward line search skip that row, so <up> from the next heading signals beginning-of-buffer
+  "Return non-nil when the gap on the newline at POS must not be drawn.
+That is when the newline is invisible, or when the text before it is
+folded and invisible: the newline then ends the row of a folded heading,
+and a display string on it stops `vertical-motion' from moving above the
+next row.  Invisible text that is not folded, as hidden emphasis markers,
+keeps the gap."
+  (or (invisible-p pos)
+      (and (> pos (point-min))
+           (invisible-p (1- pos))
+           (org-fold-folded-p (1- pos)))))
+
 (defun me/org-gap-string (height pos) ;> the `display' value of the newline at POS that carries a heading gap: the newline, then an empty row that makes the total HEIGHT lines, drawn only while POS is visible
   "Return a display value for the newline at POS: the newline, then an empty row.
 HEIGHT is a fraction of the frame line height, like a `line-spacing' float.
@@ -920,12 +937,13 @@ makes it taller and every glyph background fills it, which deforms the labels
 of `org-modern'; a row of its own does not.
 Org hides the newline of a folded heading, and Emacs draws the display
 string of a hidden newline all the same, so the value is `(when FORM . STRING)'
-with a FORM that tests a marker at POS: the row is there while the heading is
-open and gone while it is folded, with no hook on folding."
+with a FORM that tests a marker at POS with `me/org-gap-hidden-p': the row is
+there while the heading is open and gone while it is folded, with no hook on
+folding."
   (let ((rest (and (numberp height) (- height (if (numberp line-spacing) line-spacing 0)))))
     (when (and rest (> rest 0))
       (cons 'when
-            (cons (list 'not (list 'invisible-p (copy-marker pos))) ;. a marker follows the newline through edits; the form runs at each redisplay, with `point' not at POS
+            (cons (list 'not (list 'me/org-gap-hidden-p (copy-marker pos))) ;. a marker follows the newline through edits; the form runs at each redisplay, with `point' not at POS
                   (concat (propertize "\n" 'cursor t)
                           (propertize "\n" 'face (list :height rest) 'line-spacing 0 'line-prefix "" 'wrap-prefix "")))))))
 
@@ -1567,12 +1585,62 @@ grid redrawn unless the raw header is shown."
         (unless me/org-header--raw
           (me/org-header-draw))))))
 
+(defvar me/org-compact-heading-heights '((0 . 1.3) (1 . 1.15) (t . 1.0)) ;> (level . height) of the headings in task lists, relative to the body; 0 is the #+TITLE; replaces the reading scale of `modus-themes-headings'
+  "Heading sizes in the Org files under the agenda directory.
+Each entry is (LEVEL . HEIGHT), HEIGHT a factor of the body size; key 0 is
+the document title and `t' every level without an entry.  Applied by
+`me/org-compact-setup' when the buffer is opened.")
+
+(defvar me/org-compact-line-spacing 0.15 ;> `line-spacing' of task lists; the reading view's 0.35 spreads a list of one-line items over twice the rows
+  "`line-spacing' of the Org files under the agenda directory.")
+
+(defvar me/org-compact-gap-above '((1 . 0.9) (t . 0.15)) ;> room above a heading in task lists: a break between top-level groups, none between tasks
+  "`me/org-heading-gap-above' in the Org files under the agenda directory.")
+
+(defvar me/org-compact-gap-below '((t . 0)) ;> no room under a heading in task lists: a task is a heading, not a section title
+  "`me/org-heading-gap-below' in the Org files under the agenda directory.")
+
+(defvar-local me/org-hide-drawers t ;> nil keeps the heading property drawers of this buffer visible from the start; task lists set it, their properties are data to read
+  "Non-nil when `me/org-reading-setup' hides the property drawers under headings.
+`me/org-reading-toggle-drawers' still shows or hides them afterwards.")
+
+(defun me/org-compact-file-p () ;> non-nil in an Org file under agenda/: inbox, home, work and the other task lists
+  "Return non-nil when the current buffer visits a file under the agenda directory.
+Those files are lists of tasks, one heading each, and not documents to
+read, so `me/org-reading-setup' gives them the compact profile."
+  (and buffer-file-name
+       (file-in-directory-p buffer-file-name (me/org-file "agenda"))))
+
+(defun me/org-compact-setup () ;> buffer-local compact profile of the reading view for task lists: small headings, tight lines
+  "Set the heading sizes and spacing of the current buffer for a task list.
+Make the spacing variables of the reading view buffer-local with the
+`me/org-compact-' values, so `me/org-reading-retune' keeps them, keep the
+property drawers visible (`me/org-hide-drawers'), and remap
+each `org-level-N' face and `org-document-title' to the height in
+`me/org-compact-heading-heights'.  Labels on heading lines keep the size of
+`org-modern'."
+  (setq-local me/org-line-spacing me/org-compact-line-spacing
+              me/org-heading-gap-above me/org-compact-gap-above
+              me/org-heading-gap-below me/org-compact-gap-below
+              me/org-heading-label-scale 0 ;. `me/org-heading-label-height' reads the global face height, which the remap below does not change; 0 leaves the labels at the size of org-modern
+              me/org-hide-drawers nil) ;. the properties of a task (links, ids, dates) are what the list is read for
+  (let ((spec (if (eq org-fold-core-style 'text-properties) 'org-fold-drawer 'org-hide-drawer))) ;. the spec Org folds drawers with, as in `me/org-reading-drawer-ellipsis'
+    (when (org-fold-core-folding-spec-p spec)
+      (org-fold-core-set-folding-spec-property spec :visible t))) ;. Org folds drawers at startup, on TAB and on many other commands; a visible spec keeps the folds but draws their text, buffer-local
+  (dolist (level '(0 1 2 3 4 5 6 7 8))
+    (let* ((face (if (= level 0) 'org-document-title (intern (format "org-level-%d" level))))
+           (h (face-attribute face :height nil t))
+           (target (me/org-heading-gap-at me/org-compact-heading-heights level)))
+      (face-remap-add-relative face :height (/ target (if (floatp h) h 1.0)))))) ;. a relative float height multiplies the face's own, so divide by it; the theme's heights are the same in every theme (`modus-themes-headings')
+
 (defun me/org-reading-setup () ;> buffer-local reading view for every Org buffer: soft wrap, no line numbers, airy lines
   "Set up the current Org buffer for reading.
 Turn on `visual-line-mode', turn off `display-line-numbers-mode', add
 extra space between lines and, when `me/prose-font-applied' is set, turn
 on `variable-pitch-mode' and cancel the prose scale on `fixed-pitch', so
 tables and code keep the editor size.  Run from `org-mode-hook'."
+  (when (me/org-compact-file-p)
+    (me/org-compact-setup)) ;. first: the spacing below reads the buffer-local values it sets
   (visual-line-mode 1) ;. wraps at word boundaries; also sets truncate-lines to nil, which beats the global t
   (display-line-numbers-mode -1) ;. the gutter sits next to prose; global-display-line-numbers-mode stays on elsewhere
   (setq-local line-spacing me/org-line-spacing) ;. fraction of the line height, so it follows the font size
@@ -1585,8 +1653,9 @@ tables and code keep the editor size.  Run from `org-mode-hook'."
   (setq-local char-property-alias-alist ;. `me/org-gap' acts as `display' in this buffer, so font-lock can own the spacer rows without touching the `display' property that Org and other packages set
               (cons (cons 'display (append (cdr (assq 'display char-property-alias-alist)) '(me/org-gap)))
                     (assq-delete-all 'display (copy-alist char-property-alias-alist)))) ;. a real `display' property on the same newline wins over the alias; other aliases and an existing `display' entry are kept
-  (add-to-invisibility-spec 'me/org-drawer) ;. the heading property drawers (`me/org-match-heading-drawer') are invisible, with no ellipsis
-  (me/org-reading-drawer-ellipsis t) ;. and Org's own fold of the same drawers draws none either
+  (when me/org-hide-drawers
+    (add-to-invisibility-spec 'me/org-drawer) ;. the heading property drawers (`me/org-match-heading-drawer') are invisible, with no ellipsis
+    (me/org-reading-drawer-ellipsis t)) ;. and Org's own fold of the same drawers draws none either
   (add-hook 'post-command-hook #'me/org-drawer-post-command nil t) ;. point never rests in a hidden drawer
   (add-hook 'font-lock-extend-region-functions #'me/org-font-lock-extend-to-previous-line nil t) ;. a new heading refontifies the line above it, which holds its gap
   (font-lock-add-keywords nil me/org-reading-font-lock-keywords 'append) ;. the list item and heading gaps; appended, so Org's own rules run first
