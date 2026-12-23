@@ -28,23 +28,24 @@ Measure: =M-x emacs-init-time= reports the last start. =M-x profiler-start= and 
 
 * Troubleshooting
 
-| Symptom                                                         | Cause and fix                                                                               |
-|-----------------------------------------------------------------+---------------------------------------------------------------------------------------------|
-| Pasting from Chrome or an Electron app gives =?= for =ç ã é=    | The Latin-1 clipboard targets must stay removed (=selection-converter-alist= loop in Core → Usability) |
-| A =.clj= file opens in =clojure-mode=                           | The =major-mode-remap-alist= in the =:init= of =clojure-ts-mode= is gone                    |
-| Paredit does not turn on in a buffer                            | The file has a git conflict marker (=<<<<<<<=); resolve it                                  |
-| A package "does not load"                                       | Warnings of type =comp= and =emacs= are suppressed: =(setq warning-suppress-types nil warning-suppress-log-types nil)= to see them |
-| *Warnings* says =Missing 'lexical-binding' cookie= (Emacs 31)   | A loaded file lacks =-*- lexical-binding: t -*-= on its first line; generated files need it too |
-| Month view of the calendar dies with =wrong-number-of-arguments= | =calfw-blocks= is on the wrong branch; it must be =develop=. After switching, delete =straight/build/calfw-blocks= and let the next start rebuild |
-| =C-c g= asks for a passphrase                                   | tokens are encrypted symmetrically without a GPG key: once per session                      |
-| A new =gcal-*.org= file is not in the agenda                    | =org-agenda-files= is computed when Org loads; restart                                      |
-| Mermaid block runs and no result appears                        | =org-babel-default-header-args:mermaid= must keep =(:results . "file") (:exports . "results")= |
-| Mermaid labels lose their spaces                                | mermaid-cli 11.x with =htmlLabels:false=; pin 10.9.1 in ~me/mermaid-cli-path~              |
-| Org images do not show on open                                  | Use =org-startup-with-link-previews=; the old =org-startup-with-inline-images= alias is reset by Org 9.8 |
-| org-roam shows duplicate nodes                                  | A =backup-*/= directory under =roam/= copies notes with the same =:ID:=; the exclude regexp covers that name |
-| Org tables or the header grid look misaligned after a font change | =M-x me/org-reading-retune=                                                               |
-| =straight= warns about versions of =org-gcal= dependencies      | =straight-check-dependency-versions= is nil on purpose                                      |
-| The terminal shows nothing in a batch test                      | Batch Emacs cannot render ghostel; test in a graphical instance                             |
+| Symptom                                                           | Cause and fix                                                                                                                                     |
+|-------------------------------------------------------------------+---------------------------------------------------------------------------------------------------------------------------------------------------|
+| Pasting from Chrome or an Electron app gives =?= for =ç ã é=      | The Latin-1 clipboard targets must stay removed (=selection-converter-alist= loop in Core → Usability)                                            |
+| A =.clj= file opens in =clojure-mode=                             | The =major-mode-remap-alist= in the =:init= of =clojure-ts-mode= is gone                                                                          |
+| Paredit does not turn on in a buffer                              | The file has a git conflict marker (=<<<<<<<=); resolve it                                                                                        |
+| A package "does not load"                                         | Warnings of type =comp= and =emacs= are suppressed: =(setq warning-suppress-types nil warning-suppress-log-types nil)= to see them                |
+| *Warnings* says =Missing 'lexical-binding' cookie= (Emacs 31)     | A loaded file lacks =-*- lexical-binding: t -*-= on its first line; generated files need it too                                                   |
+| Month view of the calendar dies with =wrong-number-of-arguments=  | =calfw-blocks= is on the wrong branch; it must be =develop=. After switching, delete =straight/build/calfw-blocks= and let the next start rebuild |
+| =C-c g= asks for a passphrase                                     | tokens are encrypted symmetrically without a GPG key: once per session                                                                            |
+| A new =gcal-*.org= file is not in the agenda                      | =org-agenda-files= is computed when Org loads; restart                                                                                            |
+| Mermaid block runs and no result appears                          | =org-babel-default-header-args:mermaid= must keep =(:results . "file") (:exports . "results")=                                                    |
+| Mermaid labels lose their spaces                                  | mermaid-cli 11.x with =htmlLabels:false=; pin 10.9.1 in ~me/mermaid-cli-path~                                                                     |
+| Org images do not show on open                                    | Use =org-startup-with-link-previews=; the old =org-startup-with-inline-images= alias is reset by Org 9.8                                          |
+| org-roam shows duplicate nodes                                    | A =backup-*/= directory under =roam/= copies notes with the same =:ID:=; the exclude regexp covers that name                                      |
+| =id:= links or =C-c n f= open a path that no longer exists        | Notes were moved outside Emacs; run =M-x org-id-update-id-locations= and then =M-x org-roam-db-sync=                                              |
+| Org tables or the header grid look misaligned after a font change | =M-x me/org-reading-retune=                                                                                                                       |
+| =straight= warns about versions of =org-gcal= dependencies        | =straight-check-dependency-versions= is nil on purpose                                                                                            |
+| The terminal shows nothing in a batch test                        | Batch Emacs cannot render ghostel; test in a graphical instance                                                                                   |
 
 * Do not remove
 

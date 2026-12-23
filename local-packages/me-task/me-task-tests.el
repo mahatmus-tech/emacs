@@ -27,7 +27,7 @@ place, and point starts at the first heading of work.org."
          (cl-letf (((symbol-function 'me/org-file)
                     (lambda (rel) (expand-file-name rel root))))
            (make-directory (expand-file-name "agenda" root) t)
-           (make-directory (expand-file-name "roam/resources" root) t)
+           (make-directory (file-name-directory (expand-file-name me/task-template-file root)) t)
            (with-temp-file (expand-file-name me/task-template-file root)
              (insert me-task-tests--template))
            (with-temp-file work (insert ,org-text))
@@ -44,16 +44,18 @@ place, and point starts at the first heading of work.org."
 
 (defun me-task-tests--task-files (root)
   "Task files under ROOT."
-  (directory-files-recursively (expand-file-name "roam/projects" root) "\\.org\\'"))
+  (directory-files-recursively (expand-file-name "roam/work" root) "\\.org\\'"))
 
 (ert-deftest me-task-slug-strips-accents-and-punctuation ()
   (should (equal (me/task--slug "Política de retentativa na Yuno (ação)")
-                 "politica-de-retentativa-na-yuno-acao"))
-  (should (equal (me/task--slug "[payments-hub] Endpoint  X!") "payments-hub-endpoint-x")))
+                 "politica_de_retentativa_na_yuno_acao"))
+  (should (equal (me/task--slug "[payments-hub] Endpoint  X!") "payments_hub_endpoint_x")))
 
 (ert-deftest me-task-file-p-matches-only-task-files ()
-  (should (me/task-file-p "/o/roam/projects/acme/tasks/2026-01-01-a.org"))
-  (should-not (me/task-file-p "/o/roam/projects/acme/notes/a.org"))
+  (should (me/task-file-p "/o/roam/work/acme/tasks/2026/01/2026-01-01_a.org"))
+  (should (me/task-file-p "/o/roam/carreira/x/y/tasks/2026/01/2026-01-01_a.org"))
+  (should-not (me/task-file-p "/o/roam/work/acme/notes/a.org"))
+  (should-not (me/task-file-p "/o/roam/work/acme/tasks/a.org"))
   (should-not (me/task-file-p "/o/agenda/work.org"))
   (should-not (me/task-file-p nil)))
 
@@ -65,7 +67,7 @@ place, and point starts at the first heading of work.org."
     (let ((file buffer-file-name)
           (text (buffer-string)))
       (should (me/task-file-p file))
-      (should (string-suffix-p "-politica-x.org" file))
+      (should (string-suffix-p "_politica_x.org" file))
       (should (string-match-p "^#\\+title: Política X$" text))
       (should (string-match-p "^#\\+filetags: :task:acme:$" text))
       (should-not (string-match-p "{{" text))
@@ -90,17 +92,27 @@ place, and point starts at the first heading of work.org."
       (should (= 1 (length (me-task-tests--task-files root))))
       (should (string-match-p "| One +| DONE +|" (buffer-string))))))
 
+(ert-deftest me-task-open-uses-task-dir ()
+  (me-task-tests--with-root
+      "#+PROPERTY: TASK_PROFILE acme\n#+PROPERTY: TASK_DIR carreira/x\n* A\n** TODO One\n"
+    (re-search-forward "One")
+    (me/task-open)
+    (should (equal (file-relative-name buffer-file-name root)
+                   (format-time-string "roam/carreira/x/tasks/%Y/%m/%Y-%m-%d_one.org")))
+    (should (me/task-file-p))
+    (should (string-match-p ":task:acme:" (buffer-string)))))
+
 (ert-deftest me-task-open-without-profile-errors ()
   (me-task-tests--with-root "* TODO One\n"
     (should-error (me/task-open) :type 'user-error)
-    (should-not (file-directory-p (expand-file-name "roam/projects" root)))
+    (should-not (file-directory-p (expand-file-name "roam/work" root)))
     (should-not (org-entry-get nil "TASK_FILE"))))
 
 (ert-deftest me-task-open-missing-file-errors ()
   (me-task-tests--with-root
-      "#+PROPERTY: TASK_PROFILE acme\n* TODO One\n:PROPERTIES:\n:TASK_FILE: roam/projects/acme/tasks/gone.org\n:END:\n"
+      "#+PROPERTY: TASK_PROFILE acme\n* TODO One\n:PROPERTIES:\n:TASK_FILE: roam/work/acme/tasks/2026/01/gone.org\n:END:\n"
     (should-error (me/task-open) :type 'user-error)
-    (should-not (file-directory-p (expand-file-name "roam/projects" root)))))
+    (should-not (file-directory-p (expand-file-name "roam/work" root)))))
 
 (ert-deftest me-task-agenda-match-lists-only-unsent-tasks ()
   (me-task-tests--with-root

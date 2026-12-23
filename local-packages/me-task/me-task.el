@@ -13,9 +13,10 @@
 
 ;; A task is an agenda heading; its state, deadline and TASK_* properties
 ;; live there.  `me/task-open' gives the heading a task file under
-;; roam/projects/<company>/tasks/, built from one shared template, where the
+;; roam/<subject>/tasks/YYYY/MM/, built from one shared template, where the
 ;; task text, the AI context, the MR description and the log are kept.
 ;; The company comes from the agenda file's "#+PROPERTY: TASK_PROFILE" line.
+;; The subject folder is the file's TASK_DIR property or work/<company>.
 ;;
 ;; The `org-task' Claude skill writes the same files from the same template,
 ;; so the layout is defined once, in `me/task-template-file'.
@@ -33,28 +34,38 @@
 (defvar me/org-directory)
 (declare-function me/org-file "custom" (relative))
 
-(defvar me/task-template-file "roam/resources/task-template.org" ;> the task file skeleton, relative to `me/org-directory'; shared with the org-task skill
+(defvar me/task-template-file "roam/_templates/task_template.org" ;> the task file skeleton, relative to `me/org-directory'; shared with the org-task skill
   "Template of a task file, relative to `me/org-directory'.
 Its placeholders are {{ID}}, {{SOURCE_ID}}, {{TITLE}}, {{PROFILE}} and {{DATE}}.")
 
-(defvar me/task-directory-format "roam/projects/%s/tasks/" ;> where task files go, relative to `me/org-directory'; %s is the TASK_PROFILE value
-  "Directory of a company's task files, relative to `me/org-directory'.
-The %s is replaced by the company, the value of TASK_PROFILE.")
+(defun me/task-subject-directory (profile) ;> TASK_DIR or work/<company>; me-meeting uses it too
+  "Return the subject directory of the heading at point, relative to the org root.
+It is roam/ plus the inherited TASK_DIR property, or roam/work/PROFILE."
+  (file-name-concat "roam" (or (org-entry-get nil "TASK_DIR" t)
+                               (file-name-concat "work" profile))))
+
+(defun me/task-dated-file (profile kind date title) ;> the one place that knows <subject>/<kind>/YYYY/MM/YYYY-MM-DD_slug.org
+  "Return the path of a new KIND file of the heading at point.
+KIND is \"tasks\" or \"meetings\", PROFILE the company, DATE a YYYY-MM-DD
+string and TITLE the text of the slug.  The path is relative to the org root."
+  (file-name-concat (me/task-subject-directory profile) kind
+                    (substring date 0 4) (substring date 5 7)
+                    (concat date "_" (me/task--slug title) ".org")))
 
 (defun me/task--slug (title)
   "Return TITLE as a file name slug.
-Lowercase, diacritics removed, every other run of characters as one hyphen."
+Lowercase, diacritics removed, every other run of characters as one underscore."
   (let* ((s (ucs-normalize-NFD-string (downcase title)))
          (s (replace-regexp-in-string "[̀-ͯ]" "" s))
-         (s (replace-regexp-in-string "[^a-z0-9]+" "-" s)))
-    (string-trim s "-+" "-+")))
+         (s (replace-regexp-in-string "[^a-z0-9]+" "_" s)))
+    (string-trim s "_+" "_+")))
 
 (defun me/task-file-p (&optional file)
   "Return non-nil when FILE is a task file.
 FILE defaults to the file the current buffer visits."
   (let ((file (or file buffer-file-name)))
     (and file
-         (string-match-p "/roam/projects/[^/]+/tasks/[^/]+\\.org\\'" file)
+         (string-match-p "/roam/.+/tasks/[0-9]\\{4\\}/[0-9]\\{2\\}/[^/]+\\.org\\'" file)
          t)))
 
 (defun me/task--create ()
@@ -63,8 +74,7 @@ Give the heading an ID and a TASK_FILE property, and save its buffer."
   (let* ((profile (or (org-entry-get nil "TASK_PROFILE" t)
                       (user-error "No TASK_PROFILE: add \"#+PROPERTY: TASK_PROFILE <company>\" to this file")))
          (title (org-get-heading t t t t))
-         (rel (concat (format me/task-directory-format profile)
-                      (format-time-string "%Y-%m-%d") "-" (me/task--slug title) ".org"))
+         (rel (me/task-dated-file profile "tasks" (format-time-string "%Y-%m-%d") title))
          (file (me/org-file rel)))
     (when (file-exists-p file)
       (user-error "Task file already exists: %s" rel))

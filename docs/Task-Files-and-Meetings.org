@@ -3,17 +3,19 @@
 
 Back to [[file:Home.org][Home]].
 
-An agenda heading is one line. When a task needs text (what to do, context for an AI assistant, merge requests, a log), it gets a /task file/. A calendar event gets a /meeting note/. Both live under =roam/projects/<company>/= and both are found from the agenda or from the heading.
+An agenda heading is one line. When a task needs text (what to do, context for an AI assistant, merge requests, a log), it gets a /task file/. A calendar event gets a /meeting note/. Both live under the folder of their subject, =roam/work/<company>/= by default, and both are found from the agenda or from the heading.
 
 * Profiles
 
 The company comes from the agenda or calendar file: a line =#+PROPERTY: TASK_PROFILE <company>= at the top. Without it the commands stop and say so. Only files that have this line take part in the board, the daily and the exports.
 
-A heading can override its file's company with =:TASK_PROFILE: globex= in its property drawer. That sets the scope of the heading and of the headings below it; a heading with no value anywhere has the scope =pessoal=.
+A subject that does not live in =roam/work/<company>/= also has the line =#+PROPERTY: TASK_DIR <folder>=, relative to =roam/= (example =carreira/entrevistas/globex=). It changes only the folder of task files and meeting notes; the company still comes from =TASK_PROFILE=.
+
+A heading can override its file's company with =:TASK_PROFILE: globex= in its property drawer. That sets the scope of the heading and of the headings below it; a heading with no value anywhere has the scope =pessoal=. In a file with =TASK_DIR=, set =:TASK_DIR:= on the heading too, or its files go to the folder of the file.
 
 * Task files (=C-c n t=)
 
-=C-c n t= (~me/task-open~) on a heading, or on a task line of an agenda buffer, opens its task file, creating it the first time under =roam/projects/<company>/tasks/= from =roam/resources/task-template.org=.
+=C-c n t= (~me/task-open~) on a heading, or on a task line of an agenda buffer, opens its task file, creating it the first time at =roam/<subject>/tasks/YYYY/MM/YYYY-MM-DD_<slug>.org= from =roam/_templates/task_template.org=.
 
 - The *heading* keeps the state (TODO keyword, deadline) and the properties =TASK_FILE=, =TASK_REF=, =TASK_URL=, =TASK_TYPE=, =TASK_MR=, =TASK_EXPORTED=.
 - The *task file* keeps the text: =Task= (what goes to the team's board), =Contexto IA=, =MR=, =Log=.
@@ -27,9 +29,9 @@ The Claude skill =org-task= writes the same files from the same template. Org is
 
 * Meeting notes (=C-c n m=)
 
-A meeting is a calendar event: a heading that org-gcal keeps in =agenda/gcal-*.org= ([[file:Calendar.org][Calendar]]). =C-c n m= (~me/meeting-open~) on the event, or on its agenda line, opens its note, creating it the first time under =roam/projects/<company>/meetings/<date>-<slug>.org= from =roam/resources/meeting-template.org=.
+A meeting is a calendar event: a heading that org-gcal keeps in =agenda/gcal-*.org= ([[file:Calendar.org][Calendar]]). =C-c n m= (~me/meeting-open~) on the event, or on its agenda line, opens its note, creating it the first time at =roam/<subject>/meetings/YYYY/MM/YYYY-MM-DD_<slug>.org=, dated by the event, from =roam/_templates/meeting_template.org=.
 
-- The note stores the event in its =MEETING_EVENT= property and is found by it, so renaming the event does not create a second note. The event heading is never changed, because org-gcal rewrites it on every sync.
+- The note stores the event in its =MEETING_EVENT= property and is found by it in every year and month folder, so renaming the event or moving it to another day does not create a second note, and the note stays where it was created. The event heading is never changed, because org-gcal rewrites it on every sync.
 - Sections: =Pauta= (agenda), =Notas=, =Decisões=, =Ações=. Write each action as an unchecked item (=- [ ]=) under =Ações=.
 - =C-c n a= (~me/meeting-actions-to-inbox~), inside a note, turns every unchecked action into a =TODO= at the end of the =Inbox= of the company's agenda file, with a link back to the note. The item becomes a link to the new heading, so a second run sends only new items. Turn one into a full task with =C-c n t=.
 

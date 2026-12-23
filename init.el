@@ -966,23 +966,18 @@
   (org-roam-capture-templates ;. work-specific entries (employer name/repo) live in me/roam-work-templates, local.el
    (append
     '(("d" "Default" plain "%?"
-       :target (file+head "resources/${slug}.org"
+       :target (file+head "conhecimento/${slug}.org"
                           ":PROPERTIES:\n:ID: %(org-id-new)\n:END:\n#+title: ${title}\n#+filetags: \n#+date: %<%Y-%m-%d>\n")
        :unnarrowed t
        :finalize me/org-roam-capture-finalize) ;. lands in the new note and refreshes dirvish-side; :jump-to-captured alone jumps too late for dirvish-side-follow-mode
-      ("l" "Aprendizado" plain "%?"
-       :target (file+head "resources/learn/${slug}.org"
-                          ":PROPERTIES:\n:ID: %(org-id-new)\n:END:\n#+title: ${title}\n#+filetags: :learning:\n#+date: %<%Y-%m-%d>\n")
-       :unnarrowed t
-       :finalize me/org-roam-capture-finalize)
       ("p" "Pessoal" plain "%?"
-       :target (file+head "resources/home/${slug}.org"
+       :target (file+head "casa/${slug}.org"
                           ":PROPERTIES:\n:ID: %(org-id-new)\n:END:\n#+title: ${title}\n#+filetags: :personal:\n#+date: %<%Y-%m-%d>\n")
        :unnarrowed t
        :finalize me/org-roam-capture-finalize)
       ("r" "Receita" plain
        "* Ingredientes\n%?\n\n* Modo de preparo\n"
-       :target (file+head "resources/home/cooking/${slug}.org"
+       :target (file+head "conhecimento/receitas/${slug}.org"
                           ":PROPERTIES:\n:ID: %(org-id-new)\n:END:\n#+title: ${title}\n#+filetags: :personal:cooking:\n#+date: %<%Y-%m-%d>\n")
        :unnarrowed t
        :finalize me/org-roam-capture-finalize))

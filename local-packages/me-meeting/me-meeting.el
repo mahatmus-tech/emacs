@@ -15,7 +15,8 @@
 ;;
 ;; `me/meeting-open' gives a calendar event (an org-gcal heading, which has
 ;; an entry-id property) a meeting note under
-;; roam/projects/<company>/meetings/, built from one template.  The note
+;; roam/<subject>/meetings/YYYY/MM/, built from one template.  The subject
+;; folder is the TASK_DIR property or work/<company>, as in `me-task'.  The note
 ;; records the event in its MEETING_EVENT property; the event heading is
 ;; left untouched, because org-gcal rewrites it on every sync.
 ;;
@@ -46,14 +47,10 @@
 (defvar me/panel-scope)
 (defvar me/panel-redraw-function)
 
-(defvar me/meeting-template-file "roam/resources/meeting-template.org" ;> the meeting note skeleton, relative to `me/org-directory'
+(defvar me/meeting-template-file "roam/_templates/meeting_template.org" ;> the meeting note skeleton, relative to `me/org-directory'
   "Template of a meeting note, relative to `me/org-directory'.
 Its placeholders are {{ID}}, {{EVENT_ID}}, {{TITLE}}, {{PROFILE}},
 {{DATE}} and {{WHEN}}.")
-
-(defvar me/meeting-directory-format "roam/projects/%s/meetings/" ;> where meeting notes go, relative to `me/org-directory'; %s is the TASK_PROFILE value
-  "Directory of a company's meeting notes, relative to `me/org-directory'.
-The %s is replaced by the company, the value of TASK_PROFILE.")
 
 (defvar me/meeting-actions-heading "Ações" ;> the section of a note whose open checklist items become Inbox TODOs
   "Title of the level-1 heading of a meeting note that lists its actions.")
@@ -73,14 +70,15 @@ The %s is replaced by the company, the value of TASK_PROFILE.")
 ;;; Meeting notes
 
 (defun me/meeting--find (directory event-id)
-  "Return the note in DIRECTORY whose MEETING_EVENT is EVENT-ID, or nil."
+  "Return the note in DIRECTORY whose MEETING_EVENT is EVENT-ID, or nil.
+Subdirectories count."
   (when (file-directory-p directory)
     (seq-find (lambda (file)
                 (with-temp-buffer
                   (insert-file-contents file nil 0 2000)
                   (re-search-forward
                    (concat "^:MEETING_EVENT:[ \t]+" (regexp-quote event-id) "[ \t]*$") nil t)))
-              (directory-files directory t "\\.org\\'"))))
+              (directory-files-recursively directory "\\.org\\'"))))
 
 (defun me/meeting--create (event-id profile)
   "Create the note of the event heading at point and return its path.
@@ -91,8 +89,7 @@ EVENT-ID is the entry-id of the heading and PROFILE its company."
                                           (save-excursion (org-end-of-subtree t) (point)) t)
                        (match-string-no-properties 0))))
          (date (if stamp (substring stamp 1 11) (format-time-string "%Y-%m-%d")))
-         (rel (concat (format me/meeting-directory-format profile)
-                      date "-" (me/task--slug title) ".org"))
+         (rel (me/task-dated-file profile "meetings" date title))
          (file (me/org-file rel)))
     (when (file-exists-p file)
       (user-error "Another meeting note already has this name: %s" rel))
@@ -126,7 +123,7 @@ Work on an event heading and on an event line of an agenda buffer."
                                       (user-error "Not a calendar event: the heading has no entry-id")))
                         (profile (or (org-entry-get nil "TASK_PROFILE" t)
                                      (user-error "No TASK_PROFILE: add \"#+PROPERTY: TASK_PROFILE <company>\" to this file"))))
-                   (or (me/meeting--find (me/org-file (format me/meeting-directory-format profile))
+                   (or (me/meeting--find (me/org-file (file-name-concat (me/task-subject-directory profile) "meetings"))
                                          event-id)
                        (me/meeting--create event-id profile))))))
     (find-file file)))

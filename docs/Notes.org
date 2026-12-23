@@ -19,16 +19,17 @@ The node list shows the title and the tags.
 
 * Capture templates
 
-| Key | Template   | File                                      | Tags               |
-|-----+------------+-------------------------------------------+--------------------|
-| =d= | Default    | =resources/<slug>.org=                    |                    |
-| =l= | Aprendizado | =resources/learn/<slug>.org=             | =:learning:=       |
-| =p= | Pessoal    | =resources/home/<slug>.org=               | =:personal:=       |
-| =r= | Receita    | =resources/home/cooking/<slug>.org= (sections Ingredientes, Modo de preparo) | =:personal:cooking:= |
+Each template writes to a subject folder of =roam/=. The top-level folders are =work=, =carreira=, =conhecimento=, =financas=, =familia=, =casa= and =_templates=; what you learn goes to =conhecimento/=.
+
+| Key | Template | File                                                                        | Tags                 |
+|-----+----------+-----------------------------------------------------------------------------+----------------------|
+| =d= | Default  | =conhecimento/<slug>.org=                                                   |                      |
+| =p= | Pessoal  | =casa/<slug>.org=                                                           | =:personal:=         |
+| =r= | Receita  | =conhecimento/receitas/<slug>.org= (sections Ingredientes, Modo de preparo) | =:personal:cooking:= |
 
 Add your own (work targets, for example) in =local.el= with ~me/roam-work-templates~; it takes the same shape as =org-roam-capture-templates= entries and is spliced in after the generic ones. Use =:finalize me/org-roam-capture-finalize= so the new note opens and the side panel follows it.
 
-Task files and meeting notes are roam notes too, under =roam/projects/<company>/= ([[file:Task-Files-and-Meetings.org][Task Files and Meetings]]).
+Task files and meeting notes are roam notes too, under =roam/<subject>/tasks/= and =roam/<subject>/meetings/= ([[file:Task-Files-and-Meetings.org][Task Files and Meetings]]).
 
 * Notes
 

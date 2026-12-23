@@ -93,7 +93,7 @@ Nothing secret is stored in the repository.
 
 * The Org directory
 
-The configuration expects this layout under ~me/org-directory~. Only =agenda/= has to exist for the agenda to work; the rest is created when you first use the feature.
+The configuration expects this layout under ~me/org-directory~. Only =agenda/= has to exist for the agenda to work; the rest is created when you first use the feature. =C-c n t= and =C-c n m= also need their template in =roam/_templates/=.
 
 #+begin_example
   ~/org/
@@ -107,15 +107,18 @@ The configuration expects this layout under ~me/org-directory~. Only =agenda/= h
   │   ├── dashboard.org          one dynamic block, source of the HTML dashboard
   │   └── dashboard-history.csv  one row per project per day (burn-up sparklines)
   └── roam/
-      ├── resources/             notes: default, learn/, home/, home/cooking/
-      │   ├── task-template.org      template of a task file
-      │   └── meeting-template.org   template of a meeting note
-      └── projects/<company>/
-          ├── tasks/                 task files (C-c n t)
-          └── meetings/              meeting notes (C-c n m)
+      ├── _templates/
+      │   ├── task_template.org      template of a task file
+      │   └── meeting_template.org   template of a meeting note
+      ├── conhecimento/          default notes, receitas/
+      ├── casa/                  personal notes
+      ├── work/<company>/
+      │   ├── tasks/YYYY/MM/         task files (C-c n t)
+      │   └── meetings/YYYY/MM/      meeting notes (C-c n m)
+      └── carreira/  financas/  familia/    other subjects
 #+end_example
 
-=<company>= comes from a =#+PROPERTY: TASK_PROFILE <company>= line at the top of an agenda file ([[file:Task-Files-and-Meetings.org][Task Files and Meetings]]). Every path goes through ~me/org-file~, so moving the root is one line in =local.el=.
+=<company>= comes from a =#+PROPERTY: TASK_PROFILE <company>= line at the top of an agenda file ([[file:Task-Files-and-Meetings.org][Task Files and Meetings]]). A =#+PROPERTY: TASK_DIR <folder>= line replaces =work/<company>=. Every path goes through ~me/org-file~, so moving the root is one line in =local.el=.
 
 * Fonts
 
