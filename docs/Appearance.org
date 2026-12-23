@@ -52,8 +52,8 @@ Both weights match the terminal. Override any of them in =local.el=. Missing fon
 
 * Mode line and tab bar
 
-- =doom-modeline= shows paths relative to the project root; minor modes are hidden. The =appt= countdown appears there ([[file:Calendar.org][Calendar]]).
-- The tab bar lists workspaces ([[file:Workspaces.org][Workspaces]]); the focused tab has a border that follows the theme; at its right end it counts Claude sessions that wait or finished ([[file:Claude-Code.org][Claude Code]]).
+- =doom-modeline= shows paths relative to the project root; minor modes are hidden. The =appt= countdown appears there ([[file:Calendar.org][Calendar]]), as do the name of the current workspace and the count of Claude sessions that wait or finished; a click on the count opens the cockpit ([[file:Claude-Code.org][Claude Code]]). Both need the selected window to be at least 60 columns wide.
+- The tab bar lists workspaces and is hidden until a tab switch or the mouse at the top edge shows it ([[file:Workspaces.org][Workspaces]]); the focused tab has a border that follows the theme, and a tab with a Claude session that needs you carries a mark ([[file:Claude-Code.org][Claude Code]]).
 
 * The config as a panel
 

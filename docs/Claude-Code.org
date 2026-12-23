@@ -28,14 +28,14 @@ Each project gets its own session. =C-c= goes through to Emacs in the Claude buf
 
 * Tab marks: waiting and finished
 
-A Claude session in a tab you are not looking at shows up in the tab bar:
+A Claude session in a tab you are not looking at gets a mark on its tab, seen when the tab bar shows ([[file:Workspaces.org][Workspaces]]):
 
 | Mark | Face    | Means                                          |
 |------+---------+------------------------------------------------|
 | =●=  | warning | The session asks for input or permission       |
 | =✓=  | success | The session finished its turn                  |
 
-The mark goes away when the session's buffer is shown in the selected window, or when you return to Emacs with that window already selected. With no Emacs frame focused, a desktop notification names the project and the event. The right end of the tab bar counts every tab's sessions (=● N= waiting, =✓ N= finished); nothing shows when none needs you, and a click opens the cockpit.
+The mark goes away when the session's buffer is shown in the selected window, or when you return to Emacs with that window already selected. With no Emacs frame focused, a desktop notification names the project and the event. The mode line counts every tab's sessions (=● N= waiting, =✓ N= finished) next to the name of the current workspace, in the selected window when it is at least 60 columns wide; nothing shows when none needs you, and a click opens the cockpit.
 
 ** How it works
 

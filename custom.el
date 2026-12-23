@@ -432,6 +432,114 @@ box\" and the init error kills `emacs --daemon' (2026-12-16)."
       (set-face-attribute 'tab-bar-tab nil
                           :box (list :line-width 2 :color color)))))
 
+(defvar me/tab-bar--hide-at nil ;> time when the tab bar must hide; nil while it is hidden, so also the "is shown" flag
+  "Time, as `me/tab-bar--now' counts it, at which the tab bar hides.
+Nil while the bar is hidden.")
+
+(defvar me/tab-bar--fresh nil ;> non-nil from a reveal made inside a command until that command ends
+  "Non-nil while the command that showed the tab bar is still running.")
+
+(defvar me/tab-bar-quiet nil ;> non-nil while a bulk workspace operation runs
+  "Non-nil when tab switches must not show the tab bar.")
+
+(defvar me/tab-bar--last-pointer nil ;> last (X . Y) read from the mouse
+  "Last pointer position, as `me/tab-bar--pointer' returned it.")
+
+(defvar me/tab-bar--moved-at nil ;> time of the last mouse move; nil when it has not moved since the last conceal
+  "Time of the last pointer move since the bar was last hidden, or nil.")
+
+(defvar me/tab-bar--top-ticks 0 ;> ticks in a row with the pointer at the top edge
+  "Consecutive ticks with the pointer resting at the top of the frame.")
+
+(defun me/tab-bar--now () ;> the clock of the auto-hide, a seam for the tests
+  "Return the current time as a float."
+  (float-time))
+
+(defun me/tab-bar--pointer () ;> (X . Y) of the mouse in the selected graphical frame, else nil
+  "Return the pointer position in the selected frame as (X . Y), in pixels.
+Return nil on a terminal, or when the pointer is reported on another frame,
+a child frame included."
+  (when (display-graphic-p)
+    (pcase (mouse-pixel-position)
+      (`(,frame ,x . ,y)
+       (when (and (eq frame (selected-frame)) (numberp x) (numberp y))
+         (cons x y))))))
+
+(defun me/tab-bar--on-bar-p (pointer) ;> POINTER is within the height of the visible bar
+  "Return non-nil when POINTER, an (X . Y) or nil, is on the tab bar."
+  (and pointer (< (cdr pointer) (tab-bar-height nil t))))
+
+(defun me/tab-bar-reveal (seconds) ;> show the bar and keep it at least SECONDS from now
+  "Show the tab bar, hidden or not, for at least SECONDS more."
+  (unless me/tab-bar--hide-at
+    (setopt tab-bar-show t))
+  (setq me/tab-bar--hide-at (max (or me/tab-bar--hide-at 0)
+                                 (+ (me/tab-bar--now) seconds)))
+  (when this-command ;. nil in a timer: a mouse reveal has no command to outlive
+    (setq me/tab-bar--fresh t))
+  (add-hook 'post-command-hook #'me/tab-bar--post-command))
+
+(defun me/tab-bar-conceal () ;> hide the bar and forget the reveal
+  "Hide the tab bar."
+  (setopt tab-bar-show nil) ;. the setter resizes every frame; `tab-bar-mode' stays on, so C-<tab> keeps working
+  (setq me/tab-bar--hide-at nil
+        me/tab-bar--fresh nil
+        me/tab-bar--moved-at nil ;. a mouse left at the top must move again to bring the bar back
+        me/tab-bar--top-ticks 0
+        me/tab-bar--last-pointer (or (me/tab-bar--pointer) me/tab-bar--last-pointer))
+  (remove-hook 'post-command-hook #'me/tab-bar--post-command))
+
+(defun me/tab-bar-reveal-on-switch (&rest _) ;> on both tab hooks (init.el, tab-bar): a switch by the user shows the bar
+  "Show the tab bar for 1.5 s after a command selects or opens a tab.
+Do nothing under `me/tab-bar-quiet', or outside a command, as in a timer."
+  (unless (or me/tab-bar-quiet (null this-command))
+    (me/tab-bar-reveal 1.5)))
+
+(defun me/tab-bar--post-command () ;> the command after a switch hides the bar
+  "Hide the tab bar once a command other than the one that showed it ends.
+A mouse command with the pointer on the bar leaves it open.  Run from
+`post-command-hook', and not before the command: hiding between the press
+and the release would break a click on a tab."
+  (cond (me/tab-bar--fresh (setq me/tab-bar--fresh nil))
+        ((not (and (mouse-event-p last-command-event)
+                   (me/tab-bar--on-bar-p (me/tab-bar--pointer))))
+         (me/tab-bar-conceal))))
+
+(defun me/tab-bar-tick () ;> 0.2 s timer (init.el, tab-bar): the mouse and the timeout
+  "Show or hide the tab bar from the pointer position and the elapsed time.
+Visible: a pointer on the bar that moved in the last 3 s holds it, and it
+hides once its time is over.  Hidden: a pointer that moved since the last
+hide and rests in the top 4 px for two ticks shows it.  The 3 s limit is
+there because Wayland may keep reporting the last position after the
+pointer has left the frame."
+  (let ((pointer (me/tab-bar--pointer))
+        (now (me/tab-bar--now)))
+    (when pointer
+      (when (and me/tab-bar--last-pointer
+                 (not (equal pointer me/tab-bar--last-pointer)))
+        (setq me/tab-bar--moved-at now))
+      (setq me/tab-bar--last-pointer pointer))
+    (if me/tab-bar--hide-at
+        (progn
+          (when (and me/tab-bar--moved-at
+                     (<= (- now me/tab-bar--moved-at) 3)
+                     (me/tab-bar--on-bar-p pointer))
+            (setq me/tab-bar--hide-at (max me/tab-bar--hide-at (+ now 0.5))))
+          (when (>= now me/tab-bar--hide-at)
+            (me/tab-bar-conceal)))
+      (setq me/tab-bar--top-ticks
+            (if (and pointer me/tab-bar--moved-at (< (cdr pointer) 4) (frame-focus-state))
+                (1+ me/tab-bar--top-ticks)
+              0))
+      (when (>= me/tab-bar--top-ticks 2)
+        (setq me/tab-bar--top-ticks 0)
+        (me/tab-bar-reveal 0.5)))))
+
+(defun me/tab-bar-call-quietly (function &rest args) ;> `:around' advice for bulk tab operations (init.el, tabspaces)
+  "Call FUNCTION with ARGS without showing the tab bar."
+  (let ((me/tab-bar-quiet t))
+    (apply function args)))
+
 (defvar me/workspace-default-repos ;> repos auto-opened by me/setup-workspaces
   (list user-emacs-directory)) ;. this config itself; add your own repos in local.el (gitignored, see local.el.example)
 
@@ -475,7 +583,8 @@ Then open the agenda tab, see `me/open-agenda-workspace', and select it."
   (require 'dirvish-side)
   (require 'forge)
   (require 'magit)
-  (let (skipped)
+  (let ((me/tab-bar-quiet t) ;. building the tabs is not a switch of the user
+        skipped)
     (dolist (repo me/workspace-default-repos)
       (unless (me/open-repo-workspace repo)
         (push repo skipped)))
@@ -792,28 +901,37 @@ arguments that are not needed."
 (add-hook 'window-selection-change-functions #'me/claude-attention-clear) ;> the mark goes when the user selects the Claude window
 (add-hook 'window-buffer-change-functions #'me/claude-attention-clear) ;. or when that window gets the Claude buffer, and a killed buffer's entry goes with the next change
 (add-function :after after-focus-change-function #'me/claude-attention-clear) ;. back to Emacs with the Claude window already selected: no window change happens, only the focus changes
-(defun me/claude-attention-tab-bar-count () ;> `tab-bar-format' entry at the right end: how many Claude sessions wait for you or finished, any tab; a click opens the cockpit
-  "Return the tab bar item that counts the Claude sessions needing the user.
+(defvar me/claude-attention-mode-line-map ;> click on the count in the mode line
+  (let ((map (make-sparse-keymap)))
+    (define-key map [mode-line mouse-1] #'me/spec-cockpit)
+    map)
+  "Keymap of the Claude count in the mode line.")
+
+(defun me/claude-attention-mode-line () ;> `global-mode-string' entry: how many Claude sessions wait for you or finished, any tab; a click opens the cockpit
+  "Return the mode line text that counts the Claude sessions needing the user.
 Waiting sessions are those marked `waiting' in `me/claude-attention-buffers';
 finished ones are those marked `finished'.  With none, return nil and draw nothing.
-Clicking the item opens the OpenSpec cockpit, which lists them first."
+Clicking the text opens the OpenSpec cockpit, which lists them first."
   (let ((waiting (seq-count (lambda (entry) (eq (cdr entry) 'waiting))
                             me/claude-attention-buffers))
         (finished (seq-count (lambda (entry) (eq (cdr entry) 'finished))
                              me/claude-attention-buffers)))
     (when (> (+ waiting finished) 0)
-      `((claude-attention
-         menu-item
-         ,(concat (if (> waiting 0) (propertize (format " ● %d" waiting) 'face 'warning) "")
-                  (if (> finished 0) (propertize (format " ✓ %d" finished) 'face 'success) "")
-                  " ")
-         me/spec-cockpit
-         :help "Claude sessions that need you: open the cockpit")))))
+      (let ((text (concat (if (> waiting 0) (propertize (format " ● %d" waiting) 'face 'warning) "")
+                          (if (> finished 0) (propertize (format " ✓ %d" finished) 'face 'success) "")
+                          " ")))
+        (add-text-properties 0 (length text)
+                             (list 'local-map me/claude-attention-mode-line-map
+                                   'mouse-face 'mode-line-highlight
+                                   'help-echo "Claude sessions that need you: open the cockpit")
+                             text)
+        text))))
+
+(unless global-mode-string (setq global-mode-string '(""))) ;> the empty first element keeps the list a plain mode line construct
+(add-to-list 'global-mode-string '(:eval (me/claude-attention-mode-line)) t) ;. doom-modeline draws it in `misc-info', beside the `appt' countdown
 
 (with-eval-after-load 'tab-bar ;. tab-bar.el defines the defaults of the list below; an add-hook before it loads would replace them
-  (add-hook 'tab-bar-tab-name-format-functions #'me/claude-attention-tab-name -50) ;. depth -50: before the face function, so the mark is drawn in the tab's face
-  (add-to-list 'tab-bar-format #'tab-bar-format-align-right t) ;. the count sits at the right end, away from the tabs
-  (add-to-list 'tab-bar-format #'me/claude-attention-tab-bar-count t))
+  (add-hook 'tab-bar-tab-name-format-functions #'me/claude-attention-tab-name -50)) ;. depth -50: before the face function, so the mark is drawn in the tab's face
 
 (defun me/org-roam-capture-finalize () ;> :finalize for org-roam-capture-templates, see init.el
   "Switch to the captured note and refresh `dirvish-side' to track it.

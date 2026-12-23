@@ -187,7 +187,9 @@
   :hook (after-init . doom-modeline-mode)
   :custom
   (doom-modeline-buffer-file-name-style 'relative-to-project)
-  (doom-modeline-bar-width 0))
+  (doom-modeline-bar-width 0)
+  (doom-modeline-workspace-name t) ;. the tab bar is hidden, so the mode line names the workspace
+  (doom-modeline-window-width-limit 60)) ;. default 85 drops the name and the Claude count in a split beside a side panel
 ;;;; Outline
 (use-package init-panel ;> read this config as a panel — on only in files whose first line says init-panel: t
   :straight (:host github :repo "mahatmus-tech/init-panel") ;. own repository: README and tests live there
@@ -423,6 +425,17 @@
           (derived-mode . eshell-mode)
           (derived-mode . change-log-mode))))
 
+(use-package tab-bar ;> workspace tabs, hidden until a switch or the mouse at the top edge asks for them
+  :straight (:type built-in) ;. don't fetch
+  :hook (after-init . tab-bar-mode) ;. explicit: with `tab-bar-show' nil a new tab no longer turns the mode on
+  :custom
+  (tab-bar-show nil) ;. no line taken; me/tab-bar-reveal flips it
+  :config
+  (add-hook 'tab-bar-tab-post-select-functions #'me/tab-bar-reveal-on-switch) ;. next, previous, switch, close
+  (add-hook 'tab-bar-tab-post-open-functions #'me/tab-bar-reveal-on-switch) ;. a new tab
+  (unless noninteractive ;. no mouse to watch in the batch checks
+    (run-with-timer 0.2 0.2 #'me/tab-bar-tick))) ;. Emacs has no frame-edge event: poll the pointer
+
 (use-package tabspaces ;> buffer isolation per tab
   :hook (after-init . tabspaces-mode)
   :custom
@@ -441,7 +454,8 @@
   (tabspaces-register-buffer-kind 'dirvish-side ;. side panels: stored as a dir, rebuilt per tab after the restore loop
                                   #'me/tabspaces-side-panel-record #'me/tabspaces-side-panel-defer)
   (advice-add 'tabspaces--load-session-file :after #'me/tabspaces-strip-window-states) ;. window-state-put + dirvish side windows = "Attempt to delete main window"
-  (advice-add 'tabspaces-restore-session :after #'me/tabspaces-restore-side-panels))
+  (advice-add 'tabspaces-restore-session :after #'me/tabspaces-restore-side-panels)
+  (advice-add 'tabspaces-restore-session :around #'me/tab-bar-call-quietly)) ;. restoring selects every tab: don't show the bar
 
 (with-eval-after-load 'consult ;> buffer list per tab
   (setq consult-source-buffer (plist-put consult-source-buffer :hidden t))

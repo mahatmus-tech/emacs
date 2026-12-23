@@ -5,6 +5,14 @@ Back to [[file:Home.org][Home]].
 
 Each repository gets its own tab with an isolated buffer list, its own Dirvish side panel and Magit already open. Tabs come from the built-in =tab-bar=; the isolation from =tabspaces=; project detection from =project.el=.
 
+* The tab bar
+
+The tab bar is hidden, so the line goes to the text. =C-<tab>=, =C-S-<tab>= and every other key work as before, and the mode line names the current workspace.
+
+- A tab switch (or a new or closed tab) shows the bar. The next command that is not a switch hides it, or 1.5 s without one.
+- Resting the mouse on the top edge of the focused frame for about 0.2 s shows it. It stays while the mouse is on it, so a tab can be clicked, and hides about 0.5 s after the mouse leaves. A mouse left still for 3 s no longer holds it.
+- =C-c w= and =C-c W= open their tabs without showing it.
+
 * Open workspaces
 
 | Key      | Command                     | Does                                                                                      |
@@ -56,6 +64,7 @@ Dirvish is both the file explorer (=C-c f=) and, through =dirvish-side= (=C-c F=
 
 * How it works
 
+- Auto-hide toggles =tab-bar-show= with =tab-bar-mode= on (=custom.el=, ~me/tab-bar-reveal~ / ~me/tab-bar-conceal~): the two tab hooks reveal on a switch, =post-command-hook= hides, and a 0.2 s timer reads the pointer, because Emacs has no event for the frame edge. =make check-custom= tests the rules.
 - ~me/open-repo-workspace~ (=custom.el=, section Workspace) is the whole setup of one repo: tab, Magit, side panel.
 - Tab names are repo names. The tab bar also marks Claude sessions that wait or finished ([[file:Claude-Code.org][Claude Code]]).
 - Dirvish side panels have four small fixes in =custom.el= (stale index after =find-file=, width draggable, tab restamp after closing an earlier tab, tooltip for cut-off names). Each carries a =[fix]= note.

@@ -122,5 +122,5 @@ All of =C-c n s=, =C-c n S= and =C-c n p= work on the heading and on its agenda 
 * Where it is in the config
 
 - =init.el=: the =me-spec*= blocks in Org → Packages; the Embark actions for IDs.
-- =custom.el=: ~me/claude-attention~ and the tab bar count ([[file:Claude-Code.org][Claude Code]]).
+- =custom.el=: ~me/claude-attention~, the tab marks and the mode line count ([[file:Claude-Code.org][Claude Code]]).
 - Tests: =make check-packages= runs the ERT suites of all four files.

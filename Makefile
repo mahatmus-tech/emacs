@@ -4,13 +4,17 @@ EMACS ?= emacs
 LOADPATH ?= $(foreach d,$(wildcard straight/build/*/),-L $(abspath $(d)))
 PACKAGES := me-panel me-dashboard me-task me-meeting me-spec
 
-.PHONY: check check-parens check-init check-packages
+.PHONY: check check-parens check-custom check-init check-packages
 
-check: check-parens check-init check-packages
+check: check-parens check-custom check-init check-packages
 
 # Read every top-level form: catches unbalanced parentheses early.
 check-parens:
 	$(EMACS) -Q --batch --eval '(dolist (f (list "early-init.el" "custom.el" "init.el")) (with-temp-buffer (insert-file-contents f) (set-syntax-table emacs-lisp-mode-syntax-table) (condition-case e (while (progn (forward-comment (buffer-size)) (not (eobp))) (read (current-buffer))) (error (message "%s: %S" f e) (kill-emacs 1)))))'
+
+# ERT for the functions of custom.el, which loads without any package.
+check-custom:
+	$(EMACS) -Q --batch -l custom.el -l tests/tab-bar-auto-hide-tests.el -f ert-run-tests-batch-and-exit
 
 # Start the whole configuration in batch mode; it must finish without error.
 check-init:
