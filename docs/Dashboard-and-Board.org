@@ -66,7 +66,7 @@ Four read-only buffers present the work: the *dashboard* (projects, milestones, 
 | =h=        | Export the task page of the card and open it in the browser                                 |
 | =e=        | Write the HTML board and open it: a full-width column per keyword in the dashboard colours, the same filters as controls, project, ticket, merge requests and task page on each card |
 
-=C-c n h= (~me/task-html~) on a task heading, an agenda line or inside a task file exports that task file to an HTML page and opens it. The summary table is refreshed in the export only; the task file is not changed. Pages go to =var/board/= (~me/board-directory~), outside the Org tree. Themes: ~me/board-html-theme~ (default ="default"=) for the board and ~me/board-task-html-themes~ (company → theme) for task pages, both in =local.el=.
+=C-c n h= (~me/task-html~) on a task heading, an agenda line or inside a task file exports that task file to an HTML page and opens it. The summary table is refreshed in the export only; the task file is not changed. Pages go to =var/board/= (~me/board-directory~), outside the Org tree; a task page keeps the folders of its task file (=tasks/roam/<subject>/tasks/YYYY/MM/<name>.html=), so two subjects can have files of the same name. Themes: ~me/board-html-theme~ (default ="default"=) for the board and ~me/board-task-html-themes~ (company → theme) for task pages, both in =local.el=.
 
 * Panel keys
 

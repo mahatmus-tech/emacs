@@ -161,13 +161,13 @@ Bind `root'.  The second sprint starts today, so yesterday is the previous one.
   (me-board-tests--with-root
     (let* ((page (me/board-export))
            (html (with-temp-buffer (insert-file-contents page) (buffer-string)))
-           (task (expand-file-name "tasks/t-um.html" me/board-directory)))
+           (task (expand-file-name "tasks/roam/t-um.html" me/board-directory)))
       (should (equal page (expand-file-name "board.html" me/board-directory)))
       (should (equal me-board-tests--opened (list (concat "file://" page))))
       (should (string-match-p "class=\"mb-lane\" data-state=\"NEXT\" style=\"--c:#f0b35a\"><h3>NEXT <span class=\"mb-count\">1</span>" html))
       (should (string-match-p "data-sprint=\"0\" data-tags=\"pay renovacao\" data-date=\"[0-9-]+\"" html))
       (should (string-match-p "<a href=\"https://example.org/7\">ID-7</a>" html))
-      (should (string-match-p "<a href=\"tasks/t-um.html\">Em andamento</a>" html))
+      (should (string-match-p "<a href=\"tasks/roam/t-um.html\">Em andamento</a>" html))
       (should (string-match-p "<a class=\"mb-mr\" href=\"https://example.org/mr/1\">MR</a>" html))
       (should (string-match-p "<span class=\"mb-project\">work</span>" html))
       (should (string-match-p "<span class=\"mb-tag\">renovacao</span>" html))
@@ -180,9 +180,26 @@ Bind `root'.  The second sprint starts today, so yesterday is the previous one.
       (should (file-exists-p task))
       (should (string-match-p "Texto da task" (with-temp-buffer (insert-file-contents task) (buffer-string)))))))
 
+(ert-deftest me-board-same-file-name-in-two-subjects-gives-two-pages ()
+  (me-board-tests--with-root
+    (dolist (subject '("work/acme" "carreira/x"))
+      (let ((file (format "roam/%s/tasks/2026/11/2026-11-24_x.org" subject)))
+        (make-directory (file-name-directory (expand-file-name file root)) t)
+        (write-region (format "Texto de %s.\n" subject) nil (expand-file-name file root) nil 'silent)
+        (write-region (format "** TODO Task de %s\n:PROPERTIES:\n:TASK_FILE: %s\n:END:\n" subject file) nil
+                      (expand-file-name "agenda/work.org" root) t 'silent)))
+    (let ((html (with-temp-buffer (insert-file-contents (me/board-export)) (buffer-string))))
+      (dolist (subject '("work/acme" "carreira/x"))
+        (let ((page (format "tasks/roam/%s/tasks/2026/11/2026-11-24_x.html" subject)))
+          (should (string-search (format "<a href=\"%s\">Task de %s</a>" page subject) html))
+          (should (string-search (format "Texto de %s" subject)
+                                 (with-temp-buffer
+                                   (insert-file-contents (expand-file-name page me/board-directory))
+                                   (buffer-string)))))))))
+
 (ert-deftest me-task-html-works-on-the-heading-and-in-the-task-file ()
   (me-board-tests--with-root
-    (let ((task (expand-file-name "tasks/t-um.html" me/board-directory))
+    (let ((task (expand-file-name "tasks/roam/t-um.html" me/board-directory))
           (source (expand-file-name "roam/t-um.org" root)))
       (find-file (expand-file-name "agenda/work.org" root))
       (org-id-update-id-locations (list buffer-file-name) t)

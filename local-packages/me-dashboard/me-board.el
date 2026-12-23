@@ -51,7 +51,7 @@
 
 (defvar me/board-directory (locate-user-emacs-file "var/board/") ;> where the HTML pages go; outside the Org tree, so nothing generated is versioned
   "Directory of the exported board and task pages.
-The board is board.html; a task page is tasks/<name>.html.")
+The board is board.html; a task page is tasks/<path of the task file>.html.")
 
 (defvar me/board-html-theme "default" ;> the #+HTML_THEME of the board page
   "Name of the HTML export theme of the board page.")
@@ -213,10 +213,15 @@ a card without that day does not pass a period."
 
 ;;; Task pages
 
+(defun me/board--task-page-name (task-file) ;> keeps the folders of TASK-FILE: two subjects can hold files of one name
+  "Return the page of TASK-FILE, relative to `me/board-directory'.
+TASK-FILE is relative to the Org root."
+  (concat "tasks/" (file-name-sans-extension task-file) ".html"))
+
 (defun me/board--task-page (task-file)
   "Return the path of the HTML page of TASK-FILE.
 TASK-FILE is relative to the Org root."
-  (expand-file-name (concat "tasks/" (file-name-base task-file) ".html") me/board-directory))
+  (expand-file-name (me/board--task-page-name task-file) me/board-directory))
 
 (defun me/board--export-task (task-file profile)
   "Export TASK-FILE of the company PROFILE to its HTML page; return the page.
@@ -360,7 +365,9 @@ The title links the task page when the card has a task file."
      "</span><span class=\"mb-project\">" (me/dashboard--esc (plist-get card :project)) "</span></div>"
      "<div class=\"mb-title\">"
      (if task-file
-         (format "<a href=\"tasks/%s.html\">%s</a>" (url-hexify-string (file-name-base task-file)) title)
+         (format "<a href=\"%s\">%s</a>"
+                 (mapconcat #'url-hexify-string (split-string (me/board--task-page-name task-file) "/") "/")
+                 title)
        title)
      "</div><div class=\"mb-meta\">"
      (if day
@@ -415,7 +422,7 @@ The title links the task page when the card has a task file."
 ;;;###autoload
 (defun me/board-export ()
   "Export the board and the page of every task that has a task file.
-Write board.html and tasks/*.html under `me/board-directory', open the
+Write board.html and the pages under tasks/ under `me/board-directory', open the
 board in the browser and return its path."
   (interactive)
   (let ((cards (me/board-cards))
