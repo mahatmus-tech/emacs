@@ -31,7 +31,7 @@ Tasks are ordered by rule, then by date. A project has at most two places. Left 
 
 * Keys
 
-The day panel has the [[file:Dashboard-and-Board.org::*Panel keys][keys of every panel]]. =n= and =p= select the next and the previous item that opens (queue, what needs you, deliveries, timeline, going round at the ends) and =j= one by its title. The drawing outlines the selected item, the echo area shows its whole title and a redraw keeps it. =RET=, =o= and =SPC= open the selected item, or the current one (the event in progress, else the first task of the queue) when none is selected. The panel has no filters; =S= picks the scope. Its own keys:
+The day panel has the [[file:Dashboard-and-Board.org::*Panel keys][keys of every panel]]. =n= and =p= select the next and the previous item that opens (queue, what needs you, deliveries, timeline, going round at the ends) and =j= one by its title. The drawing outlines the selected item, the echo area shows its whole title and a redraw keeps it. =RET=, =o= and =SPC= open the selected item, or the current one (the event in progress, else the first task of the queue) when none is selected. The panel has no filters; =S= picks the scope. With an item selected, the [[file:Keybindings.org::*Task keys in the panels][task keys]] change its Org task. Its own keys:
 
 | Key          | Does                                                        |
 |--------------+-------------------------------------------------------------|

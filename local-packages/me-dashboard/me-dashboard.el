@@ -693,6 +693,17 @@ A finished milestone has no days left or late."
   (when target (puthash key target me/dashboard--targets))
   key)
 
+(defun me/dashboard--task-row (title marker &rest strings)
+  "Return STRINGS joined, marked as the row of the task TITLE at MARKER.
+The task keys read the mark, not the jump table: two tasks of one title
+under a tag share a key there, and a write must not reach the wrong one."
+  (propertize (apply #'concat strings) 'me/dashboard-task (cons title marker)))
+
+(defun me/dashboard--tasks ()
+  "Return the task of the row on this line, for the shared task keys."
+  (when-let* ((task (get-text-property (line-beginning-position) 'me/dashboard-task)))
+    (list task)))
+
 (defconst me/dashboard-bar-column 48 ;> text column where every front/milestone bar starts — :align-to keeps it straight whatever the glyph widths
   "Column of the progress bars in the dashboard buffer.")
 
@@ -764,8 +775,10 @@ It holds LABEL in FACE, a bar for DONE/TOTAL in COLOR, then STATS."
 				    (plist-get project :closed14) (plist-get project :closed-sprint) (plist-get project :wait))))
 			  (if-let* ((next (plist-get project :next)))
 			      (magit-insert-section (next (me/dashboard--target (format "next|%s" label) (plist-get next :marker)) nil)
-						    (insert "    " (propertize "NEXT" 'face 'success) " "
-							    (plist-get next :title) "\n"))
+						    (insert (me/dashboard--task-row
+							     (plist-get next :title) (plist-get next :marker)
+							     "    " (propertize "NEXT" 'face 'success) " "
+							     (plist-get next :title) "\n")))
 			    (when (plist-get project :area)
 			      (insert (propertize "    no NEXT defined\n" 'face 'shadow))))
 			  (pcase-dolist (`(,front ,ms ,self) (car layout))
@@ -782,12 +795,16 @@ It holds LABEL in FACE, a bar for DONE/TOTAL in COLOR, then STATS."
 						      (magit-insert-section (milestone (me/dashboard--target (format "ms|%s|%s|%s" label name (plist-get m :title))
 													     (plist-get m :marker))
 										       nil)
-									    (insert (me/dashboard--milestone-line m 6) "\n"))))))
+									    (insert (me/dashboard--task-row
+										     (plist-get m :title) (plist-get m :marker)
+										     (me/dashboard--milestone-line m 6) "\n")))))))
 			  (dolist (m (cdr layout)) ;. milestones that are themselves a front
 			    (magit-insert-section (milestone (me/dashboard--target (format "ms|%s||%s" label (plist-get m :title))
 										   (plist-get m :marker))
 							     nil)
-						  (insert (me/dashboard--milestone-line m 4) "\n")))
+						  (insert (me/dashboard--task-row
+							   (plist-get m :title) (plist-get m :marker)
+							   (me/dashboard--milestone-line m 4) "\n"))))
 			  (when-let* (((not (plist-get project :mixed))) ;. the history counts every scope of the file
 				      (series (me/dashboard--sparkline-svg (me/dashboard--history label))))
 			    (insert "    " (propertize "burn-up " 'face 'shadow) (me/panel-image series) "\n")))))
@@ -878,19 +895,21 @@ CELLS is the list `me/dashboard--heatmap-svg' returns with SVG."
 			  (dolist (task (cdr group))
 			    (magit-insert-section (task (me/dashboard--target (format "task|%s|%s" (car group) (plist-get task :title))
 									      (plist-get task :marker)) nil)
-						  (insert (format "    %-5s %s " (plist-get task :state) (plist-get task :title))
-							  (propertize (format "(%s)" (plist-get task :project)) 'face 'shadow) "\n")))
+						  (insert (me/dashboard--task-row
+							   (plist-get task :title) (plist-get task :marker)
+							   (format "    %-5s %s " (plist-get task :state) (plist-get task :title))
+							   (propertize (format "(%s)" (plist-get task :project)) 'face 'shadow) "\n"))))
 			  (insert "\n"))))
 
 (defun me/dashboard-refresh (&optional data) ;> rebuild the buffer from the current files; folds and point survive
   "Rebuild the dashboard in the current buffer from DATA or a fresh scan."
   (interactive)
   (let* ((inhibit-read-only t)
-         (ident (and (magit-current-section) (magit-section-ident (magit-current-section))))
          (data (me/dashboard--visible (or data (me/dashboard-data me/panel-scope))))) ;. the daily snapshot was taken before, over every area
-    (clrhash me/dashboard--targets)
-    (erase-buffer)
-    (magit-insert-section (dashboard nil nil)
+    (me/panel-keeping-point
+      (clrhash me/dashboard--targets)
+      (erase-buffer)
+      (magit-insert-section (dashboard nil nil)
 			  (me/dashboard--header data)
 			  (me/dashboard--insert-timeline data)
 			  (me/dashboard--insert-activity data)
@@ -908,16 +927,13 @@ CELLS is the list `me/dashboard--heatmap-svg' returns with SVG."
 						    (mapc #'me/dashboard--insert-project projects)
 						    (insert "\n"))))
 			  (me/dashboard--insert-crosscutting data))
-    (let ((pos (point-min))) ;; font-lock refontifies this buffer from `font-lock-face', so mirror every plain `face'
-      (while (< pos (point-max))
-        (let ((next (next-single-property-change pos 'face nil (point-max)))
-              (face (get-text-property pos 'face)))
-          (when (and face (not (get-text-property pos 'font-lock-face)))
-            (put-text-property pos next 'font-lock-face face))
-          (setq pos next))))
-    (goto-char (point-min))
-    (when-let* ((section (and ident (magit-get-section ident))))
-      (goto-char (oref section start)))))
+      (let ((pos (point-min))) ;; font-lock refontifies this buffer from `font-lock-face', so mirror every plain `face'
+        (while (< pos (point-max))
+          (let ((next (next-single-property-change pos 'face nil (point-max)))
+                (face (get-text-property pos 'face)))
+            (when (and face (not (get-text-property pos 'font-lock-face)))
+              (put-text-property pos next 'font-lock-face face))
+            (setq pos next)))))))
 
 (defun me/dashboard-filter-area () ;> / a: show only some areas (hide Home before sharing the screen), as the checkboxes of the HTML page do
   "Ask for the areas to show, separated by commas; an empty answer shows all.
@@ -971,6 +987,7 @@ the areas to show, \\`/ a' (`me/dashboard-filter-area'), and the export,
               me/panel-filter-menu 'me/dashboard-filters
               me/panel-clear-function #'me/dashboard-clear
               me/panel-verb-menu 'me/dashboard-verbs
+              me/panel-task-function #'me/dashboard--tasks
               me/panel-redraw-function #'me/dashboard-refresh) ;. the bars are scaled for one font and the timeline made for one width
   (me/panel-mode 1))
 

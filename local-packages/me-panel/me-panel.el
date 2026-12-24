@@ -412,6 +412,16 @@ For `enable-theme-functions'."
     (with-current-buffer buffer
       (me/panel--redraw-soon))))
 
+(defun me/panel-redraw-all ()
+  "Draw every open panel of `me/panel-list' again.
+A panel that fails to draw says so and does not stop the next one."
+  (dolist (panel me/panel-list)
+    (when-let* ((buffer (get-buffer (nth 2 panel)))
+                ((buffer-local-value 'me/panel-redraw-function buffer)))
+      (condition-case error
+          (me/panel--redraw buffer)
+        (error (message "%s: %s" (car panel) (error-message-string error)))))))
+
 (defun me/panel-header (&rest parts)
   "Show the strings PARTS, joined, in the header line of the current buffer.
 A nil part is left out and a percent sign shows as itself."
@@ -429,10 +439,7 @@ An empty answer shows every scope."
   (let ((scope (completing-read "Scope (empty = all): " (me/panel-scopes)
                                 nil t nil nil ""))) ;. [fix]: without the "" default Vertico preselects the first scope, and RET on nothing picks it
     (setq me/panel-scope (if (equal scope "") nil scope))
-    (dolist (panel me/panel-list)
-      (when-let* ((buffer (get-buffer (nth 2 panel)))
-                  ((buffer-local-value 'me/panel-redraw-function buffer)))
-        (me/panel--redraw buffer)))))
+    (me/panel-redraw-all)))
 
 ;;; Open
 
@@ -511,6 +518,12 @@ Without one, `me/panel-redraw-function' draws the panel again.")
 
 (defvar-local me/panel-verb-menu nil
   "Transient of what only this panel does, opened by \\`x', or nil.")
+
+(defvar-local me/panel-task-function nil
+  "Function that returns the Org tasks of the item at point, or nil.
+It returns a list of (TITLE . PLACE), where TITLE is the heading as the
+panel drew it and PLACE a marker or a (FILE . POS) of that heading.  The
+keys that change a task act on one of them (`me-panel-task').")
 
 (defvar-local me/panel-decide-functions nil
   "Plist of the commands that decide on an item of the panel, or nil.
@@ -602,16 +615,20 @@ Its keys are :accept, :answer, :mark and :unmark, for \\`y', \\`e',
     (plist-get (if (numberp (car row)) (nth 2 row) (cdr row)) ;. [fix]: the transient of Emacs 29 puts a level before the class
                :description)))
 
+(defun me/panel--key-hint (key)
+  "Return where the command of KEY is in the menus of this panel, or nil."
+  (seq-some (pcase-lambda (`(,prefix . ,menu))
+              (when-let* ((row (me/panel--menu-row menu key)))
+                (format "%s: agora é %s %s, %s" key prefix key row)))
+            `(("x" . ,me/panel-verb-menu) ("/" . ,me/panel-filter-menu))))
+
 (defun me/panel-free-key ()
   "Say where the command of the key typed is now, or that `?' lists the keys.
 The menus of the panel are asked, so no list of moved keys can grow old."
   (interactive)
   (let ((key (key-description (vector last-command-event))))
-    (pcase-dolist (`(,prefix . ,menu) `(("x" . ,me/panel-verb-menu)
-                                        ("/" . ,me/panel-filter-menu)))
-      (when-let* ((row (me/panel--menu-row menu key)))
-        (user-error "%s: agora é %s %s, %s" key prefix key row)))
-    (user-error "%s não tem função aqui; ? mostra as teclas" key)))
+    (user-error "%s" (or (me/panel--key-hint key)
+                         (format "%s não tem função aqui; ? mostra as teclas" key)))))
 
 (defun me/panel--go-command (name)
   "Return the command that shows the panel NAME."
@@ -635,6 +652,19 @@ not defined does nothing."
 
 (defvar me/panel-go-map (me/panel--make-go-map) ;> the keys after v
   "Keymap of the keys after \\`v', made from `me/panel-list'.")
+
+;;; The task keys
+
+;; `me-panel-task' loads Org, so the panels only know where its commands are.
+(autoload 'me/panel-task-state "me-panel-task" nil t)
+(autoload 'me/panel-task-schedule "me-panel-task" nil t)
+(autoload 'me/panel-task-deadline "me-panel-task" nil t)
+(autoload 'me/panel-task-priority "me-panel-task" nil t)
+(autoload 'me/panel-task-note "me-panel-task" nil t)
+(autoload 'me/panel-task-refile "me-panel-task" nil t)
+(autoload 'me/panel-task-clock "me-panel-task" nil t)
+(autoload 'me/panel-capture "me-panel-task" nil t)
+(autoload 'me/panel-undo "me-panel-task" nil t)
 
 ;;; Menu
 
@@ -661,7 +691,20 @@ not defined does nothing."
     ("U" "desmarcar tudo" me/panel-unmark-all)]
    ["Painel"
     ("x" "comandos deste painel" me/panel-verbs)
-    ("g" "reler" me/panel-refresh)]]) ;. no q row: in a menu q closes the menu, as in Magit
+    ("g" "reler" me/panel-refresh)]
+   ["Task"
+    ("t" "estado" me/panel-task-state)
+    ("s" "agendar" me/panel-task-schedule)
+    ("d" "prazo" me/panel-task-deadline)
+    ("," "prioridade" me/panel-task-priority)
+    ("z" "nota" me/panel-task-note)
+    ("w" "mover (refile)" me/panel-task-refile)
+    ("i" "relógio: iniciar ou parar" me/panel-task-clock)
+    ("+" "capturar" me/panel-capture)
+    ("u" "desfazer" me/panel-undo)]] ;. no q row: in a menu q closes the menu, as in Magit
+  (interactive)
+  (transient-setup 'me/panel-menu)
+  (setq prefix-arg current-prefix-arg)) ;. `C-u' typed before ? is for the command picked in it
 
 (let ((after "v v")) ;> one row per panel of `me/panel-list', in its order
   (dolist (panel me/panel-list)
@@ -691,6 +734,15 @@ not defined does nothing."
   "e" #'me/panel-answer
   "m" #'me/panel-mark
   "U" #'me/panel-unmark-all
+  "t" #'me/panel-task-state
+  "s" #'me/panel-task-schedule
+  "d" #'me/panel-task-deadline
+  "," #'me/panel-task-priority
+  "z" #'me/panel-task-note
+  "w" #'me/panel-task-refile
+  "i" #'me/panel-task-clock
+  "+" #'me/panel-capture
+  "u" #'me/panel-undo
   "x" #'me/panel-verbs
   "g" #'me/panel-refresh
   "q" #'quit-window

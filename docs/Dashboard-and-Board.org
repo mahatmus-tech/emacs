@@ -69,6 +69,8 @@ The board has the [[*Panel keys][keys of every panel]]. Its own:
 
 The five panels share these; [[file:Keybindings.org][Keybindings]] has the table.
 
+- The [[file:Keybindings.org::*Task keys in the panels][task keys]] (=t= =s= =d= =,= =z= =w= =i= =+= =u=) change the Org task at point without opening its file.
+
 - A *tab line* at the top has one tab per panel; a click or =v v= (=C-u v v= backwards) goes to the next panel in the same window, and =v= followed by =h=, =d=, =b=, =o= or =y= goes straight to one.
 - *Scope*: =S= picks one company or context for all the panels; an empty answer shows all, and the header line names the scope. A heading's scope is its =TASK_PROFILE=, inherited from the headings above it or from the file's =#+PROPERTY:= line, else =pessoal=. The dashboard's export (=x e=) follows the scope; the burn-up history always records every scope, so a project whose file holds more than one scope has no burn-up under one.
 - The *header line* keeps title, totals and active filters in view while the buffer scrolls.

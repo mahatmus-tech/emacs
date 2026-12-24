@@ -361,11 +361,14 @@ The visit function of the panel shows the buffer `item' with
     ("v v" . me/panel-next) ("/" . me/panel-filter) ("c" . me/panel-clear)
     ("S" . me/panel-scope-set) ("y" . me/panel-accept) ("e" . me/panel-answer)
     ("m" . me/panel-mark) ("U" . me/panel-unmark-all) ("x" . me/panel-verbs)
-    ("g" . me/panel-refresh) ("q" . quit-window))
+    ("g" . me/panel-refresh) ("q" . quit-window)
+    ("t" . me/panel-task-state) ("s" . me/panel-task-schedule) ("d" . me/panel-task-deadline)
+    ("," . me/panel-task-priority) ("z" . me/panel-task-note) ("w" . me/panel-task-refile)
+    ("i" . me/panel-task-clock) ("+" . me/panel-capture) ("u" . me/panel-undo))
   "The shared keys and their commands.")
 
-(defconst me-panel-tests--free '("t" "s" "d" "," "z" "w" "i" "+" "h" "a" "D")
-  "Keys with no function: those kept for the task actions among them.")
+(defconst me-panel-tests--free '("h" "a" "D")
+  "Keys with no function.")
 
 (ert-deftest me-panel-keys-in-every-kind-of-buffer ()
   "The shared keys and the free ones win over the maps a panel inherits."
@@ -506,6 +509,41 @@ The visit function of the panel shows the buffer `item' with
         (should (equal me-panel-tests--number 7))
         (execute-kbd-macro (kbd (concat key " s")))
         (should-not me-panel-tests--number)))))
+
+;;; The task keys
+
+(ert-deftest me-panel-without-a-task-names-the-row-of-the-menu ()
+  (require 'me-panel-task)
+  (with-temp-buffer
+    (setq me/panel-verb-menu 'me-panel-tests-verbs)
+    (pcase-dolist (`(,key ,command ,text)
+                   '((?d me/panel-task-deadline "Não há task do Org aqui; d: agora é x d, diff")
+                     (?t me/panel-task-state "Não há task do Org aqui")))
+      (let ((last-command-event key))
+        (should (equal (me-panel-tests--says command) text))))))
+
+(ert-deftest me-panel-loads-without-org ()
+  "A panel opens without paying for Org."
+  (with-temp-buffer
+    (should (zerop (apply #'call-process (expand-file-name invocation-name invocation-directory)
+                          nil t nil
+                          (append '("-Q" "--batch")
+                                  (mapcan (lambda (dir) (list "-L" dir)) (copy-sequence load-path))
+                                  '("-l" "me-panel" "--eval" "(princ (featurep 'org))")))))
+    (should (string-suffix-p "nil" (buffer-string)))))
+
+(ert-deftest me-panel-universal-argument-reaches-a-task-key-through-the-menu ()
+  (require 'me-panel-task)
+  (dolist (keys '("C-u s" "C-u ? s" "? C-u s"))
+    (let (got)
+      (cl-letf (((symbol-function 'me/panel-task-schedule)
+                 (lambda (arg) (interactive "P") (setq got arg))))
+        (save-window-excursion
+          (with-temp-buffer
+            (switch-to-buffer (current-buffer))
+            (me/panel-mode 1)
+            (execute-kbd-macro (kbd keys))
+            (should (equal (list keys got) (list keys '(4))))))))))
 
 (provide 'me-panel-tests)
 ;;; me-panel-tests.el ends here

@@ -236,8 +236,8 @@ Bind `root'.  The second sprint starts today, so yesterday is the previous one.
                      ("c" . me/panel-clear) ("[" . me/board-sprint-previous)
                      ("]" . me/board-sprint-next) ("h" . me/panel-free-key)
                      ("e" . me/panel-answer) ("k" . me/panel-free-key)
-                     ("t" . me/panel-free-key) ("s" . me/panel-free-key)
-                     ("d" . me/panel-free-key) ("D" . me/panel-free-key))) ;. D is now v d
+                     ("t" . me/panel-task-state) ("s" . me/panel-task-schedule)
+                     ("d" . me/panel-task-deadline) ("D" . me/panel-free-key))) ;. D is now v d
       (should (equal (list key (key-binding (kbd key))) (list key command))))
     (should (eq me/panel-filter-menu 'me/board-filters))
     (should (eq me/panel-verb-menu 'me/board-verbs))
@@ -332,6 +332,69 @@ Bind `root'.  The second sprint starts today, so yesterday is the previous one.
       (setq org-agenda-files (append org-agenda-files (list inbox)))
       (let ((text (funcall header)))
         (should (string-search "4 tasks · abertas 2 · fechadas 1 · canceladas 1 · 2 no Inbox   " text))))))
+
+;;; The task keys
+
+(defmacro me-board-tests--with-board (&rest body)
+  "Run BODY in the `*Board*' buffer of `me-board-tests--with-root'."
+  (declare (indent 0))
+  `(me-board-tests--with-root
+     (let ((me/panel-scope nil))
+       (unwind-protect
+           (with-current-buffer (get-buffer-create "*Board*")
+             (me/board-mode)
+             (me/board-refresh)
+             (let ((priority (symbol-function 'org-priority))
+                   (todo (symbol-function 'org-todo)))
+               (cl-letf (((symbol-function 'org-priority) ;. the answer of the menu
+                          (lambda (&rest _) (interactive) (funcall priority ?A)))
+                         ((symbol-function 'org-todo)
+                          (lambda (&rest _) (interactive) (funcall todo "DONE"))))
+                 (let ((inhibit-message t))
+                   ,@body))))
+         (kill-buffer "*Board*")))))
+
+(defun me-board-tests--goto (title)
+  "Put point on the card of TITLE."
+  (goto-char (point-min))
+  (search-forward title)
+  (beginning-of-line))
+
+(defun me-board-tests--disk (name)
+  "Return the text of the file NAME under `me/org-file'."
+  (with-temp-buffer (insert-file-contents (me/org-file name)) (buffer-string)))
+
+(ert-deftest me-board-task-key-writes-the-heading-not-the-task-file ()
+  (me-board-tests--with-board
+    (let ((task-file (me-board-tests--disk "roam/t-um.org")))
+      (me-board-tests--goto "Em andamento")
+      (should (equal (mapcar #'car (funcall me/panel-task-function)) '("Em andamento")))
+      (me/panel-task-priority)
+      (should (string-search "** NEXT [#A] Em andamento" (me-board-tests--disk "agenda/work.org")))
+      (should (equal (me-board-tests--disk "roam/t-um.org") task-file)))))
+
+(ert-deftest me-board-task-that-moved-takes-a-second-press ()
+  (me-board-tests--with-board
+    (let ((file (me/org-file "agenda/work.org")))
+      (me-board-tests--goto "Sem data")
+      (write-region (string-replace "* Inbox\n" "* Inbox\n** TODO Chegou antes\n"
+                                    (me-board-tests--disk "agenda/work.org"))
+                    nil file nil 'silent)
+      (set-file-times file (time-add nil 5))
+      (let ((error (should-error (me/panel-task-priority) :type 'user-error)))
+        (should (string-search "mudou de lugar" (cadr error))))
+      (should-not (string-search "[#A]" (me-board-tests--disk "agenda/work.org")))
+      (me-board-tests--goto "Sem data")
+      (me/panel-task-priority)
+      (should (string-search "** TODO [#A] Sem data" (me-board-tests--disk "agenda/work.org"))))))
+
+(ert-deftest me-board-point-stays-when-the-card-leaves-its-lane ()
+  (me-board-tests--with-board
+    (me-board-tests--goto "Sem data")
+    (let ((line (line-number-at-pos)))
+      (me/panel-task-state)
+      (should (= (line-number-at-pos) line))
+      (should (string-search "** DONE Sem data" (me-board-tests--disk "agenda/work.org"))))))
 
 (provide 'me-board-tests)
 ;;; me-board-tests.el ends here

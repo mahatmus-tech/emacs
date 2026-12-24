@@ -57,6 +57,7 @@ The cockpit has the [[file:Dashboard-and-Board.org::*Panel keys][keys of every p
 
 - =RET= shows the entry rendered (question or task like =C-c s=; feature, goal item or deferred line: its =goal.md=; change: its =tasks.md=); on an agent it goes to the session, on an autopilot line or finding to the report, on a decision to the =design.md=. =o= does the same in another window and =SPC= without leaving the cockpit.
 - =g= reads the store and the merge requests again.
+- On an =org= row or a delivery, the [[file:Keybindings.org::*Task keys in the panels][task keys]] change the Org task: =d= sets the deadline, so the delivery enters the sprint window.
 - =y= on a question marked =review= accepts the supervisor's decision: the =- Answer:= line becomes =accepted by the user (YYYY-MM-DD)=.
 - =e= on a question or task opens =decisions.md= after =- Answer:= to write your answer (a task: its line in =tasks.md=); saving redraws.
 - =m= marks a change for the archive and =U= unmarks all.
@@ -73,7 +74,6 @@ Commands (=x=):
 | Key    | On                    | Does                                                                                                       |
 |--------+-----------------------+------------------------------------------------------------------------------------------------------------|
 | =x t=  | change or delivery    | Create its Org task (an =INBOX= heading with =CREATED= and =OPENSPEC=, appended to ~me/spec-org-task-file~); if one exists, go there |
-| =x D=  | delivery or Org task  | Set the task's deadline, so the delivery enters the sprint window                                          |
 | =x f=  | deferred line         | Type =/opsx-supervisor <feature>: redija o texto de /openspec-propose para o DFn (<title>)= into a session |
 | =x r=  | feature               | Type =/opsx-supervisor <feature>= into a session (pick one opened in the feature's worktree)               |
 | =x k=  | feature               | Stop its running supervisor unit (asks first)                                                              |

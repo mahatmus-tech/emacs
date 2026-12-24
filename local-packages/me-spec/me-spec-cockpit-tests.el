@@ -248,33 +248,93 @@ fb has the state phase=stop with reason cap.  Each change has one open task."
                 (should (looking-at "pending$")))
             (kill-buffer)))))))
 
+;;; The task keys
+
+(defmacro me-spec-cockpit-tests--with-delivery (var titles &rest body)
+  "Run BODY in a cockpit whose delivery of ca has one task per title of TITLES.
+Bind VAR to the Org file of the tasks and `store' to the store.  Point is
+on the delivery."
+  (declare (indent 2))
+  `(me-spec-cockpit-tests--with-store store
+     (let* ((,var (me-spec-cockpit-tests--write
+                   store "inbox.org" (mapconcat (lambda (title) (format "* TODO %s\n" title)) ,titles "")))
+            (buffer (find-file-noselect ,var)))
+       (unwind-protect
+           (let ((tasks (with-current-buffer buffer
+                          (mapcar (lambda (title)
+                                    (goto-char (point-min))
+                                    (re-search-forward title)
+                                    (forward-line 0)
+                                    (list :title (concat "TODO " title) :marker (point-marker)))
+                                  ,titles))))
+             (cl-letf (((symbol-function 'me/spec-agents) (lambda () nil))
+                       ((symbol-function 'me/spec-org-linked) (lambda () nil))
+                       ((symbol-function 'me/spec-org-deliveries)
+                        (lambda () (list (list :change "ca" :progress '(0 . 1) :tasks tasks))))
+                       ((symbol-function 'org-deadline)
+                        (lambda (&rest _) (interactive) (org-add-planning-info 'deadline "2026-12-20"))))
+               (with-temp-buffer
+                 (me/spec-cockpit-mode)
+                 (setq me/spec-cockpit--scope (list :matched nil))
+                 (let ((inhibit-read-only t))
+                   (me/spec-cockpit--insert store (list :matched nil) nil))
+                 (goto-char (point-min))
+                 (re-search-forward "^Deliveries")
+                 (forward-line 1)
+                 (let ((inhibit-message t))
+                   ,@body))))
+         (with-current-buffer buffer (set-buffer-modified-p nil))
+         (kill-buffer buffer)))))
+
+(defun me-spec-cockpit-tests--disk (file)
+  "Return the text of FILE on disk."
+  (with-temp-buffer (insert-file-contents file) (buffer-string)))
+
 (ert-deftest me-spec-cockpit-deadline ()
-  "D on a delivery with one task sets that task's deadline."
+  "d on a delivery with one task sets that task's deadline."
+  (me-spec-cockpit-tests--with-delivery org '("One")
+    (cl-letf (((symbol-function 'completing-read)
+               (lambda (&rest _) (error "One task must not ask"))))
+      (me/panel-task-deadline))
+    (should (string-match-p "DEADLINE: <2026-12-20" (me-spec-cockpit-tests--disk org)))))
+
+(ert-deftest me-spec-cockpit-delivery-with-two-tasks-asks-which ()
+  (me-spec-cockpit-tests--with-delivery org '("One" "Two")
+    (let (offered)
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (_ choices &rest _) (setq offered (mapcar #'car choices)) (cadr offered))))
+        (me/panel-task-deadline))
+      (should (equal offered '("TODO One" "TODO Two")))
+      (should (string-match-p "\\`\\* TODO One\n\\* TODO Two\nDEADLINE: <2026-12-20"
+                              (me-spec-cockpit-tests--disk org))))))
+
+(ert-deftest me-spec-cockpit-org-task-row-has-the-task-keys ()
+  (me-spec-cockpit-tests--with-delivery org '("One" "Two")
+    (re-search-forward "Two")
+    (should (equal (mapcar #'car (funcall me/panel-task-function)) '("TODO Two")))
+    (me/panel-task-deadline)
+    (should (string-match-p "\\* TODO Two\nDEADLINE: " (me-spec-cockpit-tests--disk org)))))
+
+(ert-deftest me-spec-cockpit-task-keys-leave-the-store-alone ()
+  "A line of tasks.md is not an Org task."
   (me-spec-cockpit-tests--with-store store
-    (let* ((org (me-spec-cockpit-tests--write store "inbox.org" "* TODO One\n"))
-           (buffer (find-file-noselect org)))
-      (unwind-protect
-          (let ((marker (with-current-buffer buffer (point-min-marker))))
-            (cl-letf (((symbol-function 'me/spec-agents) (lambda () nil))
-                      ((symbol-function 'me/spec-org-linked) (lambda () nil))
-                      ((symbol-function 'me/spec-org-deliveries)
-                       (lambda () (list (list :change "ca" :progress '(0 . 1)
-                                              :tasks (list (list :title "TODO One" :marker marker))))))
-                      ((symbol-function 'org-deadline)
-                       (lambda (&rest _) (interactive) (org-add-planning-info 'deadline "2026-12-20"))))
-              (with-temp-buffer
-                (me/spec-cockpit-mode)
-                (setq me/spec-cockpit--scope (list :matched nil))
-                (let ((inhibit-read-only t))
-                  (me/spec-cockpit--insert store (list :matched nil) nil))
-                (goto-char (point-min))
-                (re-search-forward "^Deliveries")
-                (forward-line 1)
-                (me/spec-cockpit-deadline)
-                (should (string-match-p "DEADLINE: <2026-12-20"
-                                        (with-current-buffer buffer (buffer-string)))))))
-        (with-current-buffer buffer (set-buffer-modified-p nil))
-        (kill-buffer buffer)))))
+    (me-spec-cockpit-tests--populate store)
+    (let ((file (expand-file-name "changes/ca/tasks.md" store)))
+      (cl-letf (((symbol-function 'me/spec-agents) #'ignore)
+                ((symbol-function 'me/spec-runs) #'ignore)
+                ((symbol-function 'me/spec-org-deliveries) #'ignore)
+                ((symbol-function 'me/spec-org-linked) #'ignore))
+        (with-temp-buffer
+          (me-spec-cockpit-tests--insert store)
+          (let ((before (me-spec-cockpit-tests--disk file))
+                (last-command-event ?t))
+            (goto-char (point-min))
+            (while (not (eq (oref (magit-current-section) type) 'task))
+              (should-not (eobp))
+              (forward-line 1))
+            (should (string-search "Não há task do Org aqui; t: agora é x t"
+                                   (cadr (should-error (me/panel-task-state) :type 'user-error))))
+            (should (equal (me-spec-cockpit-tests--disk file) before))))))))
 
 (ert-deftest me-spec-cockpit-delivery-long-title ()
   "A long task title with a date stops before the date column."
@@ -789,13 +849,14 @@ fb has the state phase=stop with reason cap.  Each change has one open task."
                    ("r" . me/spec-cockpit-supervise) ("k" . me/spec-cockpit-stop-supervisor)
                    ("h" . me/spec-cockpit-handback) ("f" . me/spec-cockpit-propose-deferred)
                    ("o" . me/spec-cockpit-open-mr) ("P" . me/spec-cockpit-push)
-                   ("D" . me/spec-cockpit-deadline) ("N" . me/spec-cockpit-notion)
+                   ("N" . me/spec-cockpit-notion)
                    ("R" . me/spec-cockpit-resume) ("l" . me/spec-cockpit-last-reply)))
     (let ((row (transient-get-suffix 'me/spec-cockpit-verbs key)))
       (should (eq (plist-get (if (numberp (car row)) (nth 2 row) (cdr row)) :command)
                   command))))
   (dolist (key '("F" "s"))
     (should (transient-get-suffix 'me/spec-cockpit-filters key)))
+  (should-not (ignore-errors (transient-get-suffix 'me/spec-cockpit-verbs "D"))) ;. d is its key now
   (with-temp-buffer
     (me/spec-cockpit-mode)
     (pcase-dolist (`(,key . ,command)
@@ -804,8 +865,8 @@ fb has the state phase=stop with reason cap.  Each change has one open task."
                      ("?" . me/panel-menu) ("/" . me/panel-filter) ("c" . me/panel-clear)
                      ("x" . me/panel-verbs) ("y" . me/panel-accept) ("e" . me/panel-answer)
                      ("m" . me/panel-mark) ("U" . me/panel-unmark-all)
-                     ("d" . me/panel-free-key) ("s" . me/panel-free-key)
-                     ("t" . me/panel-free-key) ("w" . me/panel-free-key)
+                     ("d" . me/panel-task-deadline) ("s" . me/panel-task-schedule)
+                     ("t" . me/panel-task-state) ("w" . me/panel-task-refile)
                      ("h" . me/panel-free-key) ("p" . me/panel-previous-item)))
       (should (equal (list key (key-binding (kbd key))) (list key command))))
     (should (equal me/panel-decide-functions

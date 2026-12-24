@@ -237,9 +237,31 @@ One key has one meaning in the five panels.
 | =1= … =4=            | Show that many levels (day panel: =1= … =5= open a queue task)    |
 | =C-x C-+= =C-x C--= =C-wheel= | Zoom one panel; its columns and charts scale with it     |
 
-A panel without filters or commands of its own says so. =t= =s= =d= =,= =z= =w= =i= =+= are reserved for actions on tasks and do nothing yet. A former key of a command says where the command is now (=d: agora é x d, diff da worktree=). =SPC= no longer scrolls a panel; =C-v= does.
+A panel without filters or commands of its own says so. A former key of a command says where the command is now (=d: agora é x d, diff da worktree=). =SPC= no longer scrolls a panel; =C-v= does.
 
 =RET= replaces the panel with the item, and an Org buffer does not close with =q=: come back with =C-c h=, =C-c D=, =C-c n b=, =C-c O= or =C-c n d=, or open with =o= or =SPC= to keep the panel in sight.
+
+*** Task keys in the panels
+
+These change the Org task at point without opening its file, the same in every panel. =?= lists them under =Task=.
+
+| Key   | Does                                                             |
+|-------+------------------------------------------------------------------|
+| =t=   | Change the state                                                 |
+| =s=   | Schedule (=C-u s= removes the date)                              |
+| =d=   | Set the deadline (=C-u d= removes it)                            |
+| =,=   | Change the priority                                              |
+| =z=   | Add a note                                                       |
+| =w=   | Refile to one of the refile targets                              |
+| =i=   | Start the clock on the task, or stop it when it runs there       |
+| =+=   | Capture (=org-capture=), from anywhere in a panel                |
+| =u=   | Undo the last action                                             |
+
+- *Which task*: a card of the board; a milestone, next action or task of a tag in the dashboard; the selected item of the day panel (=n=, =p= or =j= first); an =org= row or a delivery of the cockpit (with more than one task it asks); a row of the daily.
+- *The same questions as Org*: states, log, repeaters and refile targets follow your Org settings. A note Org asks for is typed in one line in the minibuffer, not in a window; an empty line keeps only the log line, and =C-g= there gives up the whole action.
+- *Saving*: the files changed are saved and every open panel is drawn again. A file that already had unsaved edits of yours is changed but *not saved*, and the message says so.
+- *Refused, with nothing written*: a calendar event (change it in the calendar), an archived task, a heading that is no longer where the panel read it (the panels are drawn again: repeat the key), a file with unsaved edits that also changed on disk.
+- *Limits of =u=*: one level, the last action only. It refuses when the file or its buffer changed after the action, or the buffer was killed. A clock that =DONE= or =CANCELED= stopped runs again from its former start. =i= and =+= are not undone, and when =i= wrote the file of the last action =u= refuses.
 
 Per-panel keys: [[file:Day-Panel.org][Day Panel]], [[file:Dashboard-and-Board.org][Dashboard and Board]], [[file:OpenSpec.org][OpenSpec]] and [[file:Task-Files-and-Meetings.org][Task Files and Meetings]].
 

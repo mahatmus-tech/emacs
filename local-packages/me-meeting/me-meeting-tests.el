@@ -325,5 +325,62 @@ the root, the template is in place and the TODO keywords are the real ones."
     (setq org-agenda-files nil)
     (should (= 0 (me/daily-inbox-count nil)))))
 
+;;; The task keys
+
+(defmacro me-meeting-tests--scheduling (&rest body)
+  "Run BODY with `org-schedule' answering its own date."
+  (declare (indent 0))
+  `(let ((schedule (symbol-function 'org-schedule)))
+     (cl-letf (((symbol-function 'org-schedule)
+                (lambda (&rest _) (interactive) (funcall schedule nil "2026-12-30"))))
+       (let ((inhibit-message t))
+         ,@body))))
+
+(defun me-meeting-tests--on (text)
+  "Put point on the row of the daily that has TEXT."
+  (goto-char (point-min))
+  (search-forward text)
+  (beginning-of-line))
+
+(defun me-meeting-tests--disk (name)
+  "Return the text of the agenda file NAME."
+  (with-temp-buffer
+    (insert-file-contents (me/org-file (concat "agenda/" name)))
+    (buffer-string)))
+
+(ert-deftest me-daily-task-keys-act-on-the-heading-of-the-row ()
+  (me-meeting-tests--with-daily
+    (me/daily)
+    (with-current-buffer "*Daily*"
+      (let ((archive (me-meeting-tests--disk "work.org_archive"))
+            (calendar (me-meeting-tests--disk "gcal.org")))
+        (me-meeting-tests--scheduling
+          (me-meeting-tests--on "Arquivada hoje")
+          (should (string-search "arquivada"
+                                 (cadr (should-error (me/panel-task-schedule) :type 'user-error))))
+          (me-meeting-tests--on "Planning")
+          (should (string-search "calendário"
+                                 (cadr (should-error (me/panel-task-schedule) :type 'user-error))))
+          (me-meeting-tests--on "Bloqueada")
+          (me/panel-task-schedule))
+        (should (string-match-p "\\*\\* WAIT Bloqueada\nSCHEDULED: <2026-12-30"
+                                (me-meeting-tests--disk "work.org")))
+        (should (equal (me-meeting-tests--disk "work.org_archive") archive))
+        (should (equal (me-meeting-tests--disk "gcal.org") calendar))))))
+
+(ert-deftest me-daily-row-with-the-team-id-finds-its-heading ()
+  (let ((me/panel-scope nil))
+    (me-meeting-tests--with-root
+        '(("work.org" . "#+PROPERTY: TASK_PROFILE acme\n\n* NEXT Com ID\n:PROPERTIES:\n:TASK_REF: ID-7\n:END:\n"))
+      (unwind-protect
+          (save-window-excursion
+            (me/daily)
+            (with-current-buffer "*Daily*"
+              (me-meeting-tests--on "ID-7 Com ID")
+              (me-meeting-tests--scheduling (me/panel-task-schedule))
+              (should (string-search "SCHEDULED: <2026-12-30"
+                                     (me-meeting-tests--disk "work.org")))))
+        (when (get-buffer "*Daily*") (kill-buffer "*Daily*"))))))
+
 (provide 'me-meeting-tests)
 ;;; me-meeting-tests.el ends here

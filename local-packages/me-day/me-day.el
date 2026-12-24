@@ -735,6 +735,13 @@ A command is called instead, to show what it shows."
                     (car me/day--selected)
                   (plist-get (cdr (me/day--current me/day--data)) :target))))
 
+(defun me/day--tasks ()
+  "Return the task of the selected item, for the shared task keys.
+The drawing has no point to speak for it, so one must be selected."
+  (let ((item (or me/day--selected (user-error "Selecione uma task com n, p ou j"))))
+    (when (markerp (car item))
+      (list (cons (cdr item) (car item))))))
+
 (defun me/day-open-queue ()
   "Open the task of the queue whose number is the key typed."
   (interactive)
@@ -801,6 +808,7 @@ The keys are those of every panel (`me/panel-mode'): \\`n', \\`p' and
               left-margin-width 0
               right-margin-width 0
               me/panel-redraw-function #'me/day-refresh
+              me/panel-task-function #'me/day--tasks
               me/panel-visit-function #'me/day--visit
               me/panel-move-function #'me/day--move
               me/panel-jump-function #'me/day-jump

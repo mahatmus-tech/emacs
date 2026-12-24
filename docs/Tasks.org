@@ -73,6 +73,8 @@ Agenda files are every =.org= under =<root>/agenda/=, =gcal-*.org= included. The
 
 * Daily routine
 
+From a work panel, the [[file:Keybindings.org::*Task keys in the panels][task keys]] change a task and =+= captures without leaving it.
+
 1. Capture everything with =C-c c i=.
 2. Process the inbox (=C-c a I=): turn =INBOX= into =TODO=, add a priority and a date, refile with =C-c C-w= to the right category, or refile to =someday.org= when it is not actionable.
 3. Plan the day with =C-c a d=. Mark the one thing to do next as =NEXT=.

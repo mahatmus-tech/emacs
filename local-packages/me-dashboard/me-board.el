@@ -683,6 +683,12 @@ answer leaves that side open."
   (or (get-text-property (line-beginning-position) 'me-board-card)
       (user-error "No task on this line")))
 
+(defun me/board--tasks ()
+  "Return the task of the card on this line, for the shared task keys.
+The place is the agenda heading, never the task file."
+  (when-let* ((card (get-text-property (line-beginning-position) 'me-board-card)))
+    (list (cons (me/board--title card) (cons (plist-get card :file) (plist-get card :pos))))))
+
 (defun me/board-visit ()
   "Show the task file of the card at point, or its heading when it has none."
   (interactive)
@@ -740,6 +746,7 @@ The totals and the active filters stay in the header line."
               me/panel-filter-menu 'me/board-filters
               me/panel-clear-function #'me/board-filter-clear
               me/panel-verb-menu 'me/board-verbs
+              me/panel-task-function #'me/board--tasks
               me/panel-redraw-function #'me/board-refresh) ;. the columns are placed for one width and one font
   (me/panel-mode 1))
 

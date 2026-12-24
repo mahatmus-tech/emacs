@@ -595,6 +595,24 @@ TITLE gets its icon of `me/spec-cockpit-icons' where one can be drawn."
               " " (match-string 2 title))
     title))
 
+(defun me/spec-cockpit--mark-task (start title marker)
+  "Note on the row from START that it is the Org task TITLE at MARKER.
+The task keys read it: the title as drawn here tells a heading that moved."
+  (when (markerp marker)
+    (put-text-property start (point) 'me/spec-cockpit-task (cons title marker))))
+
+(defun me/spec-cockpit--tasks-at-point ()
+  "Return the Org tasks at point, for the shared task keys.
+That is the one of an Org task row, or all those of a delivery."
+  (when-let* ((section (magit-current-section)))
+    (delq nil
+          (mapcar (lambda (row)
+                    (and (eq (oref row type) 'orgtask)
+                         (get-text-property (oref row start) 'me/spec-cockpit-task)))
+                  (if (eq (oref section type) 'delivery)
+                      (oref section children)
+                    (list section))))))
+
 (defun me/spec-cockpit--days (time)
   "Return \"MM-DD · Nd left\" or \"MM-DD · Nd late\" for TIME, and its face."
   (let ((days (- (time-to-days time) (time-to-days nil))))
@@ -909,8 +927,10 @@ the focus view only the tasks that wait for the user are listed."
                     "\n"))))
       (dolist (task org-tasks)
         (magit-insert-section (orgtask (cdr task))
-          (insert "      " (me/spec-cockpit--face "org  " 'shadow) " "
-                  (me/spec-cockpit--org-title (car task)) "\n"))))))
+          (let ((start (point)))
+            (insert "      " (me/spec-cockpit--face "org  " 'shadow) " "
+                    (me/spec-cockpit--org-title (car task)) "\n")
+            (me/spec-cockpit--mark-task start (car task) (cdr task))))))))
 
 (defun me/spec-cockpit--insert-delivery (delivery &optional target)
   "Insert the section of DELIVERY, a plist from `me/spec-org-deliveries'.
@@ -935,16 +955,18 @@ linked Org tasks with their dates."
       (me/spec-cockpit--insert-mr target)
       (dolist (task (plist-get delivery :tasks))
         (magit-insert-section (orgtask (plist-get task :marker))
-          (insert "      "
-                  (let ((title (me/spec-cockpit--org-title (plist-get task :title))))
-                    (if (plist-get task :due) ; the title stops short of the date column
-                        (me/panel-fit title (- (me/spec-cockpit--bar-column) 8))
-                      title))
-                  (if-let* ((d (plist-get task :due)))
-                      (concat (me/panel-align (me/spec-cockpit--bar-column))
-                              (me/spec-cockpit--face (format-time-string "%m-%d" d) 'shadow))
-                    "")
-                  "\n"))))))
+          (let ((start (point)))
+            (insert "      "
+                    (let ((title (me/spec-cockpit--org-title (plist-get task :title))))
+                      (if (plist-get task :due) ; the title stops short of the date column
+                          (me/panel-fit title (- (me/spec-cockpit--bar-column) 8))
+                        title))
+                    (if-let* ((d (plist-get task :due)))
+                        (concat (me/panel-align (me/spec-cockpit--bar-column))
+                                (me/spec-cockpit--face (format-time-string "%m-%d" d) 'shadow))
+                      "")
+                    "\n")
+            (me/spec-cockpit--mark-task start (plist-get task :title) (plist-get task :marker))))))))
 
 (defun me/spec-cockpit--insert-agent (agent)
   "Insert the row of AGENT, a plist from `me/spec-agents'."
@@ -1484,30 +1506,6 @@ Saving the file redraws the cockpit.  Elsewhere signal a `user-error'."
       (user-error "Not on a question or a task"))
     (me/spec--visit-item (oref section value))))
 
-(defun me/spec-cockpit-deadline ()
-  "Set the deadline of the Org task at point, or of one task of the delivery.
-On a delivery with several open tasks, ask which one.  Then redraw, so the
-delivery shows its new date and enters the sprint window."
-  (interactive)
-  (let* ((section (magit-current-section))
-         (marker
-          (pcase (and section (oref section type))
-            ('orgtask (oref section value))
-            ('delivery
-             (let ((tasks (mapcar (lambda (child)
-                                    (cons (org-with-point-at (oref child value)
-                                            (org-get-heading t t t t))
-                                          (oref child value)))
-                                  (oref section children))))
-               (if (cdr tasks)
-                   (cdr (assoc (completing-read "Deadline of task: " tasks nil t) tasks))
-                 (cdar tasks))))
-            (_ (user-error "Not on a delivery or an Org task")))))
-    (org-with-point-at marker
-      (call-interactively #'org-deadline))
-    (when (derived-mode-p 'me/spec-cockpit-mode)
-      (me/spec-cockpit-refresh))))
-
 (defun me/spec-cockpit--notion-text (title file line change)
   "Return the org-task request for the task TITLE at FILE:LINE of CHANGE.
 CHANGE may be nil."
@@ -1939,8 +1937,6 @@ existing worktree there is reused."
     ("o" "abrir no navegador" me/spec-cockpit-open-mr :inapt-if-not me/spec-cockpit--target-p)
     ("P" "push" me/spec-cockpit-push :inapt-if-not me/spec-cockpit--target-p)]
    ["Task"
-    ("D" "prazo da task no Org" me/spec-cockpit-deadline
-     :inapt-if-not (lambda () (me/spec-cockpit--on-p 'delivery 'orgtask)))
     ("N" "enviar ao Notion" me/spec-cockpit-notion
      :inapt-if-not (lambda () (or (me/spec-cockpit--on-p 'orgtask) (me/spec-cockpit--change-p))))
     ""
@@ -1967,6 +1963,7 @@ It is drawn again when its window gets wider or narrower or its font
 another size, so the rows keep fitting (`me/panel-mode'), and when a
 session changes state or a store file changes (`me/spec-cockpit--watch')."
   (setq-local me/panel-visit-function #'me/spec-cockpit-visit
+              me/panel-task-function #'me/spec-cockpit--tasks-at-point
               me/panel-filter-menu 'me/spec-cockpit-filters
               me/panel-clear-function #'me/spec-cockpit-clear
               me/panel-verb-menu 'me/spec-cockpit-verbs

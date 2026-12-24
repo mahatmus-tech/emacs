@@ -665,14 +665,14 @@ is 2026-12-24 and it is 10:42.  The variable `root' is the directory."
                      ("1" . me/day-open-queue) ("5" . me/day-open-queue)
                      ("x" . me/panel-verbs) ("g" . me/panel-refresh)
                      ("S" . me/panel-scope-set) ("q" . quit-window)
-                     ("?" . me/panel-menu) ("d" . me/panel-free-key)))
+                     ("?" . me/panel-menu) ("d" . me/panel-task-deadline)))
         (should (equal (list (car key) (cdr key))
                        (list (car key) (key-binding (kbd (car key)))))))
       (should (eq 'me/day-open-mouse (key-binding [me-day-39 mouse-1])))
       (should (eq 'ignore (key-binding [me-day-39 down-mouse-1])))
       (should (eq me/panel-verb-menu 'me/day-verbs))
       (should (transient-get-suffix 'me/day-verbs "x"))
-      (let ((last-command-event ?d)) ;. a key of no panel command here
+      (let ((last-command-event ?a)) ;. a key of no panel command here
         (should-error (me/panel-free-key) :type 'user-error)))))
 
 (ert-deftest me-day-return-opens-the-first-of-the-queue ()
@@ -1007,6 +1007,70 @@ MINIBUFFER."
       (should-not (string-search "sem NEXT" (me/day--text data)))))
   (me-day-tests--with '()
     (should-not (plist-get (me/day-data) :no-next))))
+
+;;; The task keys
+
+(defmacro me-day-tests--acting (&rest body)
+  "Run BODY with the priority and state menus answered: A and DONE."
+  (declare (indent 0))
+  `(let ((priority (symbol-function 'org-priority))
+         (todo (symbol-function 'org-todo)))
+     (cl-letf (((symbol-function 'org-priority)
+                (lambda (&rest _) (interactive) (funcall priority ?A)))
+               ((symbol-function 'org-todo)
+                (lambda (&rest _) (interactive) (funcall todo "DONE"))))
+       (let ((inhibit-message t))
+         ,@body))))
+
+(defun me-day-tests--select (title)
+  "Select the item TITLE of the panel."
+  (me/day--select (or (seq-find (lambda (item) (equal (cdr item) title))
+                                (me/day--items me/day--data))
+                      (error "No item %s in %S" title (me/day--items me/day--data)))))
+
+(defun me-day-tests--contents (file)
+  "Return the text of FILE on disk."
+  (with-temp-buffer (insert-file-contents file) (buffer-string)))
+
+(ert-deftest me-day-task-keys-need-a-selected-task ()
+  (me-day-tests--with-panel `(("acme.org" . ,(me-day-tests--company "acme")))
+    (me/day)
+    (with-current-buffer "*Day*"
+      (let ((file (expand-file-name "acme.org" root)))
+        (me-day-tests--acting
+          (should (string-search "Selecione"
+                                 (cadr (should-error (me/panel-task-priority) :type 'user-error))))
+          (me-day-tests--select "Revisão acme")
+          (should (string-search "calendário"
+                                 (cadr (should-error (me/panel-task-priority) :type 'user-error)))))
+        (setq me/day--selected (cons (current-buffer) "agente"))
+        (should (string-search "Não há task"
+                               (cadr (should-error (me/panel-task-priority) :type 'user-error))))
+        (should (equal (me-day-tests--contents file) (me-day-tests--company "acme")))))))
+
+(ert-deftest me-day-task-keys-act-on-queue-milestone-and-needs ()
+  (me-day-tests--with-panel `(("acme.org" . ,(me-day-tests--company "acme")))
+    (me/day)
+    (with-current-buffer "*Day*"
+      (let ((file (expand-file-name "acme.org" root)))
+        (me-day-tests--acting
+          (dolist (title '("Marco acme" "Espera acme" "Urgente acme"))
+            (me-day-tests--select title)
+            (me/panel-task-priority)))
+        (dolist (line '("* TODO [#A] Urgente acme" "* WAIT [#A] Espera acme" "* [#A] Marco acme"))
+          (should (string-search line (me-day-tests--contents file))))))))
+
+(ert-deftest me-day-closed-task-leaves-the-queue ()
+  (me-day-tests--with-panel `(("acme.org" . ,(me-day-tests--company "acme")))
+    (me/day)
+    (with-current-buffer "*Day*"
+      (me-day-tests--select "Urgente acme")
+      (me-day-tests--acting (me/panel-task-state))
+      (should (string-search "* DONE [#A] Urgente acme"
+                             (me-day-tests--contents (expand-file-name "acme.org" root))))
+      (should-not (seq-find (lambda (task) (equal (plist-get task :title) "Urgente acme"))
+                            (plist-get me/day--data :queue)))
+      (should-not me/day--selected))))
 
 (provide 'me-day-tests)
 ;;; me-day-tests.el ends here

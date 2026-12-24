@@ -463,5 +463,47 @@ Each file is an area named after it."
         (should (string-search "1 open" text))
         (should-not (string-search "late" (downcase text)))))))
 
+;;; The task keys
+
+(defun me-dashboard-tests--tasks ()
+  "Return the (LINE . TITLES) of each row of the buffer with a task."
+  (let (rows)
+    (save-excursion
+      (goto-char (point-min))
+      (while (not (eobp))
+        (when-let* ((tasks (funcall me/panel-task-function)))
+          (push (cons (string-trim (buffer-substring-no-properties
+                                    (line-beginning-position) (line-end-position)))
+                      (mapcar #'car tasks))
+                rows))
+        (forward-line 1)))
+    (nreverse rows)))
+
+(ert-deftest me-dashboard-rows-with-a-task ()
+  "Milestones, next actions and the tasks of a tag; no area, project or front."
+  (let ((me/org-agenda-crosscutting-tags '("shared"))
+        (org-todo-keywords '((sequence "TODO" "NEXT" "WAIT" "|" "DONE" "CANCELED"))))
+    (me-dashboard-tests--with-config
+        "* Front A\n** NEXT Seguir\n** TODO Release :milestone:\n*** TODO r1\n** TODO Junta :shared:\n"
+      (with-temp-buffer
+        (me/dashboard-mode)
+        (me/dashboard-refresh)
+        (let ((rows (me-dashboard-tests--tasks)))
+          (should (equal (mapcar #'cdr rows) '(("Seguir") ("Release") ("Junta"))))
+          (should (string-prefix-p "NEXT Seguir" (car (nth 0 rows))))
+          (should (string-search "Release" (car (nth 1 rows))))
+          (should (string-prefix-p "TODO  Junta" (car (nth 2 rows)))))
+        (goto-char (point-min))
+        (search-forward "Seguir")
+        (let ((real (symbol-function 'org-priority)))
+          (cl-letf (((symbol-function 'org-priority)
+                     (lambda (&rest _) (interactive) (funcall real ?A))))
+            (let ((inhibit-message t)) (me/panel-task-priority))))
+        (should (string-search "** NEXT [#A] Seguir" (me-dashboard-tests--text proj)))))))
+
+(defun me-dashboard-tests--text (file)
+  "Return the text of FILE on disk."
+  (with-temp-buffer (insert-file-contents file) (buffer-string)))
+
 (provide 'me-dashboard-tests)
 ;;; me-dashboard-tests.el ends here

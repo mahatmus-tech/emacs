@@ -50,6 +50,7 @@
 (defvar me/panel-visit-function)
 (defvar me/panel-move-function)
 (defvar me/panel-verb-menu)
+(defvar me/panel-task-function)
 (defvar me/panel-scope)
 (defvar me/panel-redraw-function)
 
@@ -274,7 +275,8 @@ processed do too, which the dashboard model leaves out."
 The keys are :done, :log, :next, :waiting and :events; each value is a
 list of items without the list marker.  A :log item is a task title
 followed by its Log lines as a nested list.  Each item carries the
-property `me/daily-target', the (FILE . POS) of its heading.  With
+property `me/daily-target', the (FILE . POS) of its heading, and
+`me/daily-title', that heading with the team's ID.  With
 me-panel loaded, only the headings of the active `me/panel-scope'
 count."
   (let* ((scoped (require 'me-panel nil t)) ;. before the first read: a scope set in local.el holds on the first daily too
@@ -299,7 +301,7 @@ count."
                                        (not (string< today (substring stamp 1 11)))))
                                    '("SCHEDULED" "DEADLINE")))
                     (target (cons file (point)))
-                    (item (lambda (text) (propertize text 'me/daily-target target))))
+                    (item (lambda (text) (propertize text 'me/daily-target target 'me/daily-title title))))
                (cond
                 ((org-entry-get nil "entry-id")
                  (save-excursion
@@ -385,6 +387,13 @@ count."
     (when (derived-mode-p 'org-mode) ;. an archive may be visited in another mode
       (org-fold-show-context 'agenda))))
 
+(defun me/daily--tasks ()
+  "Return the task or event of the row at point, for the shared task keys."
+  (when-let* ((from (text-property-not-all (line-beginning-position) (line-end-position)
+                                           'me/daily-target nil)))
+    (list (cons (get-text-property from 'me/daily-title)
+                (get-text-property from 'me/daily-target)))))
+
 (defun me/daily-choose-start ()
   "Ask for the first day of the period and write the daily from it."
   (interactive)
@@ -405,6 +414,7 @@ heading, \\`g' reads the files again for the same period and
   (when (require 'me-panel nil t) ;. the tab line of the panels, v to the next one and S for the scope; optional, so the package stands alone
     (setq-local me/panel-redraw-function #'me/daily--redraw
                 me/panel-visit-function #'me/daily--visit
+                me/panel-task-function #'me/daily--tasks
                 me/panel-move-function #'me/daily--move
                 me/panel-verb-menu 'me/daily-verbs)
     (me/panel-mode 1)))
