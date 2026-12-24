@@ -107,11 +107,11 @@ Open =init.el= with =C-c e= and it starts folded to sections. =TAB= cycles a sec
 * Running the checks
 
 #+begin_src shell
-  make check            # parens, batch startup, local packages
+  make check            # parens, custom.el tests, batch startup, local packages
   make check-packages   # byte-compile (warnings are errors), checkdoc and ERT suites only
 #+end_src
 
-=make check= reads =early-init.el=, =custom.el= and =init.el= form by form, starts Emacs in batch mode with the whole configuration and expects it to finish, then byte-compiles and tests the local packages. The package suites also run on GitHub Actions against Emacs 29.4 and 30.1. See [[file:docs/Maintenance.org][Maintenance]] for troubleshooting, performance and the list of things not to remove.
+=make check= reads =early-init.el=, =custom.el= and =init.el= form by form, runs the ERT tests of =custom.el= (=tests/=), starts Emacs in batch mode with the whole configuration and expects it to finish, then byte-compiles and tests the local packages. The package suites also run on GitHub Actions against Emacs 29.4 and 30.1. See [[file:docs/Maintenance.org][Maintenance]] for troubleshooting, performance and the list of things not to remove.
 
 * License
 

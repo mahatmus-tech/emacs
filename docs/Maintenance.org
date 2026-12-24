@@ -18,13 +18,14 @@ Measure: =M-x emacs-init-time= reports the last start. =M-x profiler-start= and 
 * Checks
 
 #+begin_src shell
-  make check            # parens, batch startup, local packages
+  make check            # parens, custom.el tests, batch startup, local packages
   make check-parens     # reads every top-level form of init.el, custom.el, early-init.el
+  make check-custom     # ERT of the functions of custom.el (tests/), loaded alone without any package
   make check-init       # starts the whole config in batch mode; must end with INIT OK
   make check-packages   # byte-compile (warnings are errors), checkdoc and ERT of the local packages
 #+end_src
 
-=check-packages= covers =me-panel=, =me-dashboard=, =me-task=, =me-meeting= and =me-spec=; every package and every step runs even after a failure, so one run shows everything that is wrong. GitHub Actions (=.github/workflows/check.yml=) runs the package suites on Emacs 29.4 and 30.1. CI has no window system: no SVG, and =image.el= is not loaded, so code that needs them must guard it.
+=check-packages= covers =me-panel=, =me-dashboard=, =me-task=, =me-meeting= and =me-spec=; every package and every step runs even after a failure, so one run shows everything that is wrong. GitHub Actions (=.github/workflows/check.yml=) runs the package suites on Emacs 29.4 and 30.1; =check-custom= runs only locally. CI has no window system: no SVG, and =image.el= is not loaded, so code that needs them must guard it.
 
 * Troubleshooting
 
