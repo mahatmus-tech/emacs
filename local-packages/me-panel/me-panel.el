@@ -44,7 +44,8 @@
 (require 'subr-x)
 
 (defvar me/panel-list ;> (NAME COMMAND BUFFER-NAME ICON) of each panel, in tab order; a panel whose command is not defined is left out
-  '(("Dashboard" me/dashboard "*Dashboard*" ?\U000f056e) ;. nf-md-view_dashboard
+  '(("Day" me/day "*Day*" ?\U000f00f0) ;. nf-md-calendar_clock
+    ("Dashboard" me/dashboard "*Dashboard*" ?\U000f056e) ;. nf-md-view_dashboard
     ("Board" me/board "*Board*" ?\U000f056d) ;. nf-md-view_column
     ("Cockpit" me/spec-cockpit "*OpenSpec Cockpit*" ?\U000f029a) ;. nf-md-gauge
     ("Daily" me/daily "*Daily*" ?\U000f00f6)) ;. nf-md-calendar_today

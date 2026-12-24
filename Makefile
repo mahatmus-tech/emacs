@@ -2,7 +2,7 @@
 EMACS ?= emacs
 # Packages the local packages need at compile time; override in CI.
 LOADPATH ?= $(foreach d,$(wildcard straight/build/*/),-L $(abspath $(d)))
-PACKAGES := me-panel me-dashboard me-task me-meeting me-spec
+PACKAGES := me-panel me-dashboard me-task me-meeting me-spec me-day
 
 .PHONY: check check-parens check-custom check-init check-packages
 

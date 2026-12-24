@@ -1,0 +1,57 @@
+#+TITLE: Day Panel
+#+OPTIONS: toc:2 num:nil
+
+Back to [[file:Home.org][Home]].
+
+=C-c h= (/hoje/) runs ~me/day~ and opens =*Day*=: the current day as one drawing that fills its window, redrawn on every whole minute. It reads the Org files and never writes to them. The package is =local-packages/me-day=. The text on the panel is in Portuguese.
+
+* What it shows
+
+- *Top*: the clock and the date, with the all-day events. What is happening now (the event in progress, with its progress bar, else the first task of the queue) and the next event with the time left to it.
+- *Timeline*: from 8 to 19, wider when something falls outside. An /Agenda/ lane with today's events, a /Foco/ lane with the free blocks of 15 minutes or more and, only when headless agent runs are active, an /Agentes/ lane. The tasks closed today are marked at their time, and a line shows the present.
+- *Fila sugerida*: up to five tasks, each with the reason it is there, plus how many more are due today and how many wait in the Inbox.
+- *Precisa de você*: Claude Code sessions waiting for an answer, then those that finished, then =WAIT= tasks.
+- *Entregas*: unfinished milestones that have a deadline or a done task, late and at risk first.
+- *Sprint*: the day of the sprint and the tasks closed in it (when ~me/org-sprint-start~ is set), over a heatmap of the last 12 weeks. Cancelled tasks do not count.
+
+Events are the headings of the agenda files that carry an =entry-id= property (what =org-gcal= writes); canceled ones are left out. A drawing has room for only so much; the text of the buffer lists every item and shows in place of the drawing in an Emacs without SVG.
+
+* How the queue is suggested
+
+The first rule a task matches puts it in the queue and is the reason shown:
+
+1. Its =SCHEDULED= or =DEADLINE= is today or earlier. A deadline that has come is the reason shown, also when the schedule is older.
+2. It is under a milestone that is late or at risk.
+3. Its priority is =A=.
+4. It is the next task (a =NEXT= before a =TODO=) of a project that closed something in the last 14 days.
+
+Tasks are ordered by rule, then by date. A project has at most two places. Left out: =WAIT= tasks, the milestone headings themselves and tasks scheduled for a later day whose deadline has not come.
+
+=x= asks for a task of the queue and hides it until tomorrow. The choice is kept in ~me/day-hidden-file~, outside the Org files.
+
+* Keys
+
+| Key          | Does                                                        |
+|--------------+-------------------------------------------------------------|
+| =RET=        | Open the event in progress, else the first task of the queue |
+| =1= … =5=    | Open that task of the queue                                 |
+| =x=          | Hide a task of the queue until tomorrow                     |
+| =g=          | Read the files again and redraw                             |
+| =S=          | Pick the scope of all panels (empty shows all)              |
+| =v= (=C-u v=) | Next (previous) panel                                      |
+| =?=          | Menu of these keys                                          |
+| =q=          | Bury                                                        |
+
+A click on an event, a closed task, a queue task, a session or a milestone opens it, and the tooltip has its whole title. The [[file:Dashboard-and-Board.org][other panels]] share the tab line and the scope.
+
+* On a TV
+
+The drawing follows the size of its window, so a second screen only needs a frame with that one window: =C-x 5 2=, move the frame to the TV, =C-c h=, =C-x 1=. The panel redraws while it is shown.
+
+* Variables
+
+| Variable             | Default                               | What it is                                  |
+|----------------------+---------------------------------------+---------------------------------------------|
+| ~me/day-font~        | ~"Adwaita Sans, sans-serif"~          | Font family of the drawing's text           |
+| ~me/day-mono-font~   | ~"GeistMono Nerd Font Mono, monospace"~ | Font of the clock, the hours and the counts |
+| ~me/day-hidden-file~ | =var/me-day-hidden.eld=               | The tasks hidden today                      |

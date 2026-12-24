@@ -23,6 +23,7 @@ Each page starts with what you can do and which keys do it, and ends with the de
 | Find a key                                            | [[file:Keybindings.org][Keybindings]]                          | =C-h B= (embark bindings) |
 | Work on several repos without mixing buffers          | [[file:Workspaces.org][Workspaces]]                           | =C-c w=             |
 | Capture a task or idea and plan my day                | [[file:Tasks.org][Tasks]]                                | =C-c c=, =C-c a d=  |
+| See my day on one screen                              | [[file:Day-Panel.org][Day Panel]]                            | =C-c h=             |
 | See progress of projects and milestones               | [[file:Dashboard-and-Board.org][Dashboard and Board]]                  | =C-c D=, =C-c n b=  |
 | Keep notes for a ticket or a meeting                  | [[file:Task-Files-and-Meetings.org][Task Files and Meetings]]              | =C-c n t=, =C-c n m= |
 | See my calendar, sync Google Calendar, get reminders  | [[file:Calendar.org][Calendar]]                             | =C-c C=, =C-c g=    |
@@ -53,6 +54,7 @@ Each page starts with what you can do and which keys do it, and ends with the de
 
 ** Tasks, calendar, notes
 - [[file:Tasks.org][Tasks]]: workflow, capture, refile, agenda views, categories, hierarchy, habits.
+- [[file:Day-Panel.org][Day Panel]]: the current day as one drawing, the suggested queue and why each task is in it.
 - [[file:Dashboard-and-Board.org][Dashboard and Board]]: the project dashboard, the task board, HTML pages, the shared panel keys.
 - [[file:Task-Files-and-Meetings.org][Task Files and Meetings]]: one file per task, meeting notes, the daily summary, sending tasks to the team's system.
 - [[file:Calendar.org][Calendar]]: week blocks, Google Calendar two-way sync, desktop reminders.

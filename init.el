@@ -834,6 +834,13 @@
   :straight nil ;. local package — local-packages/me-panel
   :load-path "local-packages/me-panel") ;. no trigger: this only puts the directory on the load path; the panels require it on first use
 
+(use-package me-day ;> day panel: the day as one drawing that fills its window, with agenda, queue and what waits (C-c h, "hoje")
+  :straight nil ;. local package — local-packages/me-day
+  :load-path ("local-packages/me-day" "local-packages/me-dashboard" "local-packages/me-meeting"
+              "local-packages/me-task" "local-packages/me-spec" "local-packages/me-panel") ;. me-day reads through the dashboard and the meeting readers; me-spec gives the agents
+  :commands me/day ;. autoload only: nothing loads until C-c h
+  :bind ("C-c h" . me/day))
+
 (use-package me-dashboard ;> project dashboard: milestones, risk, burn-up — buffer (C-c D), HTML block and agenda view D
   :straight nil ;. local package — local-packages/me-dashboard
   :load-path "local-packages/me-dashboard" ;. the package directory, not the file

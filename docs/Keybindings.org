@@ -76,6 +76,7 @@ Back to [[file:Home.org][Home]]. =C-h B= opens a searchable list of every bindin
 |----------+----------------------------+------------------------------------------------------------|
 | =C-c c=  | ~org-capture~              | Capture dispatcher                                         |
 | =C-c a=  | ~org-agenda~               | Agenda dispatcher                                          |
+| =C-c h=  | ~me/day~                   | Day panel (=1= … =5= open a queue task, =x= hide it)       |
 | =C-c D=  | ~me/dashboard~             | Project dashboard                                          |
 | =C-c C=  | ~me/calendar~              | Week calendar in time blocks                               |
 | =C-c g=  | ~org-gcal-sync~            | Pull/push Google Calendar events                           |
@@ -222,7 +223,7 @@ Paredit does not start in a file with a git conflict marker (=<<<<<<<=).
 | =q=               | Bury                                                           |
 | =C-x C-+= =C-x C--= =C-wheel= | Zoom one panel; its columns and charts scale with it |
 
-Per-panel keys: [[file:Dashboard-and-Board.org][Dashboard and Board]] and [[file:OpenSpec.org][OpenSpec]].
+Per-panel keys: [[file:Dashboard-and-Board.org][Dashboard and Board]] and [[file:OpenSpec.org][OpenSpec]]. The day panel is one drawing without sections, so it has its own keys: [[file:Day-Panel.org][Day Panel]].
 
 ** Org buffers
 

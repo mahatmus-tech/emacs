@@ -13,6 +13,7 @@ The files are written to be read: each one is an outline that folds down to a ta
 |-------------------------------+----------------------------------------------------------------------------------------------+------|
 | Workspaces                    | A tab per repo with its own buffers, Dirvish side panel and Magit; sessions come back on demand | [[file:docs/Workspaces.org][Workspaces]] |
 | Tasks                         | =INBOX → TODO → NEXT → WAIT → DONE=, capture, categories, agenda views, hierarchy, habits    | [[file:docs/Tasks.org][Tasks]] |
+| Day panel                     | The day as one drawing: agenda, suggested queue, what waits, deliveries, sprint              | [[file:docs/Day-Panel.org][Day Panel]] |
 | Dashboard and board           | Projects, milestones, risk by pace, heatmap, sprint board, HTML pages                        | [[file:docs/Dashboard-and-Board.org][Dashboard and Board]] |
 | Task files and meetings       | A file per task, a note per meeting, the daily summary, sending tasks to the team's system  | [[file:docs/Task-Files-and-Meetings.org][Task Files and Meetings]] |
 | Calendar                      | Week of time blocks, two-way Google Calendar sync, desktop reminders                          | [[file:docs/Calendar.org][Calendar]] |
@@ -35,6 +36,7 @@ The full list is in [[file:docs/Keybindings.org][Keybindings]]; =C-h B= searches
 | =C-c w=   | Open a tab per repo, then the agenda tab                  |
 | =C-c c=   | Capture (=i= inbox, =t= with deadline, a category key)    |
 | =C-c a=   | Agenda (=d= today, =u= upcoming, =I= inbox, =A= all active) |
+| =C-c h=   | Day panel                                                 |
 | =C-c D=   | Project dashboard                                         |
 | =C-c C=   | Calendar                                                  |
 | =C-c n f= | Find an org-roam note                                     |
@@ -85,7 +87,7 @@ If you keep a personal dotfiles repository you can store the real =local.el= the
 | =local.el=                  | Your values, gitignored; overrides the defaults in =custom.el=                            |
 | =custom-set.el=             | Customize's own output, gitignored; written by Emacs, never edited by hand                |
 | =init.el=                   | Bootstrap, built-in settings, one =use-package= per package, key bindings; wiring only     |
-| =local-packages/=           | =me-dashboard= (dashboard and board), =me-task=, =me-meeting=, =me-spec= (OpenSpec), =me-panel= (what the panels share), =ob-json.el=, =omarchy.el=; each has its own tests |
+| =local-packages/=           | =me-day= (day panel), =me-dashboard= (dashboard and board), =me-task=, =me-meeting=, =me-spec= (OpenSpec), =me-panel= (what the panels share), =ob-json.el=, =omarchy.el=; each has its own tests |
 | =ox-html-themes/<name>/=    | One folder per HTML export theme: =style.css= plus =assets/=                              |
 | =docs/=                     | The wiki                                                                                  |
 

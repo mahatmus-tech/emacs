@@ -3,7 +3,7 @@
 
 Back to [[file:Home.org][Home]].
 
-Four read-only buffers present the work: the *dashboard* (projects, milestones, risk), the *board* (tasks by TODO keyword), the *OpenSpec cockpit* ([[file:OpenSpec.org][OpenSpec]]) and the *daily* ([[file:Task-Files-and-Meetings.org][Task Files and Meetings]]). They are called /panels/ and share one set of keys (below). The dashboard and the board are the package =local-packages/me-dashboard=; what the panels share is =local-packages/me-panel=.
+Five read-only buffers present the work: the *day panel* ([[file:Day-Panel.org][Day Panel]]), the *dashboard* (projects, milestones, risk), the *board* (tasks by TODO keyword), the *OpenSpec cockpit* ([[file:OpenSpec.org][OpenSpec]]) and the *daily* ([[file:Task-Files-and-Meetings.org][Task Files and Meetings]]). They are called /panels/ and share one set of keys (below). The dashboard and the board are the package =local-packages/me-dashboard=; what the panels share is =local-packages/me-panel=.
 
 * Dashboard (=C-c D=)
 
@@ -13,7 +13,7 @@ Four read-only buffers present the work: the *dashboard* (projects, milestones, 
 
 - *Header line*: open milestones, milestones at risk or late, tasks closed in the sprint, tasks waiting, projects with no next action.
 - *Timeline* of milestones.
-- *Activity*: a heatmap of tasks closed per day over the last 16 weeks (a column per week, Monday on top, greener with more tasks, the days of the current sprint outlined, today outlined stronger; the tooltip names the day and its count), and the tasks closed in each of the last six sprints. Days come from the =CLOSED= lines of the agenda files and their =_archive= siblings, so archived tasks count.
+- *Activity*: a heatmap of tasks closed per day over the last 16 weeks (a column per week, Monday on top, greener with more tasks, the days of the current sprint outlined, today outlined stronger; the tooltip names the day and its count), and the tasks closed in each of the last six sprints. Days come from the =CLOSED= lines of the agenda files and their =_archive= siblings, so archived tasks count; cancelled ones do not.
 - *Sections* area → project → front → milestone, each with a progress bar and the project's next action. A burn-up sparkline appears next to a project once there are two days of history.
 
 ** Keys
@@ -31,7 +31,7 @@ Four read-only buffers present the work: the *dashboard* (projects, milestones, 
 
 ** Risk and sprints
 
-- A project's /pace/ is the tasks it closed in the last 14 days divided by 14.
+- A project's /pace/ is the tasks it closed in the last 14 days divided by 14. A =CANCELED= task adds nothing to the pace or the sprint count, but counts as done in the progress of its project and milestone.
 - A dated milestone is *at risk* when its remaining tasks exceed pace × days left (at least one day), and *late* when the deadline is past.
 - A milestone bar on the timeline runs from its =START= property, else the earliest =CLOSED= among its tasks, else =CREATED=, to the =DEADLINE=.
 - ~me/org-sprint-start~ (a Monday, ="YYYY-MM-DD"=, in =local.el=) anchors 14-day sprints that roll forward by themselves. Unset, the sprint band and counts are omitted.
@@ -70,7 +70,7 @@ Four read-only buffers present the work: the *dashboard* (projects, milestones, 
 
 * Panel keys
 
-All four panels share these ([[file:Keybindings.org][Keybindings]] has the table).
+The panels share these ([[file:Keybindings.org][Keybindings]] has the table); the day panel, one drawing without rows, takes only the tab line, the scope and the redraw.
 
 - A *tab line* at the top has one tab per panel; a click or =v= (=C-u v= backwards) goes to the next panel in the same window.
 - *Scope*: =S= picks one company or context for all the panels; an empty answer shows all, and the header line names the scope. A heading's scope is its =TASK_PROFILE=, inherited from the headings above it or from the file's =#+PROPERTY:= line, else =pessoal=. The dashboard's export (=e=) follows the scope; the burn-up history always records every scope, so a project whose file holds more than one scope has no burn-up under one.
