@@ -42,9 +42,12 @@
 
 (defun me-day-draw-tests--xml (data &optional width height)
   "Return the drawing of DATA at WIDTH and HEIGHT as XML text.
-The numeric entities `svg.el' writes for non-ASCII are decoded."
+The numeric entities `svg.el' writes for non-ASCII are decoded.
+Before Emacs 31 `svg-print' puts a space before each text, dropped here."
   (with-temp-buffer
     (svg-print (car (me/day-draw data (or width 3840) (or height 2064) (me/day-colors))))
+    (goto-char (point-min))
+    (while (search-forward "> " nil t) (replace-match ">"))
     (replace-regexp-in-string "&#\\([0-9]+\\);"
                               (lambda (entity)
                                 (string (string-to-number (substring entity 2 -1))))

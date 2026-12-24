@@ -756,7 +756,8 @@ MINIBUFFER."
   (me-day-tests--with-panel me-day-tests--three
     (me/day)
     (cl-letf (((symbol-function 'me/panel--redraw) (lambda (&rest _) (error "Broken"))))
-      (let ((inhibit-message t))
+      (let ((inhibit-message t)
+            (debug-on-error nil)) ;. ERT sets it before Emacs 31, and `with-demoted-errors' then lets the error through
         (me/day--tick)))
     (should me/day--timer)))
 
