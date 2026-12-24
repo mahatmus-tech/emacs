@@ -84,7 +84,7 @@
   "Return LABEL as the dashboard shows it.
 The names it makes up itself are translated here only, at drawing time:
 the label stays as it was for folds, filters and the history."
-  (cond ((equal label me/dashboard--loose-label) "Tarefas soltas")
+  (cond ((equal label me/dashboard--loose-label) "Tasks soltas")
         ((equal label "Other") "Outros")
         ((string-suffix-p " (general)" label)
          (concat (string-remove-suffix " (general)" label) " (geral)"))
@@ -823,23 +823,24 @@ under a tag share a key there, and a write must not reach the wrong one."
   (when-let* ((task (get-text-property (line-beginning-position) 'me/dashboard-task)))
     (list task)))
 
-(defconst me/dashboard-bar-column 48 ;> the least text column where the front/milestone bars start
-  "Least column of the progress bars in the dashboard buffer.")
+(defconst me/dashboard-bar-column 48 ;> the text column where the front/milestone bars start, unless the window is narrow
+  "Least column of the progress bars, in a window wide enough for it.")
 
 (defvar me/dashboard--column me/dashboard-bar-column ;> the column of the bars in the buffer being drawn; :align-to keeps it straight whatever the glyph widths
   "Column of the progress bars, bound while the buffer is drawn.")
 
-(defun me/dashboard--column (projects) ;> longest row title of PROJECTS, from `me/dashboard-bar-column' to 60 columns short of the window
+(defun me/dashboard--column (projects) ;> longest row title of PROJECTS, never past 60 columns short of the window
   "Return the column of the bars for the rows of PROJECTS.
 It holds the longest title, is at least `me/dashboard-bar-column' and
-leaves 60 columns of the window for the bar and what follows it."
+leaves 60 columns of the window for the bar and what follows it.  In a
+window too narrow for both it starts further left, but not before 26."
   (let ((longest 0))
     (dolist (project projects)
       (dolist (front (plist-get project :fronts))
         (setq longest (max longest (+ 6 (string-width (nth 0 front))))))
       (dolist (m (plist-get project :milestones))
         (setq longest (max longest (+ 10 (string-width (plist-get m :title))))))) ;. indent 6, "◆ " and the gap
-    (max me/dashboard-bar-column (min longest (- (me/panel-columns) 60)))))
+    (max 26 (min (max me/dashboard-bar-column longest) (- (me/panel-columns) 60)))))
 
 (defun me/dashboard--bar-image (done total color &optional height) ;> bar image, 120 px wide
   "Return the inline bar of DONE/TOTAL in COLOR, HEIGHT pixels tall."
@@ -1093,7 +1094,7 @@ With NO-FORECAST, the line of the forecast is left out."
           (magit-insert-heading
             (propertize (concat (me/panel-icon ?\U000f00ef) "Atividade") ;. nf-md-calendar_check
                         'face 'me/panel-section 'font-lock-face 'me/panel-section)
-            (propertize (format "  tarefas fechadas por dia, %d semanas" me/dashboard-heatmap-weeks)
+            (propertize (format "  tasks fechadas por dia, %d semanas" me/dashboard-heatmap-weeks)
                         'face 'shadow))
           (insert "  " (me/dashboard--heatmap-image svg cells) "\n")
           (when sprint
@@ -1111,7 +1112,7 @@ With NO-FORECAST, the line of the forecast is left out."
   (dolist (group (me/dashboard--crosscutting data))
     (magit-insert-section (tag (format "tag|%s" (car group)) nil)
 			  (magit-insert-heading (propertize (concat (me/panel-icon ?\U000f04fc) (format "#%s" (car group))) 'face 'bold) ;. nf-md-tag_outline
-						(propertize (format "  %d %s" (length (cdr group)) (if (cdr (cdr group)) "tarefas" "tarefa"))
+						(propertize (format "  %d %s" (length (cdr group)) (if (cdr (cdr group)) "tasks" "task"))
                     'face 'shadow))
 			  (dolist (task (cdr group))
 			    (magit-insert-section (task (me/dashboard--target (format "task|%s|%s" (car group) (plist-get task :title))
@@ -1299,12 +1300,12 @@ block per tag in `me/org-agenda-crosscutting-tags'."
   (list
    `("D" "Dashboard"
      ((tags "milestone"
-            ((org-agenda-overriding-header "Upcoming milestones")
+            ((org-agenda-overriding-header "Próximos marcos")
              (org-agenda-skip-function 'me/org-agenda-skip-finished-milestone)
              (org-agenda-sorting-strategy '(ts-up))
              (org-agenda-prefix-format '((tags . "  %-10:c %(me/org-agenda-milestone-prefix) ")))))
       (todo "TODO|NEXT|WAIT"
-            ((org-agenda-overriding-header "Active tasks")
+            ((org-agenda-overriding-header "Tasks ativas")
              (org-super-agenda-groups '((:auto-map me/org-agenda-group-key)))
              (org-agenda-sorting-strategy '(priority-down todo-state-up))))
       ,@(mapcar (lambda (tag)
@@ -1461,7 +1462,7 @@ boxes.forEach(function(b){b.addEventListener('change',upd)});upd()})})();"
          (format "<div class=\"md-sig\">evolução %s</div>\n" (me/dashboard--html-svg series))
        "")
      (if tasks
-         (format "<details><summary>tarefas ativas (%d)</summary>%s</details>\n" (length tasks)
+         (format "<details><summary>tasks ativas (%d)</summary>%s</details>\n" (length tasks)
                  (mapconcat
                   (lambda (group)
                     (format "<h4>%s</h4>%s" (me/dashboard--esc (me/dashboard--shown (car group))) (me/dashboard--html-tasks (cdr group))))

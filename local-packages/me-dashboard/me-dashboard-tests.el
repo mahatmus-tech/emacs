@@ -617,7 +617,7 @@ Each file is an area named after it."
       (should (string-search "3/6" (me-dashboard-tests--buffer-line "Work"))))))
 
 (ert-deftest me-dashboard-bars-follow-the-longest-title ()
-  "Bars start at the longest title, from column 48 to the width less 60."
+  "Bars start at the longest title, from column 48, or the width less 60."
   (let ((title (make-string 55 ?t)))
     (cl-letf (((symbol-function 'me/panel-columns) (lambda () 200)))
       (me-dashboard-tests--with-buffer (format "* %s\n** TODO a\n" title)
@@ -625,8 +625,21 @@ Each file is an area named after it."
     (cl-letf (((symbol-function 'me/panel-columns) (lambda () 100)))
       (me-dashboard-tests--with-buffer (format "* %s\n** TODO a\n" title)
         (should-not (string-search title (buffer-string)))))
-    (cl-letf (((symbol-function 'me/panel-columns) (lambda () 100)))
-      (should (= (me/dashboard--column nil) 48)))))
+    (pcase-dolist (`(,columns . ,column) '((200 . 48) (108 . 48) (100 . 40) (90 . 30) (80 . 26)))
+      (cl-letf (((symbol-function 'me/panel-columns) (lambda () columns)))
+        (should (= (me/dashboard--column nil) column))))))
+
+(ert-deftest me-dashboard-badge-fits-a-narrow-window ()
+  "In 80 and 90 columns the deadline and the badge of a milestone stay whole."
+  (dolist (columns '(80 90))
+    (cl-letf (((symbol-function 'me/panel-columns) (lambda () columns)))
+      (me-dashboard-tests--with-buffer
+          (concat "* Front\n** TODO Ship :milestone:\nDEADLINE: <2020-01-08 Wed>\n*** TODO a\n"
+                  "** TODO Fair :milestone:\nDEADLINE: <2020-01-20 Mon>\n*** TODO b\n")
+        (pcase-dolist (`(,title ,upto) '(("Ship" "01-08 atrasado 7d") ("Fair" "01-20 · faltam 5d · em risco")))
+          (should (string-search upto (me-dashboard-tests--buffer-line title)))
+          ;; the bar (120 px), the count and the gap, then the badge with its two drawn spaces
+          (should (<= (+ (me/dashboard--column (me/dashboard--projects (me/dashboard-data))) 12 8 2 (string-width upto) 2) columns)))))))
 
 (ert-deftest me-dashboard-timeline-old-deadline ()
   "A deadline before the first day shown is at the left edge, marked as cut."
@@ -656,7 +669,7 @@ Each file is an area named after it."
 
 (defconst me-dashboard-tests--english
   '("late" "at risk" "done" "open" "closed" "waiting" "no next" "no deadline"
-    "loose" "timeline" "activity" "burn-up" "today" "active" "next:" "tasks"
+    "loose" "timeline" "activity" "burn-up" "today" "active" "next:"
     "milestones" "areas" "keys" "other" "general")
   "Words of the dashboard before it was in Portuguese.")
 
@@ -689,12 +702,20 @@ Each file is an area named after it."
               (should-not (and found (list word (substring text (max 0 (- found 30))
                                                            (min (length text) (+ found 30))))))))
           (should (string-search "atrasado" text)))
-        (should (string-search "Tarefas soltas" (buffer-string)))
+        (should (string-search "Tasks soltas" (buffer-string)))
         (should (string-search "em risco" (buffer-string)))
         (should (string-search "sem prazo" (buffer-string)))
-        (should (string-search "Tarefas soltas" page))
-        (should (string-search "<summary>tarefas ativas (" page))
+        (should (string-search "Tasks soltas" page))
+        (should (string-search "<summary>tasks ativas (" page))
         (should (string-search "<small>marcos abertos</small>" page))))))
+
+(ert-deftest me-dashboard-agenda-blocks-speak-portuguese ()
+  "The blocks of the D view are headed in Portuguese."
+  (let ((me/org-agenda-crosscutting-tags '("shared")))
+    (should (equal (mapcar (lambda (block)
+                             (cadr (assq 'org-agenda-overriding-header (nth 2 block))))
+                           (nth 2 (car (me/org-agenda-dashboard-entries))))
+                   '("Próximos marcos" "Tasks ativas" "Tag: shared")))))
 
 ;;; The task keys
 

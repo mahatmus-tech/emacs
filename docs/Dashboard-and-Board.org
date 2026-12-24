@@ -18,7 +18,7 @@ Five read-only buffers present the work: the *day panel* ([[file:Day-Panel.org][
 - *Finished work* (milestones, and fronts with every task done and no unfinished milestone under them) is one line at the end of its project, =concluídos N=. =TAB= unfolds it and a refresh keeps it so.
 - *Atividade*, after the areas: a heatmap of tasks closed per day over the last 16 weeks (a column per week, Monday on top, greener with more tasks, the days of the current sprint outlined, today outlined stronger; the tooltip names the day and its count), and the tasks closed in each of the last six sprints. Under them, the *balance*: =saldo desde 07/12  entraram 46 · fechadas 48 · canceladas 3 · abertas 143 → 138= and, on =previsão=, when the open tasks end. Days come from the =CLOSED= lines of the agenda files and their =_archive= siblings, so archived tasks count; cancelled ones do not. The same days give every closed count (header, project rows, sprint, last 14 days, pace, day panel); a file open in a buffer is read from the buffer, so a task closed and not saved yet counts.
 
-The bars start at the longest title, between column 48 and the window width less 60. The colours are those of every panel ([[file:Appearance.org::*Colours of the panels][Appearance]]).
+The bars start at the longest title, at column 48 or later, and no further right than the window width less 60. In a window under 108 columns that is left of column 48, down to column 26, so the state badge of a milestone stays whole. The colours are those of every panel ([[file:Appearance.org::*Colours of the panels][Appearance]]).
 
 ** Keys
 

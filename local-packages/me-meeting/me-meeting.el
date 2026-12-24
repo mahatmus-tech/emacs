@@ -101,7 +101,7 @@ EVENT-ID is the entry-id of the heading and PROFILE its company."
          (rel (me/task-dated-file profile "meetings" date title))
          (file (me/org-file rel)))
     (when (file-exists-p file)
-      (user-error "Another meeting note already has this name: %s" rel))
+      (user-error "Já há outra nota de reunião com este nome: %s" rel))
     (make-directory (file-name-directory file) t)
     (with-temp-file file
       (insert-file-contents (me/org-file me/meeting-template-file))
@@ -123,15 +123,15 @@ Work on an event heading and on an event line of an agenda buffer."
   (interactive)
   (let* ((marker (cond ((derived-mode-p 'org-agenda-mode)
                         (or (org-get-at-bol 'org-hd-marker)
-                            (user-error "No event on this line")))
+                            (user-error "Não há evento nesta linha")))
                        ((derived-mode-p 'org-mode) (point-marker))
-                       (t (user-error "Not in an Org or agenda buffer"))))
+                       (t (user-error "Este buffer não é Org nem agenda"))))
          (file (org-with-point-at marker
                  (org-back-to-heading t)
                  (let* ((event-id (or (org-entry-get nil "entry-id")
-                                      (user-error "Not a calendar event: the heading has no entry-id")))
+                                      (user-error "Não é um evento do calendário: o título não tem entry-id")))
                         (profile (or (org-entry-get nil "TASK_PROFILE" t)
-                                     (user-error "No TASK_PROFILE: add \"#+PROPERTY: TASK_PROFILE <company>\" to this file"))))
+                                     (user-error "Sem TASK_PROFILE: adicione \"#+PROPERTY: TASK_PROFILE <empresa>\" a este arquivo"))))
                    (or (me/meeting--find (me/org-file (file-name-concat (me/task-subject-directory profile) "meetings"))
                                          event-id)
                        (me/meeting--create event-id profile))))))
@@ -150,7 +150,7 @@ Work on an event heading and on an event line of an agenda buffer."
                                  (concat "^\\* " (regexp-quote me/meeting-inbox-heading) "[ \t]*$")
                                  nil t)))))
                 (org-agenda-files))
-      (user-error "No agenda file of %s has a \"* %s\" heading" profile me/meeting-inbox-heading)))
+      (user-error "Nenhum arquivo da agenda de %s tem o título \"* %s\"" profile me/meeting-inbox-heading)))
 
 (defun me/meeting--add-todo (file text note-id note-title)
   "Add a TODO with TEXT as the last child of the Inbox in FILE; return its ID.
@@ -175,7 +175,7 @@ Each unchecked item of the actions section becomes a TODO heading and the
 item becomes a link to it, so a second run sends only new items."
   (interactive)
   (let* ((profile (or (org-entry-get (point-min) "MEETING_PROFILE")
-                      (user-error "Not a meeting note: no MEETING_PROFILE property")))
+                      (user-error "Não é uma nota de reunião: falta a propriedade MEETING_PROFILE")))
          (note-id (org-entry-get (point-min) "ID"))
          (note-title (or (cadar (org-collect-keywords '("TITLE"))) (buffer-name)))
          (inbox (me/meeting--inbox-file profile))
@@ -184,7 +184,7 @@ item becomes a link to it, so a second run sends only new items."
      (goto-char (point-min))
      (unless (re-search-forward
               (concat "^\\* " (regexp-quote me/meeting-actions-heading) "[ \t]*$") nil t)
-       (user-error "This note has no \"* %s\" heading" me/meeting-actions-heading))
+       (user-error "Esta nota não tem o título \"* %s\"" me/meeting-actions-heading))
      (let ((end (copy-marker (save-excursion (org-end-of-subtree t) (point)) t)))
        (while (re-search-forward "^[ \t]*- \\[ \\] \\(.*[^ \t\n].*\\)$" end t)
          (let ((text (string-trim (match-string-no-properties 1)))
@@ -197,7 +197,7 @@ item becomes a link to it, so a second run sends only new items."
                (insert "[[id:" id "][" text "]]")
                (setq count (1+ count))))))))
     (when (buffer-modified-p) (save-buffer))
-    (message "%d action%s sent to %s" count (if (= count 1) "" "s")
+    (message "%d %s para %s" count (if (= count 1) "ação enviada" "ações enviadas")
              (file-name-nondirectory inbox))))
 
 ;;; Daily

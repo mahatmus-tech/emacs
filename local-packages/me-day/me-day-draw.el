@@ -698,7 +698,7 @@ LAYOUT is from `me/day--layout' and COLORS from `me/day-colors'."
           ;; with a balance the count is smaller: a low tile has no room for three lines, and it would touch the title
           (me/day--write svg x (+ y (if balance 156 180)) (number-to-string closed) (if balance 92 120)
                          (plist-get colors :fg) :weight 700 :mono t)
-          (me/day--write svg x (+ y (if balance 202 232)) (if (= closed 1) "tarefa fechada" "tarefas fechadas")
+          (me/day--write svg x (+ y (if balance 202 232)) (if (= closed 1) "task fechada" "tasks fechadas")
                          36 (plist-get colors :muted))))
       (when balance ;. under the count, at its place without a sprint
         (me/day--write svg x (+ y (if sprint 242 180)) balance 32 (plist-get colors :muted)))

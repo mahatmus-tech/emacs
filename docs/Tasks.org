@@ -56,16 +56,16 @@ Every captured heading gets a =CREATED= property. The first capture into a proje
 
 * Agenda views (=C-c a=)
 
-| Key                  | View                                                          |
-|----------------------+---------------------------------------------------------------|
-| =d=                  | Today: the day, Next Actions, Inbox needing review            |
-| =u=                  | Upcoming 7 days                                               |
-| upper-case category key | That category's active tasks (an area's view includes its projects) |
-| =I=                  | Inbox Review: everything unprocessed                          |
-| =A=                  | All Active: every TODO, NEXT and WAIT everywhere              |
-| =P=                  | Priority P1 only                                              |
-| =D=                  | Dashboard list: milestones by deadline, tasks grouped by Area / Project / path, one block per cross-cutting tag |
-| =X=                  | Tasks that have a task file and no ticket yet ([[file:Task-Files-and-Meetings.org][Task Files and Meetings]]) |
+| Key                     | View                                                                                                            |
+|-------------------------+-----------------------------------------------------------------------------------------------------------------|
+| =d=                     | Hoje (today): the day, Próximas (NEXT), Inbox a revisar                                                         |
+| =u=                     | Próximos 7 dias (the next 7 days)                                                                               |
+| upper-case category key | Tasks de <area or project>: its active tasks (an area's view includes its projects)                             |
+| =I=                     | Revisão do inbox (inbox review): everything unprocessed                                                         |
+| =A=                     | Tudo que está ativo (all active): every TODO, NEXT and WAIT everywhere                                          |
+| =P=                     | Prioridade P1 [#A] (priority A only)                                                                            |
+| =D=                     | Dashboard list: milestones by deadline, tasks grouped by Area / Project / path, one block per cross-cutting tag |
+| =X=                     | Tasks sem ticket: tasks that have a task file and no ticket yet ([[file:Task-Files-and-Meetings.org][Task Files and Meetings]])                       |
 
 The day view shows a time grid (08:00 to 20:00 every two hours) and warns of deadlines 3 days ahead. Done items are hidden. Groups in the Dashboard view fold with =TAB= (on a task line =TAB= still jumps to the entry). =org-super-agenda= is on for the grouping; =org-habit= draws habit graphs.
 

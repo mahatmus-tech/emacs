@@ -665,6 +665,38 @@ The store has the change c1 with 7 of 12 tasks done, and no headless run."
         (call-interactively #'me/spec-cockpit-refresh))
       (should (zerop (hash-table-count me/spec-agents--reads))))))
 
+(ert-deftest me-spec-agents-cockpit-visit-run-tasks ()
+  "RET on a run opens the tasks.md of the store, else of the directory of the run."
+  (let* ((dir (make-temp-file "me-spec-local" t))
+         (subs (mapcar (lambda (name)
+                         (list :id name :name name :start (current-time) :cwd dir
+                               :prompt (concat "/openspec-apply-change " name)))
+                       '("c1" "here" "nowhere")))
+         shown)
+    (unwind-protect
+        (progn
+          (dolist (name '("c1" "here"))
+            (make-directory (expand-file-name (concat "openspec/changes/" name) dir) t)
+            (with-temp-file (expand-file-name (format "openspec/changes/%s/tasks.md" name) dir)
+              (insert "## 1. T\n\n- [ ] 1.1 A\n")))
+          (me-spec-agents-tests--with-cockpit subs
+            (me/spec-cockpit-refresh)
+            (cl-letf (((symbol-function 'me/spec--show-file)
+                       (lambda (_title file) (setq shown file))))
+              (let ((visit (lambda (name)
+                             (goto-char (point-min))
+                             (re-search-forward (concat "◐ codando +" name " "))
+                             (setq shown nil)
+                             (me/spec-cockpit-visit)
+                             shown)))
+                (should (equal (funcall visit "c1")
+                               (expand-file-name "changes/c1/tasks.md" me/spec-store)))
+                (should (equal (funcall visit "here")
+                               (expand-file-name "openspec/changes/here/tasks.md" dir)))
+                (should (equal (cadr (should-error (funcall visit "nowhere") :type 'user-error))
+                               "nowhere não tem tasks.md"))))))
+      (delete-directory dir t))))
+
 ;;; Headless runs
 
 (defun me-spec-agents-tests--claude (prompt &rest flags)

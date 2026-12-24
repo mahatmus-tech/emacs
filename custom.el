@@ -2385,7 +2385,7 @@ Signal a `user-error' when a parent key names no entry."
     (append (nreverse result)
             (list (cons (me/org-file "agenda/someday.org") '(:maxlevel . 1))))))
 
-(defun me/org-agenda-view-entries () ;> one "<Label> tasks" agenda view per category flagged with has-agenda-view
+(defun me/org-agenda-view-entries () ;> one "Tasks de <Label>" agenda view per category flagged with has-agenda-view
   "Build `org-agenda-custom-commands' entries for dedicated category views.
 An area's view spans its own file and its children's files."
   (let (result)
@@ -2400,7 +2400,7 @@ An area's view spans its own file and its children's files."
                   (list 'todo "TODO|NEXT|WAIT"
                         (list
                          (list 'org-agenda-files (list 'quote files))
-                         (list 'org-agenda-overriding-header (format "%s tasks" label))
+                         (list 'org-agenda-overriding-header (format "Tasks de %s" label))
                          '(org-agenda-sorting-strategy '(priority-down todo-state-up))))))
            result))))))
 

@@ -72,12 +72,12 @@ FILE defaults to the file the current buffer visits."
   "Create the task file of the heading at point and return its absolute path.
 Give the heading an ID and a TASK_FILE property, and save its buffer."
   (let* ((profile (or (org-entry-get nil "TASK_PROFILE" t)
-                      (user-error "No TASK_PROFILE: add \"#+PROPERTY: TASK_PROFILE <company>\" to this file")))
+                      (user-error "Sem TASK_PROFILE: adicione \"#+PROPERTY: TASK_PROFILE <empresa>\" a este arquivo")))
          (title (org-get-heading t t t t))
          (rel (me/task-dated-file profile "tasks" (format-time-string "%Y-%m-%d") title))
          (file (me/org-file rel)))
     (when (file-exists-p file)
-      (user-error "Task file already exists: %s" rel))
+      (user-error "O arquivo da task já existe: %s" rel))
     (let ((source-id (org-id-get-create)))
       (make-directory (file-name-directory file) t)
       (with-temp-file file
@@ -102,15 +102,15 @@ Refresh the summary table of the task file after opening it."
   (interactive)
   (let* ((marker (cond ((derived-mode-p 'org-agenda-mode)
                         (or (org-get-at-bol 'org-hd-marker)
-                            (user-error "No task on this line")))
+                            (user-error "Não há task nesta linha")))
                        ((derived-mode-p 'org-mode) (point-marker))
-                       (t (user-error "Not in an Org or agenda buffer"))))
+                       (t (user-error "Este buffer não é Org nem agenda"))))
          (file (org-with-point-at marker
                  (org-back-to-heading t)
                  (let ((rel (org-entry-get nil "TASK_FILE")))
                    (if rel (me/org-file rel) (me/task--create))))))
     (unless (file-exists-p file)
-      (user-error "TASK_FILE points to a missing file: %s" file))
+      (user-error "TASK_FILE aponta para um arquivo que não existe: %s" file))
     (find-file file)
     (ignore-errors (org-update-all-dblocks))
     (when (buffer-modified-p)

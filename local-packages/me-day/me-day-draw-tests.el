@@ -187,7 +187,7 @@ Before Emacs 31 `svg-print' puts a space before each text, dropped here."
   (let ((xml (me-day-draw-tests--xml me/day-sample)))
     (dolist (text '("Fila sugerida" "Revisar MR do checkout" "prioridade A"
                     "Precisa de você" "agente espera você" "Entregas" "Checkout novo"
-                    "6 dias · em risco" "13/21" "Sprint" "dia 4 de 14" "tarefas fechadas"))
+                    "6 dias · em risco" "13/21" "Sprint" "dia 4 de 14" "tasks fechadas"))
       (should (string-match-p (regexp-quote text) xml))))
   (should-not (string-match-p "Inbox" (me-day-draw-tests--xml (me-day-draw-tests--with :needs nil :inbox 63))))
   (should (string-match-p "[+]2 hoje"
@@ -414,7 +414,7 @@ Before Emacs 31 `svg-print' puts a space before each text, dropped here."
 
 (ert-deftest me-day-draw-sprint-keeps-the-heatmap ()
   (pcase-dolist (`(,data ,width ,height) (me-day-draw-tests--cases))
-    (should (string-match-p "tarefas fechadas" (me-day-draw-tests--xml data width height)))
+    (should (string-match-p "tasks fechadas" (me-day-draw-tests--xml data width height)))
     ;; the 81 days up to today; the other rounded marks are the 10 wide bars of the needs
     (should (= 81 (seq-count (lambda (rect) (and (equal (dom-attr rect 'rx) 5)
                                                  (not (equal (dom-attr rect 'width) 10))))

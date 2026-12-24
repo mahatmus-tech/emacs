@@ -186,7 +186,7 @@ BACK is the prefix argument."
                                   (lambda (panel name) (equal (nth 2 panel) name)))
                     (if back 0 -1))))
     (unless panels
-      (user-error "No panel command is defined"))
+      (user-error "Nenhum comando de painel definido"))
     (me/panel--open (nth 1 (nth (mod (+ index (if back -1 1)) (length panels)) panels)))))
 
 ;;; Sections
@@ -251,7 +251,7 @@ In a panel without sections ask `imenu' instead, and in one that sets
     (let* ((sections (mapcar (lambda (section) (cons (me/panel--label section) section))
                              (oref magit-root-section children)))
            (name (completing-read
-                  "Section: "
+                  "Seção: "
                   (lambda (string predicate action) ;. keep the order of the buffer
                     (if (eq action 'metadata)
                         '(metadata (display-sort-function . identity)

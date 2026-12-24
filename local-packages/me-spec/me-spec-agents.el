@@ -838,7 +838,7 @@ a change, from `me/spec-runs--of-subagents', read on each call."
   "Type a reference to the OpenSpec item with ID into a session you pick.
 The text names the item, its owner and its source line, ready for your
 question; nothing is submitted."
-  (interactive (list (or (me/spec--id-at-point) (read-string "OpenSpec ID: "))))
+  (interactive (list (or (me/spec--id-at-point) (read-string "ID OpenSpec: "))))
   (let ((item (me/spec--read-item id)))
     (me/spec-agents-send
      (me/spec-agents--choose "Enviar para a sessão: " (plist-get item :source))

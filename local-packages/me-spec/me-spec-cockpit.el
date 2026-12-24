@@ -1078,15 +1078,21 @@ running."
               "  " (me/spec-cockpit--face ago 'shadow)
               "\n"))))
 
+(defun me/spec-cockpit--change-dir (change &optional cwd)
+  "Return the directory of CHANGE: in the store, else under CWD, or nil.
+CWD is where a run works; its openspec directory may be of another store."
+  (or (me/spec-org--change-dir change)
+      (and cwd
+           (let ((dir (expand-file-name (concat "openspec/changes/" change) cwd)))
+             (and (file-directory-p dir) dir)))))
+
 (defun me/spec-cockpit--progress (run)
   "Return \"N/M tasks\" of the change the subagent of RUN applies, or nil.
 The change is read from the store, else from the openspec directory
 where the subagent works."
   (let* ((change (plist-get run :change))
-         (dir (or (me/spec-org--change-dir change)
-                  (and (plist-get run :cwd)
-                       (expand-file-name (concat "openspec/changes/" change) (plist-get run :cwd))))))
-    (when (and dir (file-directory-p dir))
+         (dir (me/spec-cockpit--change-dir change (plist-get run :cwd))))
+    (when dir
       (let ((tasks (me/spec-cockpit--tasks dir change)))
         (format "%d/%d tasks" (plist-get tasks :done) (plist-get tasks :total))))))
 
@@ -1488,12 +1494,13 @@ line number when the entry is gone.  Outside the cockpit buffer signal a
   "Show the rendered source of the entry at point.
 A question or a task opens its own block; a feature, goal item or
 deferred line opens the feature's goal.md; a change or a delivery opens
-its tasks.md; an autopilot report line opens the report, a decision
-the change's design.md;
-an Org task goes to its heading; an agent switches to its buffer, and a
-subagent to that of its session.
-When that file does not exist (a feature with only a state file, a change
-whose tasks all moved to tasks.done.md) signal a `user-error'."
+its tasks.md, taken from the openspec directory where its run works
+when the store does not have it; an autopilot report line opens the
+report, a decision the change's design.md; an Org task goes to its
+heading; an agent switches to its buffer, and a subagent to that of its
+session.
+When that file does not exist (a feature with only a state file, a
+change whose tasks all moved to tasks.done.md) signal a `user-error'."
   (interactive)
   (let* ((section (magit-current-section))
          (type (and section (oref section type)))
@@ -1524,9 +1531,14 @@ whose tasks all moved to tasks.done.md) signal a `user-error'."
            (user-error "%s não tem goal.md" name))
          (me/spec--show-file (format "%s/goal.md" name) file)))
       ((or 'change 'delivery)
-       (let ((file (expand-file-name "tasks.md"
-                                     (or (me/spec-org--change-dir value)
-                                         (expand-file-name value store)))))
+       (let ((file (expand-file-name
+                    "tasks.md"
+                    (or (me/spec-cockpit--change-dir value)
+                        (seq-some (lambda (run)
+                                    (and (equal (plist-get run :change) value)
+                                         (me/spec-cockpit--change-dir value (plist-get run :cwd))))
+                                  (me/spec-runs))
+                        (expand-file-name value store)))))
          (unless (file-readable-p file)
            (user-error "%s não tem tasks.md" value))
          (me/spec--show-file (format "%s/tasks.md" value) file)))
@@ -1754,7 +1766,7 @@ the verify script of opsx-autopilot looks for it."
      (lambda (start _end)
        (goto-char start)
        (unless (looking-at "- \\[\\( \\)\\] [0-9.]+ (user) ")
-         (me/spec-cockpit--refuse "%s não é uma tarefa sua em aberto" id))
+         (me/spec-cockpit--refuse "%s não é uma task sua em aberto" id))
        (replace-match "x" t t nil 1)
        (forward-line 1)
        (goto-char (if (re-search-forward "^\\(?:#\\|- \\[\\)" nil t)
@@ -1763,7 +1775,7 @@ the verify script of opsx-autopilot looks for it."
        (skip-chars-backward " \t\n")
        (end-of-line)
        (insert (format-time-string "\n  - Evidence: confirmed by the user (%F)"))
-       (format "tarefa %s confirmada" id)))))
+       (format "task %s confirmada" id)))))
 
 (defun me/spec-cockpit-accept ()
   "Accept the decision the supervisor or Claude took on the question at point.

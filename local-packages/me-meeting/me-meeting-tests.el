@@ -111,6 +111,12 @@ the root, the template is in place and the TODO keywords are the real ones."
     (me-meeting-tests--visit-first-heading root "b.org")
     (should-error (me/meeting-open) :type 'user-error)))
 
+(ert-deftest me-meeting-open-on-a-line-without-an-event-says-so ()
+  (with-temp-buffer
+    (org-agenda-mode)
+    (should (equal (cadr (should-error (me/meeting-open) :type 'user-error))
+                   "Não há evento nesta linha"))))
+
 (ert-deftest me-meeting-actions-become-inbox-todos-once ()
   (me-meeting-tests--with-root
       `(("gcal.org" . ,me-meeting-tests--calendar)

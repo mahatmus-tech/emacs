@@ -812,23 +812,30 @@
       (should (equal (me-day-decide-tests--body)
                      '("desde 17/12: 0 fechadas · abertas 8 → 5"
                        "⚑ Entrega  prazo 2026-12-10 · não termina"
-                       "Sugestão: Roteiro · marco venceu há 14 dias"
                        "NEXT  Ligar\nTODO  [#A] Roteiro\nTODO  Medir  agendada 2026-12-28\nWAIT  Resposta  prazo 2026-12-30")))
-      (me-day-decide-tests--has "Projeto · 1 marco atrasado · nada fechado em 14 dias" "y sugestão"
+      (me-day-decide-tests--has "Projeto · 1 marco atrasado · nada fechado em 14 dias" "e escolher"
                                 "x x deixar como está")
       (with-current-buffer "*Zerar*"
         (goto-char (point-min))
         (dolist (title '("Entrega" "Ligar" "Roteiro" "Medir" "Resposta"))
           (search-forward title)
           (let ((task (get-text-property (line-beginning-position) 'me/decide-task)))
-            (if (and (equal title "Roteiro")
-                     (string-prefix-p "Sugestão" (buffer-substring (line-beginning-position) (point))))
-                (progn (should-not task)
-                       (search-forward title)
-                       (setq task (get-text-property (line-beginning-position) 'me/decide-task))
-                       (should (equal (car task) title)))
-              (should (equal (car task) title)))
+            (should (equal (car task) title))
             (should (equal (org-with-point-at (cdr task) (org-get-heading t t t t)) title))))))))
+
+(ert-deftest me-day-decide-week-project-suggests-only-without-a-next ()
+  "With a task in NEXT there is no suggestion, and no key for one."
+  (me-day-decide-tests--week-round '(("inbox.org" . "") ("loja.org" . "* NEXT A1\n* TODO A2\n"))
+    (let ((text (me-day-decide-tests--text)))
+      (should-not (string-search "Sugestão" text))
+      (should-not (string-search "y sugestão" text))
+      (should (string-search "e escolher" text))))
+  (me-day-decide-tests--week-round '(("inbox.org" . "") ("loja.org" . "* TODO A1\n* TODO A2\n"))
+    (me-day-decide-tests--has "Sugestão: A1" "y sugestão para NEXT · e escolher")
+    (with-current-buffer "*Zerar*"
+      (goto-char (point-min))
+      (search-forward "Sugestão:")
+      (should (eq (get-text-property (1- (point)) 'face) 'success)))))
 
 (ert-deftest me-day-decide-week-project-without-a-balance-says-the-closed ()
   "A short history and a file of two companies give only the closed count."
@@ -1202,9 +1209,6 @@
                                 '("prazo 2026-12-10" error)
                                 '("Entrega" nil)
                                 '(" · fim em" shadow)
-                                '("Sugestão:" success)
-                                '("Hoje" nil)
-                                '(" · agendada" shadow)
                                 '("NEXT" success)
                                 '("Ligar" nil)
                                 '("agendada 2026-12-20" error)

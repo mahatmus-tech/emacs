@@ -406,8 +406,8 @@ last 14 days.  MORE-TODAY counts the tasks due that did not fit."
 
 (defconst me/day--counted ;> the kinds of the queue of decisions that take one row with a count
   '((question "pergunta" "perguntas" "OpenSpec · esperam sua resposta")
-    (change "change" "changes" "OpenSpec · só faltam tarefas suas")
-    (late "atrasado" "atrasados" "tarefas e marcos vencidos")
+    (change "change" "changes" "OpenSpec · só faltam tasks suas")
+    (late "atrasado" "atrasados" "tasks e marcos vencidos")
     (inbox "no Inbox" "no Inbox" "a processar"))
   "Each (KIND ONE MANY DETAIL): the row that counts the items of KIND.")
 
@@ -827,7 +827,7 @@ The drawing has no point to speak for it, so one must be selected."
   (let* ((number (- last-command-event ?0))
          (task (nth (1- number) (plist-get me/day--data :queue))))
     (unless task
-      (user-error "Não há tarefa %d na fila" number))
+      (user-error "Não há task %d na fila" number))
     (me/day--open (plist-get task :target))))
 
 (defun me/day-open-mouse (event)

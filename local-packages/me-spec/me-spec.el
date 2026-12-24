@@ -38,7 +38,7 @@ configured: the commands stop with a message instead of searching."
 (defun me/spec--store ()
   "Return the expanded `me/spec-store', or signal a `user-error' when unset."
   (unless me/spec-store
-    (user-error "Set me/spec-store (local.el) to the store's openspec directory"))
+    (user-error "Defina me/spec-store (local.el) com o diretório openspec do store"))
   (expand-file-name me/spec-store))
 
 ;;; Parsing
@@ -397,7 +397,7 @@ in place, so the reading view (`org-mode-hook') applies."
   (let ((buffer (get-buffer-create me/spec-buffer-name))
         (org (me/spec--pandoc markdown)))
     (unless org
-      (message "pandoc failed; showing Markdown"))
+      (message "o pandoc falhou; mostrando o Markdown"))
     (with-current-buffer buffer
       (when (bound-and-true-p view-mode)
         (view-mode -1))
@@ -451,7 +451,7 @@ gone from its file."
                           (me/spec--item-markdown fresh)
                           (plist-get fresh :source)
                           (plist-get fresh :line)))
-      (message "OpenSpec item %s is gone from %s"
+      (message "O item OpenSpec %s sumiu de %s"
                (plist-get item :id) (plist-get item :source))
       nil)))
 
@@ -570,9 +570,9 @@ selection rests for 0.25 seconds."
          (candidates (cdr found)))
     (require 'consult)
     (unless candidates
-      (user-error "No OpenSpec items found for this context"))
+      (user-error "Nenhum item OpenSpec neste contexto"))
     (consult--read candidates
-                   :prompt "OpenSpec item: "
+                   :prompt "Item OpenSpec: "
                    :initial id
                    :group #'me/spec--group
                    :state (me/spec--lookup-state)
@@ -615,14 +615,14 @@ candidates are offered with ID as the initial input."
          (owner (me/spec--owner-at-point
                  (delete-dups (mapcar (lambda (c) (plist-get (funcall item-of c) :owner))
                                       exact)))))
-    (cond ((null candidates) (user-error "No OpenSpec items found for this context"))
+    (cond ((null candidates) (user-error "Nenhum item OpenSpec neste contexto"))
           ((or (= (length exact) 1)
                (and owner (equal (plist-get (funcall item-of (car exact)) :owner) owner)))
            (funcall item-of (car exact)))
           (t (require 'consult)
              (funcall item-of
                       (consult--read candidates
-                                     :prompt "OpenSpec item: "
+                                     :prompt "Item OpenSpec: "
                                      :initial id
                                      :group #'me/spec--group
                                      :lookup #'consult--lookup-member
@@ -634,7 +634,7 @@ candidates are offered with ID as the initial input."
 A question lands after the label of its \"- Answer:\" line; any other
 item on its first line.  Signal a `user-error' when ITEM is gone."
   (let ((fresh (or (me/spec--current-item item)
-                   (user-error "%s is gone from %s" (plist-get item :id)
+                   (user-error "%s sumiu de %s" (plist-get item :id)
                                (plist-get item :source)))))
     (find-file-other-window (plist-get fresh :source))
     (widen)
@@ -648,13 +648,13 @@ item on its first line.  Signal a `user-error' when ITEM is gone."
 ;;;###autoload
 (defun me/spec-show-id (id)
   "Show the OpenSpec item with ID, read for the current line."
-  (interactive (list (or (me/spec--id-at-point) (read-string "OpenSpec ID: "))))
+  (interactive (list (or (me/spec--id-at-point) (read-string "ID OpenSpec: "))))
   (me/spec--show-item (me/spec--read-item id)))
 
 ;;;###autoload
 (defun me/spec-visit-id (id)
   "Visit the source of the OpenSpec item with ID, ready to write."
-  (interactive (list (or (me/spec--id-at-point) (read-string "OpenSpec ID: "))))
+  (interactive (list (or (me/spec--id-at-point) (read-string "ID OpenSpec: "))))
   (me/spec--visit-item (me/spec--read-item id)))
 
 ;;; Artifacts
@@ -734,7 +734,7 @@ Signal a `user-error' when the answer is not a key of ALIST, which
                   nil t))
          (cell (assoc choice alist)))
     (unless cell
-      (user-error "No choice made"))
+      (user-error "Nada escolhido"))
     (cdr cell)))
 
 (defun me/spec--show-file (title file)
@@ -762,9 +762,9 @@ goal, decisions, report and latest round."
          (scope (me/spec--scope (car context) (cdr context)))
          (entries (me/spec--artifact-owners scope)))
     (unless entries
-      (user-error "No OpenSpec change or feature found"))
+      (user-error "Nenhuma change ou feature OpenSpec"))
     (let* ((owner (me/spec--read-ordered
-                   "OpenSpec change or feature: "
+                   "Change ou feature OpenSpec: "
                    (mapcar (lambda (entry)
                              (cons (format "%s  (%s)" (plist-get entry :name)
                                            (plist-get entry :kind))
@@ -773,9 +773,9 @@ goal, decisions, report and latest round."
            (dir (plist-get owner :dir))
            (files (me/spec--artifact-files dir (plist-get owner :kind))))
       (unless files
-        (user-error "No artifacts in %s" (plist-get owner :name)))
+        (user-error "%s não tem artefatos" (plist-get owner :name)))
       (let* ((rel (me/spec--read-ordered
-                   (format "%s file: " (plist-get owner :name))
+                   (format "Arquivo de %s: " (plist-get owner :name))
                    (mapcar (lambda (file) (cons file file)) files)))
              (file (expand-file-name rel dir)))
         (me/spec--show-file (format "%s/%s" (plist-get owner :name) rel) file)

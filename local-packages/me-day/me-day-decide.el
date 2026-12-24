@@ -150,7 +150,7 @@ open inbox tasks (`inbox') and waiting tasks (`wait').  Each is a plist
                (let ((name (plist-get change :change))
                      (open (plist-get change :open)))
                  (me/day--decision 'change name
-                                   (format "%d tarefa%s sua%s" (length open)
+                                   (format "%d task%s sua%s" (length open)
                                            (if (cdr open) "s" "") (if (cdr open) "s" ""))
                                    (concat "change::" name) t (car open) change)))
              (plist-get waiting :changes))
@@ -287,7 +287,7 @@ open tasks and a reason of `me/day--project-reasons'."
 
 (defconst me/decide--kinds
   '((clock . "Relógio rodando") (today . "Para hoje") ;. only in the round that closes the day
-    (agent . "Agente esperando") (question . "Pergunta") (change . "Change com tarefas suas")
+    (agent . "Agente esperando") (question . "Pergunta") (change . "Change com tasks suas")
     (finished . "Agente terminou") (late . "Atrasado") (inbox . "Inbox") (wait . "Em WAIT")
     (project . "Projeto")) ;. only in the round of the week
   "The name of each kind of item, in the order of the queue.")
@@ -509,7 +509,8 @@ NEXT are left out."
          (tasks (seq-remove (lambda (task) (member (plist-get task :marker) shown))
                             (plist-get project :tasks)))
          (next-p (lambda (task) (equal (plist-get task :state) "NEXT")))
-         (suggested (me/decide--project-next project)))
+         (suggested (and (not (plist-get project :next)) ;. `y' refuses there
+                         (me/decide--project-next project))))
     (string-join
      (delq nil
            (list
@@ -564,9 +565,10 @@ NEXT are left out."
             ('question (if (plist-get (plist-get item :item) :review)
                            "y aceitar · e responder · RET abrir · x x adiar"
                          "e responder · RET abrir · x x adiar"))
-            ('change "y confirmar a primeira tarefa · RET abrir tasks.md · x x adiar")
+            ('change "y confirmar a primeira task · RET abrir tasks.md · x x adiar")
             ((or 'agent 'finished) "RET abrir a sessão")
-            ('project (concat "y sugestão para NEXT · e escolher · t estado · s agendar · d prazo · "
+            ('project (concat (unless (plist-get (plist-get item :item) :next) "y sugestão para NEXT · ")
+                              "e escolher · t estado · s agendar · d prazo · "
                               ", prioridade · z nota · w mover · i relógio · m marcar · RET abrir · "
                               "x x deixar como está"))
             (_ (concat "t estado · s agendar · d prazo · , prioridade · z nota · w mover · i relógio · m marcar · RET abrir"

@@ -751,36 +751,36 @@
   ;; Custom agenda views — "W"/"H" (one per me/org-agenda-categories item with has-agenda-view) spliced in below
   (org-agenda-custom-commands
    (append
-    '(("d" "Today"
+    '(("d" "Hoje"
        ((agenda "" ((org-agenda-span 'day)
                     (org-agenda-sorting-strategy '(priority-down category-keep time-up))))
         (todo "NEXT"
-              ((org-agenda-overriding-header "Next Actions")
+              ((org-agenda-overriding-header "Próximas (NEXT)")
                (org-agenda-sorting-strategy '(priority-down category-keep))))
         (todo "INBOX"
-              ((org-agenda-overriding-header "Inbox — needs review")))))
-      ("u" "Upcoming (7 days)"
+              ((org-agenda-overriding-header "Inbox a revisar")))))
+      ("u" "Próximos 7 dias"
        ((agenda "" ((org-agenda-span 7)
                     (org-agenda-start-on-weekday nil)
                     (org-agenda-sorting-strategy '(priority-down time-up category-keep)))))))
     (me/org-agenda-view-entries)
     (me/org-agenda-dashboard-entries) ;. "D": milestones by deadline, active tasks grouped by outline path, one block per cross-cutting tag
-    '(("I" "Inbox Review"
+    '(("I" "Revisão do inbox"
        ((todo "INBOX"
-              ((org-agenda-overriding-header "All unprocessed inbox items")
+              ((org-agenda-overriding-header "Inbox sem processar")
                (org-agenda-sorting-strategy '(ts-up priority-down))))))
-      ("A" "All Active"
+      ("A" "Tudo que está ativo"
        ((todo "TODO|NEXT|WAIT"
-              ((org-agenda-overriding-header "All active tasks")
+              ((org-agenda-overriding-header "Tasks ativas")
                (org-agenda-sorting-strategy '(priority-down todo-state-up category-keep))))))
-      ("P" "Priority P1 [#A]"
+      ("P" "Prioridade P1 [#A]"
        ((todo "TODO|NEXT"
-              ((org-agenda-overriding-header "P1 — Urgent [#A]")
+              ((org-agenda-overriding-header "P1, urgente [#A]")
                (org-agenda-skip-function
                 '(org-agenda-skip-entry-if 'notregexp "\\[#A\\]"))))))
-      ("X" "Tasks without a ticket" ;. open tasks that have a task file (TASK_FILE) and were never sent to the team's system (no TASK_REF)
+      ("X" "Tasks sem ticket" ;. open tasks that have a task file (TASK_FILE) and were never sent to the team's system (no TASK_REF)
        ((tags-todo "TASK_FILE={.+}-TASK_REF={.+}"
-                   ((org-agenda-overriding-header "Task file, no ticket yet"))))))))
+                   ((org-agenda-overriding-header "Arquivo de task ainda sem ticket"))))))))
   :config
   (setq org-agenda-files ;. every .org under agenda/ (gcal-*.org included); nil when the root doesn't exist yet
         (let ((dir (me/org-file "agenda")))

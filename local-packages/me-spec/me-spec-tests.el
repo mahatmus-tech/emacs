@@ -309,7 +309,7 @@ b2, c1 and c2, and the archived change 2026-01-01-old."
             (should (string-match-p (regexp-quote "**bold** text") (buffer-string)))
             (should (string-prefix-p "#+TITLE: D1 feat\n" (buffer-string)))
             (should buffer-read-only))
-          (should (member "pandoc failed; showing Markdown" messages)))
+          (should (member "o pandoc falhou; mostrando o Markdown" messages)))
       (when (buffer-live-p buf) (kill-buffer buf))
       (delete-directory empty t))))
 
@@ -508,7 +508,7 @@ b2, c1 and c2, and the archived change 2026-01-01-old."
                  (lambda (fmt &rest args)
                    (push (apply #'format fmt args) messages))))
         (should-not (me/spec--show-item item)))
-      (should (member (format "OpenSpec item 1.2 is gone from %s" f) messages))
+      (should (member (format "O item OpenSpec 1.2 sumiu de %s" f) messages))
       (should-not (get-buffer me/spec-buffer-name)))))
 
 (ert-deftest me-spec-candidates ()
