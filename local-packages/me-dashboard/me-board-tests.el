@@ -404,9 +404,9 @@ Bind `root'.  The second sprint starts today, so yesterday is the previous one.
             (save-excursion
               (goto-char (overlay-start overlay))
               (string-trim (buffer-substring-no-properties (point) (line-end-position)))))
-          (sort (seq-filter (lambda (overlay) (overlay-get overlay 'me/panel-mark))
-                            (overlays-in (point-min) (point-max)))
-                :key #'overlay-start)))
+          (seq-sort-by #'overlay-start #'< ;. `sort' takes :key only from Emacs 30 on
+                       (seq-filter (lambda (overlay) (overlay-get overlay 'me/panel-mark))
+                                   (overlays-in (point-min) (point-max))))))
 
 (ert-deftest me-board-marks-survive-a-refresh-and-leave-with-the-card ()
   (me-board-tests--with-root
