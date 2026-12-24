@@ -19,6 +19,8 @@ In this order, for the active [[file:Dashboard-and-Board.org::*Panel keys][scope
 
 The day panel's /Precisa de você/ tile counts the same queue, kind by kind.
 
+In =*Zerar*= a colour of the theme says what asks for action: the error colour what is late; the warning colour what is at risk or waits for you; the success colour =NEXT=, the suggestion and what is planned or running; the colour of done tasks what was closed or finished. Only a kind, a reason, a state, a date, a count or a mark takes one, never a title, and every state is also said in words.
+
 * Keys
 
 Every [[file:Keybindings.org::*Panels (day, zerar, dashboard, board, cockpit, daily)][key of the panels]] keeps its meaning here. =n= and =p= skip to the next and the previous item, going round, and =j= picks one by its title. =/= shows one kind only and =c= all of them again. =RET=, =o= and =SPC= open the source: the session, the question on its answer line, the =tasks.md= on its first open task, or the Org heading.

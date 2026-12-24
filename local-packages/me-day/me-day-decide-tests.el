@@ -1141,5 +1141,156 @@
     (me-day-decide-tests--keys "u")
     (should (equal (me-day-decide-tests--shown) "casa"))))
 
+;;; The colours of the states
+
+(defun me-day-decide-tests--face (string)
+  "Return the foremost face of the first STRING in *Zerar*."
+  (with-current-buffer "*Zerar*"
+    (save-excursion
+      (goto-char (point-min))
+      (search-forward string)
+      (car (ensure-list (get-text-property (match-beginning 0) 'face))))))
+
+(defun me-day-decide-tests--faces (&rest pairs)
+  "Check the face of each STRING of PAIRS, (STRING FACE), in *Zerar*."
+  (dolist (pair pairs)
+    (should (equal (list (car pair) (me-day-decide-tests--face (car pair))) pair))))
+
+(defconst me-day-decide-tests--risky
+  '(("inbox.org" . "")
+    ("loja.org" . "* TODO Entrega :milestone:\nDEADLINE: <2026-12-10 Thu>\n** TODO A1\n* TODO Feira :milestone:\nDEADLINE: <2026-12-30 Wed>\n** TODO A2\n"))
+  "A project with a late milestone, one at risk, nothing closed and no NEXT.")
+
+(ert-deftest me-day-decide-colours-say-the-kind-of-a-late-task-and-of-a-question ()
+  (me-day-decide-tests--panel '(("inbox.org" . "") ("loja.org" . "* TODO Pagar\nSCHEDULED: <2026-12-21 Mon>\n"))
+    (me/decide)
+    (me-day-decide-tests--faces '("Atrasado" error) '("1 de 1" shadow) '("Pagar" me/decide-title)))
+  (me-day-decide-tests--panel '(("inbox.org" . ""))
+    (me-day-decide-tests--write "features/fa/decisions.md" me-day-decide-tests--question)
+    (me/decide)
+    (me-day-decide-tests--faces '("Pergunta" warning) '("1 de 2" shadow))))
+
+(ert-deftest me-day-decide-colours-say-the-reasons-of-a-project ()
+  (me-day-decide-tests--week-round me-day-decide-tests--risky
+    (me-day-decide-tests--faces '("Projeto" shadow)
+                                '("1 marco atrasado" error)
+                                '("1 marco em risco" warning)
+                                '("nada fechado" shadow)
+                                '("sem NEXT" warning)
+                                '("1 de 1" shadow)
+                                '("loja" me/decide-title))
+    (should (string-search "Projeto · 1 marco atrasado · 1 marco em risco · nada fechado em 14 dias · sem NEXT · 1 de 1\n\nloja\n\n"
+                           (me-day-decide-tests--text)))))
+
+;;;; The body
+
+(defconst me-day-decide-tests--states
+  `(("inbox.org" . "")
+    ("loja.org" . ,(concat "* TODO Entrega :milestone:\nDEADLINE: <2026-12-10 Thu>\n** TODO Roteiro\n"
+                           "* NEXT Ligar\nSCHEDULED: <2026-12-20 Sun> DEADLINE: <2026-12-30 Wed>\n"
+                           "* TODO Hoje\nSCHEDULED: <2026-12-24 Thu>\n"
+                           "* WAIT Resposta\nDEADLINE: <2026-12-18 Fri>\n"
+                           me-day-decide-tests--closed)))
+  "A project with a late milestone and every state and kind of date.")
+
+(ert-deftest me-day-decide-colours-say-the-states-of-a-project ()
+  (me-day-decide-tests--week-round me-day-decide-tests--states
+    (me-day-decide-tests--faces '("1 marco atrasado" error)
+                                '("1 fechada" org-done)
+                                '("desde " nil)
+                                '("⚑" error)
+                                '("prazo 2026-12-10" error)
+                                '("Entrega" nil)
+                                '(" · fim em" shadow)
+                                '("Sugestão:" success)
+                                '("Hoje" nil)
+                                '(" · agendada" shadow)
+                                '("NEXT" success)
+                                '("Ligar" nil)
+                                '("agendada 2026-12-20" error)
+                                '("prazo 2026-12-30" shadow)
+                                '("TODO" nil)
+                                '("Roteiro" nil)
+                                '("agendada 2026-12-24" shadow) ;. today is not late
+                                '("WAIT" warning)
+                                '("prazo 2026-12-18" shadow)))) ;. the queue does not count it late
+
+(ert-deftest me-day-decide-colours-say-a-milestone-at-risk-and-a-closed-count-of-0 ()
+  (me-day-decide-tests--week-round
+      '(("inbox.org" . "")
+        ("loja.org" . "* TODO Feira :milestone:\nDEADLINE: <2026-12-30 Wed>\n** TODO A2\n"))
+    (me-day-decide-tests--faces '("1 marco em risco" warning)
+                                '("⚑" warning)
+                                '("prazo 2026-12-30" warning)
+                                '("Feira" nil)
+                                '("0 fechadas" nil))))
+
+(ert-deftest me-day-decide-colours-say-the-states-of-the-other-kinds ()
+  (me-day-decide-tests--panel
+      '(("inbox.org" . "")
+        ("loja.org" . "* NEXT Pagar\nSCHEDULED: <2026-12-21 Mon> DEADLINE: <2026-12-30 Wed>\nnota\n"))
+    (me/decide)
+    (me-day-decide-tests--faces '("NEXT" success) '("agendada <2026-12-21" error)
+                                '("prazo <2026-12-30" shadow) '("nota" nil))
+    (should (string-search "NEXT  agendada <2026-12-21 Mon>  prazo <2026-12-30 Wed>\nnota"
+                           (me-day-decide-tests--text))))
+  (me-day-decide-tests--panel
+      '(("inbox.org" . "") ("loja.org" . "* WAIT Espera\nSCHEDULED: <2026-12-21 Mon>\n"))
+    (me/decide)
+    (me-day-decide-tests--faces '("Em WAIT" warning) '("WAIT · loja" shadow)
+                                '("WAIT  agendada" warning) '("agendada" shadow))))
+
+(ert-deftest me-day-decide-colours-keep-the-keys-on-their-task ()
+  (me-day-decide-tests--week-round me-day-decide-tests--states
+    (me-day-decide-tests--on-line "NEXT  Ligar")
+    (me-day-decide-tests--keys "m")
+    (me-day-decide-tests--has "● NEXT  Ligar")
+    (me-day-decide-tests--on-line "NEXT  Ligar")
+    (me-day-decide-tests--keys "m") ;. unmarks it
+    (should-not (string-search "marcada" (me-day-decide-tests--text)))
+    (me-day-decide-tests--keys "n")
+    (me-day-decide-tests--on-line "WAIT  Resposta")
+    (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) "DONE"))
+              ((symbol-function 'org-todo)
+               (let ((todo (symbol-function 'org-todo)))
+                 (lambda (&optional arg) (interactive) (funcall todo (or arg "DONE"))))))
+      (me-day-decide-tests--keys "t"))
+    (should (string-search "DONE Resposta" (me-day-decide-tests--read (expand-file-name "loja.org" root))))))
+
+;;;; The pages
+
+(ert-deftest me-day-decide-colours-head-the-page-of-tomorrow ()
+  (me-day-decide-tests--panel '(("inbox.org" . "") ("loja.org" . "* TODO A1\n"))
+    (me/day-close)
+    (me-day-decide-tests--faces '("Amanhã" me/panel-section)
+                                '(". Foco hoje" nil)
+                                '("Fechadas hoje (0)" me/panel-section)
+                                '("Adiadas (0)" me/panel-section)
+                                '("Em NEXT (0)" me/panel-section)
+                                '("Sugestões (" me/panel-section)
+                                '("nada" nil))))
+
+(ert-deftest me-day-decide-colours-head-the-page-of-the-week-and-count-what-waits ()
+  (me-day-decide-tests--week-round me-day-decide-tests--page
+    (me-day-decide-tests--keys "x x x x")
+    (me-day-decide-tests--faces '("Semana" me/panel-section)
+                                '("Fechadas desde" me/panel-section)
+                                '("loja  2" nil)
+                                '("Em NEXT (1)" me/panel-section)
+                                '("Deixados como estão (2)" me/panel-section)
+                                '("sem NEXT" warning)
+                                '("Ainda esperam" me/panel-section)
+                                '("inbox 2" warning)
+                                '("atrasadas 0" shadow)
+                                '("WAIT 1" warning)))
+  (me-day-decide-tests--week-round
+      '(("inbox.org" . "")
+        ("loja.org" . "* NEXT A\nSCHEDULED: <2026-12-21 Mon>\n* TODO B\nSCHEDULED: <2026-12-21 Mon>\n* TODO C\nSCHEDULED: <2026-12-21 Mon>\n"))
+    (me-day-decide-tests--keys "x x")
+    (me-day-decide-tests--faces '("inbox 0" shadow) '("atrasadas 3" error) '("WAIT 0" shadow))))
+
+(ert-deftest me-day-decide-colours-leave-the-day-panel-text ()
+  (should-not (next-property-change 0 (me/day--section "Ainda esperam" '("nada")))))
+
 (provide 'me-day-decide-tests)
 ;;; me-day-decide-tests.el ends here

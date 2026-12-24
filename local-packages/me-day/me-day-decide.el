@@ -211,6 +211,31 @@ milestones scheduled or due today (`today') and the late ones (`late')."
                          (me/day--late-decisions projects today)
                          (alist-get 'late inbox))))))
 
+;;; The colours of the states
+
+(defconst me/decide--faces ;> theme faces, never `me/panel-colors': text needs the contrast
+  '((late . error) (wait . warning) (plan . success) (done . org-done))
+  "The face of each meaning of `me/panel-colors' in the text of *Zerar*.")
+
+(defun me/decide--in (meaning text)
+  "Return TEXT in the face of MEANING, or as it is when MEANING is nil."
+  (if meaning
+      (propertize text 'face (alist-get meaning me/decide--faces))
+    text))
+
+(defun me/decide--state (state)
+  "Return the Org STATE in its colour, or nil without a state."
+  (and state (me/decide--in (pcase state ("NEXT" 'plan) ("WAIT" 'wait)) state)))
+
+(defun me/decide--date (state word day text)
+  "Return WORD and TEXT, a date of a task in STATE, in the colour of DAY.
+DAY is \"YYYY-MM-DD\".  It is late when before today, unless STATE is
+\"WAIT\": the queue does not count a waiting task as late."
+  (propertize (concat word " " text) 'face
+              (if (and (not (equal state "WAIT")) (string< day (me/dashboard--today)))
+                  (alist-get 'late me/decide--faces)
+                'shadow)))
+
 ;;; The round of the week
 
 (defun me/day--milestones-said (project risk one many)
@@ -225,12 +250,14 @@ In this order: its milestones late, then at risk; nothing closed in 14
 days; and open tasks in TODO with none in NEXT."
   (delq nil
         (list
-         (me/day--milestones-said project 'late "atrasado" "atrasados")
-         (me/day--milestones-said project 'risk "em risco" "em risco")
+         (when-let* ((said (me/day--milestones-said project 'late "atrasado" "atrasados")))
+           (me/decide--in 'late said))
+         (when-let* ((said (me/day--milestones-said project 'risk "em risco" "em risco")))
+           (me/decide--in 'wait said))
          (and (eql (plist-get project :closed14) 0) "nada fechado em 14 dias")
          (and (not (plist-get project :next))
               (seq-some (lambda (task) (equal (plist-get task :state) "TODO")) (plist-get project :tasks))
-              "sem NEXT"))))
+              (me/decide--in 'wait "sem NEXT")))))
 
 (defun me/day-week-items (&optional scope)
   "Return the projects of SCOPE to review, the items of the round of the week.
@@ -264,6 +291,11 @@ open tasks and a reason of `me/day--project-reasons'."
     (finished . "Agente terminou") (late . "Atrasado") (inbox . "Inbox") (wait . "Em WAIT")
     (project . "Projeto")) ;. only in the round of the week
   "The name of each kind of item, in the order of the queue.")
+
+(defconst me/decide--kind-meanings ;> nil, a project, stays subdued
+  '((late . late) (agent . wait) (question . wait) (change . wait) (inbox . wait) (wait . wait)
+    (clock . plan) (today . plan) (finished . done))
+  "The meaning of each kind of item, see `me/decide--faces'.")
 
 (defun me/decide--icon (kind)
   "Return the icon of the type of an item of KIND, or \"\"."
@@ -412,7 +444,9 @@ before; else only the closed count since that day."
          (closed (if balance
                      (plist-get balance :closed)
                    (me/dashboard--closed-since (plist-get project :closed-days) from))))
-    (concat (format "desde %s: %d fechada%s" (me/dashboard--short-day from) closed (if (= closed 1) "" "s"))
+    (concat (format "desde %s: " (me/dashboard--short-day from))
+            (me/decide--in (and (> closed 0) 'done)
+                           (format "%d fechada%s" closed (if (= closed 1) "" "s")))
             (and balance (format " · abertas %d → %d" (plist-get balance :before) (plist-get balance :open))))))
 
 (defun me/decide--project-next (project)
@@ -445,14 +479,15 @@ NEXT are left out."
     (me/decide--project-line
      (plist-get task :title) marker
      (org-with-point-at marker ;. the marks are read after it, in the panel
-       (let ((priority (plist-get task :priority))
+       (let ((state (plist-get task :state))
+             (priority (plist-get task :priority))
              (scheduled (me/org-milestone--date "SCHEDULED"))
              (deadline (me/org-milestone--date "DEADLINE")))
-         (concat (plist-get task :state) "  "
+         (concat (me/decide--state state) "  "
                  (and priority (format "[#%c] " priority))
                  (plist-get task :title)
-                 (and scheduled (concat "  agendada " scheduled))
-                 (and deadline (concat "  prazo " deadline))))))))
+                 (and scheduled (concat "  " (me/decide--date state "agendada" scheduled scheduled)))
+                 (and deadline (concat "  " (me/decide--date state "prazo" deadline deadline)))))))))
 
 (defun me/decide--project-milestones (project)
   "Return the milestones of PROJECT late or at risk, those it shows."
@@ -481,15 +516,17 @@ NEXT are left out."
             (me/decide--project-closed project)
             (and milestones
                  (mapconcat (lambda (m)
-                              (me/decide--project-line
-                               (plist-get m :title) (plist-get m :marker)
-                               (concat "⚑ " (plist-get m :title)
-                                       "  prazo " (plist-get m :deadline)
-                                       (when-let* ((forecast (plist-get m :forecast)))
-                                         (concat " · " forecast)))))
+                              (let ((face (me/dashboard--risk-face (plist-get m :risk))))
+                                (me/decide--project-line
+                                 (plist-get m :title) (plist-get m :marker)
+                                 (concat (propertize "⚑" 'face face) " " (plist-get m :title)
+                                         "  " (propertize (concat "prazo " (plist-get m :deadline)) 'face face)
+                                         (when-let* ((forecast (plist-get m :forecast)))
+                                           (propertize (concat " · " forecast) 'face 'shadow))))))
                             milestones "\n"))
             (and suggested
-                 (format "Sugestão: %s · %s" (plist-get (car suggested) :title) (cdr suggested)))
+                 (format "%s %s%s" (me/decide--in 'plan "Sugestão:") (plist-get (car suggested) :title)
+                         (propertize (concat " · " (cdr suggested)) 'face 'shadow)))
             (and tasks
                  (mapconcat #'me/decide--project-task
                             (append (seq-filter next-p tasks) (seq-remove next-p tasks))
@@ -511,9 +548,9 @@ NEXT are left out."
                (end (save-excursion (outline-next-heading) (point))))
            (org-end-of-meta-data t)
            (string-join
-            (cons (string-join (delq nil (list state
-                                               (and scheduled (concat "agendada " scheduled))
-                                               (and deadline (concat "prazo " deadline))))
+            (cons (string-join (delq nil (list (me/decide--state state)
+                                               (and scheduled (me/decide--date state "agendada" (substring scheduled 1 11) scheduled))
+                                               (and deadline (me/decide--date state "prazo" (substring deadline 1 11) deadline))))
                                "  ")
                   (seq-take (split-string (string-trim (buffer-substring-no-properties
                                                         (min (point) end) end))
@@ -574,9 +611,13 @@ first of the queue of the day panel that are not in NEXT."
       (me/decide--week-page)
     (me/decide--tomorrow-page)))
 
+(defun me/decide--heading (title)
+  "Return TITLE as the heading of a section of a page."
+  (propertize title 'face 'me/panel-section))
+
 (defun me/decide--page-part (title lines &optional count)
   "Insert the part TITLE of a page over LINES, with COUNT, their number when nil."
-  (insert (me/day--section (format "%s (%d)" title (or count (length lines)))
+  (insert (me/day--section (me/decide--heading (format "%s (%d)" title (or count (length lines))))
                            (or lines '("nada")))))
 
 (defun me/decide--put-off-items ()
@@ -594,7 +635,8 @@ first of the queue of the day panel that are not in NEXT."
 (defun me/decide--tomorrow-page ()
   "Insert the page of tomorrow."
   (let ((page (me/decide--tomorrow)))
-    (insert (format "Amanhã. Foco hoje: %s.\n" (me/day--focus-time (plist-get page :focus))))
+    (insert (me/decide--heading "Amanhã")
+            (format ". Foco hoje: %s.\n" (me/day--focus-time (plist-get page :focus))))
     (me/decide--page-part "Fechadas hoje"
                           (mapcar (lambda (task) (format "%s  %s" (me/day--clock (plist-get task :minute))
                                                          (plist-get task :title)))
@@ -624,8 +666,13 @@ same day, so both add up."
                           collect (format "%s  %d" (plist-get project :label) n)
                           and do (cl-incf total n)))
          (waiting (me/day-decisions me/panel-scope))
-         (count (lambda (kind) (seq-count (lambda (item) (eq (plist-get item :kind) kind)) waiting))))
-    (insert "Semana\n")
+         (count (lambda (word kind) ;. a count over zero takes the colour of its kind
+                  (let ((n (seq-count (lambda (item) (eq (plist-get item :kind) kind)) waiting)))
+                    (propertize (format "%s %d" word n) 'face
+                                (if (> n 0)
+                                    (alist-get (alist-get kind me/decide--kind-meanings) me/decide--faces)
+                                  'shadow))))))
+    (insert (me/decide--heading "Semana") "\n")
     (when balance
       (insert "\n")
       (me/dashboard--insert-balance balance t))
@@ -634,9 +681,9 @@ same day, so both add up."
     (me/decide--page-part "Deixados como estão"
                           (mapcar (lambda (item) (format "%s · %s" (plist-get item :title) (plist-get item :detail)))
                                   (me/decide--put-off-items)))
-    (insert (me/day--section "Ainda esperam"
-                             (list (format "inbox %d · atrasadas %d · WAIT %d" (funcall count 'inbox)
-                                           (funcall count 'late) (funcall count 'wait)))))
+    (insert (me/day--section (me/decide--heading "Ainda esperam")
+                             (list (format "%s · %s · %s" (funcall count "inbox" 'inbox)
+                                           (funcall count "atrasadas" 'late) (funcall count "WAIT" 'wait)))))
     (insert "\n" (propertize "c fila inteira · v d dashboard · u desfazer" 'face 'shadow) "\n")))
 
 (defun me/decide--to-next (marker)
@@ -718,6 +765,19 @@ With neither, on the title."
       (goto-char (point-min))
       (forward-line (1- line)))))
 
+(defun me/decide--first-line (item)
+  "Return the line above the title of ITEM: its kind, detail and position.
+What has no colour of its own is subdued."
+  (let* ((kind (plist-get item :kind))
+         (line (format "%s · %s · %d de %d\n"
+                       (me/decide--in (alist-get kind me/decide--kind-meanings)
+                                      (concat (me/decide--icon kind) (alist-get kind me/decide--kinds)))
+                       (plist-get item :detail)
+                       (1+ (or (seq-position me/decide--queue item) 0))
+                       (length me/decide--queue))))
+    (add-face-text-property 0 (length line) 'shadow t line) ;. behind the faces already there
+    line))
+
 (defun me/decide--draw ()
   "Draw the item shown and the counts of the round.
 In a project drawn again, point stays on its task, else on its line."
@@ -749,13 +809,7 @@ In a project drawn again, point stays on its task, else on its line."
       (let* ((task (me/decide--task item))
              (marked (and task (seq-find (lambda (mark) (me/panel--same-task-p mark task))
                                          me/panel--marks))))
-        (insert (propertize (format "%s%s · %s · %d de %d\n"
-                                    (me/decide--icon (plist-get item :kind))
-                                    (alist-get (plist-get item :kind) me/decide--kinds)
-                                    (plist-get item :detail)
-                                    (1+ (or (seq-position me/decide--queue item) 0))
-                                    (length me/decide--queue))
-                            'face 'shadow)
+        (insert (me/decide--first-line item)
                 "\n"
                 (if marked (propertize "● " 'face 'warning) "")
                 (propertize (plist-get item :title) 'face 'me/decide-title)

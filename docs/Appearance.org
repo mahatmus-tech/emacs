@@ -61,7 +61,7 @@ Every panel draws its bars, blocks, dots and squares from one palette (~me/panel
 | red    | late                                              |
 | green  | done or closed, and the heatmap                   |
 
-What has none of these states is drawn in a tone of the theme, and the task to do now, free time and the selection take the text colour. The four can be told apart without red-green vision. Text never takes them: it keeps the theme faces, and every state is also said in words, by a number or by its lane.
+What has none of these states is drawn in a tone of the theme, and the task to do now, free time and the selection take the text colour. The four can be told apart without red-green vision. Text never takes them: it keeps the theme faces, and every state is also said in words, by a number or by its lane. In the text panels the same meanings take the theme faces ~success~ (planned or running), ~warning~ (waits for you or is at risk), ~error~ (late) and ~org-done~ (done or closed, in [[file:Decisions.org][Zerar]]).
 
 The same file has one icon per type of item (~me/panel-type-icons~) and the faces of a section heading (~me/panel-section~) and of a name (~me/panel-name~).
 
