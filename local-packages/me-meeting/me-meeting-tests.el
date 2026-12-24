@@ -219,6 +219,60 @@ the root, the template is in place and the TODO keywords are the real ones."
               (should buffer-read-only)))
         (when (get-buffer "*Daily*") (kill-buffer "*Daily*"))))))
 
+;;; The daily of another day
+
+(defun me-meeting-tests--day (date)
+  "Return the noon of DATE, as YYYY-MM-DD, as a time."
+  (org-time-string-to-time (concat date " 12:00")))
+
+(ert-deftest me-daily-of-another-day-has-what-is-of-that-day ()
+  (let ((me/panel-scope nil))
+    (me-meeting-tests--with-root
+        `(("work.org" . ,(concat "#+PROPERTY: TASK_PROFILE acme\n\n* Inbox\n"
+                                 "** DONE Fechada na quinta\nCLOSED: [2026-12-24 Thu 09:00]\n"
+                                 "** DONE Fechada na quarta\nCLOSED: [2026-12-23 Wed 09:00]\n"
+                                 "** TODO De amanhã\nSCHEDULED: <2026-12-25 Fri>\n"
+                                 "** TODO De depois\nSCHEDULED: <2026-12-26 Sat>\n"))
+          ("gcal.org" . ,(concat "#+PROPERTY: TASK_PROFILE acme\n\n"
+                                 "* Hoje\n:PROPERTIES:\n:entry-id: e1\n:END:\n:org-gcal:\n<2026-12-24 Thu 14:00-15:00>\n:END:\n"
+                                 "* Amanhã\n:PROPERTIES:\n:entry-id: e2\n:END:\n:org-gcal:\n<2026-12-25 Fri 10:00-11:00>\n:END:\n")))
+      (let* ((day (me-meeting-tests--day "2026-12-25"))
+             (start (me/daily--default-start day)))
+        (should (equal (format-time-string "%F %R" start) "2026-12-24 00:00"))
+        (should (equal (me/daily--text start day)
+                       (concat "#+title: Daily 2026-12-25\n\n"
+                               "* Desde 2026-12-24\n- DONE Fechada na quinta\n"
+                               "\n* Hoje\n- De amanhã\n"
+                               "\n** Reuniões\n- 10:00-11:00 Amanhã\n"
+                               "\n* Impedimentos\n- nada\n")))
+        (should (equal (format-time-string "%F" (me/daily--default-start (me-meeting-tests--day "2026-12-28")))
+                       "2026-12-25"))))))
+
+(ert-deftest me-daily-of-another-day-keeps-it-until-me-daily ()
+  (me-meeting-tests--with-daily
+    (let* ((day (time-add (current-time) (days-to-time 3)))
+           (title (format-time-string "#+title: Daily %F" day))
+           (mark (format-time-string "para %d/%m" day)))
+      (should (equal (me/daily--text (me/daily--default-start)) ;. today reads as before
+                     (me/daily--text (me/daily--default-start) (current-time))))
+      (me/daily-of day)
+      (with-current-buffer "*Daily*"
+        (cl-flet ((shows-the-day ()
+                    (should (string-prefix-p title (buffer-string)))
+                    (should (string-search mark header-line-format))))
+          (shows-the-day)
+          (me/daily--redraw)
+          (shows-the-day)
+          (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) "acme")))
+            (me/panel-scope-set))
+          (shows-the-day)
+          (cl-letf (((symbol-function 'org-read-date) (lambda (&rest _) (current-time))))
+            (me/daily-choose-start))
+          (shows-the-day))
+        (me/daily)
+        (should (string-prefix-p (format-time-string "#+title: Daily %F") (buffer-string)))
+        (should-not (string-search "para " header-line-format))))))
+
 ;;; The daily buffer
 
 (defmacro me-meeting-tests--with-daily (&rest body)

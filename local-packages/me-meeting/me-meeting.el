@@ -202,9 +202,10 @@ item becomes a link to it, so a second run sends only new items."
 
 ;;; Daily
 
-(defun me/daily--default-start ()
-  "Return the start of the previous workday (Monday to Friday) as a time."
-  (let* ((now (decode-time))
+(defun me/daily--default-start (&optional day)
+  "Return the start of the workday (Monday to Friday) before DAY as a time.
+DAY is a time; nil is today."
+  (let* ((now (decode-time day))
          (back (pcase (decoded-time-weekday now) (1 3) (0 2) (_ 1))))
     (encode-time (list 0 0 0 (- (decoded-time-day now) back)
                        (decoded-time-month now) (decoded-time-year now) nil -1 nil))))
@@ -289,8 +290,9 @@ processed do too, which the dashboard model leaves out."
       (sort (nreverse tasks) ;. `sort' on a list is stable
             (lambda (a b) (string< (funcall late a) (funcall late b)))))))
 
-(defun me/daily--collect (start)
+(defun me/daily--collect (start &optional day)
   "Return the daily items since the time START, as a plist.
+What is next and the events are those of the time DAY, today when nil.
 The keys are :done, :log, :next, :waiting and :events; each value is a
 list of items without the list marker.  A :log item is a task title
 followed by its Log lines as a nested list.  Each item carries the
@@ -300,7 +302,7 @@ me-panel loaded, only the headings of the active `me/panel-scope'
 count."
   (let* ((scoped (require 'me-panel nil t)) ;. before the first read: a scope set in local.el holds on the first daily too
          (since (format-time-string "%Y-%m-%d" start))
-         (today (format-time-string "%Y-%m-%d"))
+         (today (format-time-string "%Y-%m-%d" day))
          (files (me/daily--profile-files))
          (archives (seq-filter #'file-exists-p (mapcar (lambda (f) (concat f "_archive")) files)))
          done log next waiting events)
@@ -341,12 +343,13 @@ count."
     (list :done (nreverse done) :log (nreverse log) :next (nreverse next)
           :waiting (nreverse waiting) :events (sort events #'string<))))
 
-(defun me/daily--text (start)
-  "Return the daily summary since the time START, as Org text."
-  (let ((items (me/daily--collect start))
+(defun me/daily--text (start &optional day)
+  "Return the daily summary of DAY since the time START, as Org text.
+DAY is a time; nil is today."
+  (let ((items (me/daily--collect start day))
         (bullets (lambda (lines)
                    (if lines (mapconcat (lambda (line) (concat "- " line "\n")) lines "") "- nada\n"))))
-    (concat "#+title: Daily " (format-time-string "%Y-%m-%d") "\n\n"
+    (concat "#+title: Daily " (format-time-string "%Y-%m-%d" day) "\n\n"
             "* Desde " (format-time-string "%Y-%m-%d" start) "\n"
             (funcall bullets (append (plist-get items :done) (plist-get items :log)))
             "\n* Hoje\n"
@@ -359,9 +362,15 @@ count."
 (defvar-local me/daily--start nil
   "The first day, as a time, of the period this daily buffer shows.")
 
+(defvar-local me/daily--day nil
+  "The day, as a time, this daily buffer is for; nil for today.")
+
 (defun me/daily--header ()
-  "Name the daily and, when active, the scope in the header line."
-  (me/panel-header (propertize "Daily" 'face 'bold))
+  "Name the daily, its day when not today and the scope in the header line."
+  (me/panel-header (propertize "Daily" 'face 'bold)
+                   (and me/daily--day
+                        (not (equal (format-time-string "%F" me/daily--day) (format-time-string "%F")))
+                        (format-time-string "   para %d/%m" me/daily--day)))
   (me/panel-show-marks)) ;. the end of every drawing
 
 (defun me/daily--redraw ()
@@ -370,7 +379,7 @@ count."
   (let ((inhibit-read-only t)
         (point (point)))
     (erase-buffer)
-    (insert (me/daily--text me/daily--start))
+    (insert (me/daily--text me/daily--start me/daily--day))
     (goto-char (min point (point-max)))
     (me/daily--header)))
 
@@ -415,7 +424,7 @@ count."
 (defun me/daily-choose-start ()
   "Ask for the first day of the period and write the daily from it."
   (interactive)
-  (me/daily t))
+  (me/daily--show t me/daily--day))
 
 (transient-define-prefix me/daily-verbs () ;> x in the daily
   "Comandos que só o daily tem."
@@ -445,17 +454,26 @@ List what was closed or logged since the previous workday, what is next
 today with the day's meetings, and what is waiting.  With the prefix
 argument ASK, ask for the first day of the period."
   (interactive "P")
+  (me/daily--show ask nil))
+
+(defun me/daily-of (day) ;> RET on the page of tomorrow of Zerar
+  "Show the daily as it reads on DAY, a time."
+  (me/daily--show nil day))
+
+(defun me/daily--show (ask day)
+  "Show the daily of DAY, today when nil; ASK for the first day of the period."
   (let ((start (if ask
                    (org-read-date nil t nil "Desde: ")
-                 (me/daily--default-start))))
+                 (me/daily--default-start day))))
     (with-current-buffer (get-buffer-create "*Daily*")
       (let ((inhibit-read-only t)
-            (text (me/daily--text start)))
+            (text (me/daily--text start day)))
         (erase-buffer)
         (insert text)
         (me/daily-mode)
         (goto-char (point-min)))
-      (setq me/daily--start start)
+      (setq me/daily--start start
+            me/daily--day day)
       (pop-to-buffer (current-buffer))
       (when (bound-and-true-p me/panel-mode)
         (me/daily--header))))) ;. after the buffer is shown, so it notes the width of its window

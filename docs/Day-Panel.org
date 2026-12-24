@@ -7,12 +7,12 @@ Back to [[file:Home.org][Home]].
 
 * What it shows
 
-- *Top*: the clock and the date, with the all-day events. What is happening now (the event in progress, with its progress bar, else the first task of the queue) and the next event with the time left to it.
-- *Timeline*: from 8 to 19, wider when something falls outside. An /Agenda/ lane with today's events, a /Foco/ lane with the free blocks of 15 minutes or more and, only when agent runs are active (headless ones, or a subagent of a session that applies an OpenSpec change), an /Agentes/ lane. The tasks closed today are marked at their time, and a line shows the present.
+- *Top*: the clock and the date, with the all-day events. What is happening now (the event in progress, with its progress bar, else the task whose clock runs, as /Em foco/ with the time since it started, else the first task of the queue) and the next event with the time left to it.
+- *Timeline*: from 8 to 19, wider when something falls outside. An /Agenda/ lane with today's events, a /Foco/ lane with the free blocks of 15 minutes or more and, only when agent runs are active (headless ones, or a subagent of a session that applies an OpenSpec change), an /Agentes/ lane. The time clocked today is in the /Foco/ lane too, before the line of the present: a block for each stretch, the running clock in full colour. A stretch that began yesterday starts at midnight; a clock line without an end that is not the running clock does not count, and a clock in a file outside the agenda is not shown. The total is beside the count of closed tasks (/3 concluídas hoje · 2 h 10 de foco/). The tasks closed today are marked at their time, and a line shows the present.
 - *Fila sugerida*: up to five tasks, each with the reason it is there, plus how many more are due today, and, when no project of an area has a =NEXT= task, /sem NEXT/.
 - *Precisa de você*: the [[file:Decisions.org][queue of decisions]]. A row for each Claude Code session waiting for an answer, one row for the pending OpenSpec questions and one for the changes with only your tasks open, a row for each session that finished, one row for the late tasks and milestones, one for the inbox (=INBOX= captures included) and a row for each =WAIT= task. The number at the top counts everything the rows stand for, items put off included, and is the one the Zerar panel shows. A row with a count opens Zerar with only that kind. Without an OpenSpec store there is no OpenSpec row.
-- *Entregas*: unfinished milestones that have a deadline or a done task, late and at risk first. Under each title, its bar, what is said about the deadline and done/total.
-- *Sprint*: the day of the sprint and the tasks closed in it (when ~me/org-sprint-start~ is set), over a heatmap of the last 12 weeks. Cancelled tasks do not count.
+- *Entregas*: unfinished milestones that have a deadline or a done task, late and at risk first. Under each title, its bar, what is said about the deadline, the day it ends at the pace of the last 14 days (the [[file:Dashboard-and-Board.org][forecast of the dashboard]], when there is one) and done/total.
+- *Sprint*: the day of the sprint and the tasks closed in it (when ~me/org-sprint-start~ is set), over a heatmap of the last 12 weeks. Cancelled tasks do not count. Under the count, or at its place without a sprint, /saldo -5 desde 07/12/: how the open tasks changed since the base day of the dashboard's balance. Without a history there is no balance.
 
 A title that does not fit in one line at the top takes a second one.
 
@@ -37,14 +37,15 @@ Tasks are ordered by rule, then by date. A project has at most two places. Left 
 
 * Keys
 
-The day panel has the [[file:Dashboard-and-Board.org::*Panel keys][keys of every panel]]. =n= and =p= select the next and the previous item that opens (queue, what needs you, deliveries, timeline, going round at the ends) and =j= one by its title. The drawing outlines the selected item, the echo area shows its whole title and a redraw keeps it. =RET=, =o= and =SPC= open the selected item, or the current one (the event in progress, else the first task of the queue) when none is selected. The panel has no filters; =S= picks the scope. With an item selected, the [[file:Keybindings.org::*Task keys in the panels][task keys]] change its Org task. Its own keys:
+The day panel has the [[file:Dashboard-and-Board.org::*Panel keys][keys of every panel]]. =n= and =p= select the next and the previous item that opens (queue, what needs you, deliveries, timeline with its clocked stretches, going round at the ends) and =j= one by its title. The drawing outlines the selected item, the echo area shows its whole title and a redraw keeps it. =RET=, =o= and =SPC= open the selected item, or the current one (the event in progress, else the task whose clock runs, else the first task of the queue) when none is selected. The panel has no filters; =S= picks the scope. With an item selected, the [[file:Keybindings.org::*Task keys in the panels][task keys]] change its Org task. Its own keys:
 
 | Key          | Does                                                        |
 |--------------+-------------------------------------------------------------|
 | =1= … =5=    | Open that task of the queue                                 |
 | =x x=        | Hide a task of the queue until tomorrow                     |
+| =x f=        | Close the day in [[file:Decisions.org::*Closing the day][Zerar]]                              |
 
-A click on an event, a closed task, a queue task, a session or a milestone opens it, one on a row with a count opens [[file:Decisions.org][Zerar]] on that kind, and the tooltip has its whole title.
+A click on an event, a clocked stretch, a closed task, a queue task, a session or a milestone opens it, one on a row with a count opens [[file:Decisions.org][Zerar]] on that kind, and the tooltip has its whole title.
 
 * On a TV
 

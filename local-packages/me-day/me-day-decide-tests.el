@@ -428,5 +428,255 @@
     (with-current-buffer "*Zerar*" (me/decide--draw))
     (should (string-prefix-p "Pergunta · " (nth 1 (split-string (me-day-decide-tests--text) "\n"))))))
 
+;;; Closing the day
+
+(defconst me-day-decide-tests--closing
+  `(("inbox.org" . "* TODO Sem data\n* TODO Hoje no inbox\nSCHEDULED: <2026-12-24 Thu>\n")
+    ("loja.org" . ,(concat "* TODO Ontem\nSCHEDULED: <2026-12-23 Wed>\n"
+                           "* TODO Primeira de hoje\nSCHEDULED: <2026-12-24 Thu>\n"
+                           "* TODO As duas datas\nSCHEDULED: <2026-12-24 Thu> DEADLINE: <2026-12-23 Wed>\n"
+                           "* TODO Vence hoje\nDEADLINE: <2026-12-24 Thu>\n"
+                           "* WAIT Esperando\nSCHEDULED: <2026-12-24 Thu>\n"
+                           "* TODO Amanhã\nSCHEDULED: <2026-12-25 Fri>\n")))
+  "Two tasks and an inbox task for today, two late ones and some left out.")
+
+(defun me-day-decide-tests--closing-round (&optional scope)
+  "Return (KIND . TITLE) of each item of the closing round of SCOPE."
+  (mapcar (lambda (item) (cons (plist-get item :kind) (plist-get item :title)))
+          (me/day-closing-items scope)))
+
+(ert-deftest me-day-decide-closing-order ()
+  "Today before late; an item once; WAIT, undated and later ones out."
+  (me-day-decide-tests--with me-day-decide-tests--closing
+    (let ((org-clock-marker (make-marker))
+          (count (length (me/day-decisions))))
+      (should (equal (me-day-decide-tests--closing-round)
+                     '((today . "Primeira de hoje")
+                       (today . "Vence hoje")
+                       (today . "Hoje no inbox")
+                       (late . "Ontem")
+                       (late . "As duas datas"))))
+      (should (= count (length (me/day-decisions)))))))
+
+(ert-deftest me-day-decide-closing-has-the-running-clock-first ()
+  "Once, as a clock; after it stops the task is among those of today."
+  (me-day-decide-tests--panel
+      `(("inbox.org" . "")
+        ("loja.org" . ,(concat "* TODO Outra\nSCHEDULED: <2026-12-24 Thu>\n"
+                               "* TODO Rodando\nSCHEDULED: <2026-12-24 Thu>\n"
+                               (me-day-tests--clock "2026-12-24 10:00"))))
+    (let ((org-clock-marker (make-marker))
+          (file (expand-file-name "loja.org" root)))
+      (with-current-buffer (find-file-noselect file)
+        (goto-char (point-min))
+        (search-forward "10:00]")
+        (set-marker org-clock-marker (point)))
+      (should (equal (me-day-decide-tests--closing-round)
+                     '((clock . "Rodando") (today . "Outra"))))
+      (me/day-close)
+      (should (equal (me-day-decide-tests--shown) "Rodando"))
+      (me-day-decide-tests--has "fechando o dia" "Relógio rodando" "desde 10:00" "i relógio")
+      (should-error (me/decide-put-off) :type 'user-error)
+      (set-marker org-clock-marker nil)
+      (with-current-buffer (find-file-noselect file)
+        (goto-char (point-max))
+        (delete-char -1)
+        (insert "--[2026-12-24 Thu 10:42] =>  0:42\n")
+        (save-buffer))
+      (should (equal (me-day-decide-tests--closing-round)
+                     '((today . "Outra") (today . "Rodando")))))))
+
+(ert-deftest me-day-decide-closing-round-moves-undoes-and-ends ()
+  "A date of tomorrow moves on and u brings it back; c ends the closing."
+  (me-day-decide-tests--panel me-day-decide-tests--closing
+    (let* ((org-clock-marker (make-marker))
+           (count (length (me/day-decisions)))
+           (needs (plist-get (me/day-data) :needs)))
+      (me/day-close)
+      (should (equal (me-day-decide-tests--shown) "Primeira de hoje"))
+      (me-day-decide-tests--has "fechando o dia" "5 esperam")
+      (should (= count (length (me/day-decisions))))
+      (should (equal needs (plist-get (me/day-data) :needs)))
+      (cl-letf (((symbol-function 'org-read-date)
+                 (lambda (&rest _) (org-time-string-to-time "2026-12-25"))))
+        (me-day-decide-tests--keys "s"))
+      (should (equal (me-day-decide-tests--shown) "Vence hoje"))
+      (me-day-decide-tests--keys "u")
+      (should (equal (me-day-decide-tests--shown) "Primeira de hoje"))
+      (me/decide) ;. v z goes on with the round
+      (should (equal (me-day-decide-tests--shown) "Primeira de hoje"))
+      (me-day-decide-tests--has "fechando o dia")
+      (me-day-decide-tests--keys "c")
+      (should-not (string-search "fechando o dia" (me-day-decide-tests--text)))
+      (me-day-decide-tests--has (format "%d esperam" count) "0 decididos"))))
+
+(ert-deftest me-day-decide-closing-follows-the-scope ()
+  (me-day-decide-tests--with
+      '(("inbox.org" . "")
+        ("acme.org" . "#+PROPERTY: TASK_PROFILE acme\n* TODO A\nSCHEDULED: <2026-12-24 Thu>\n")
+        ("globex.org" . "#+PROPERTY: TASK_PROFILE globex\n* TODO G\nSCHEDULED: <2026-12-24 Thu>\n"))
+    (let ((org-clock-marker (make-marker)))
+      (should (equal (me-day-decide-tests--closing-round "acme") '((today . "A")))))))
+
+;;; The page of tomorrow
+
+(defconst me-day-decide-tests--tomorrow
+  '(("inbox.org" . "* TODO Sem data\n")
+    ("loja.org" . "* NEXT N1\n* NEXT N2\n* NEXT N3\n* TODO A1\n:PROPERTIES:\n:END:\n* TODO A2\n* TODO A3\n* WAIT Espera\n")
+    ("casa.org" . "* NEXT N4\n* NEXT N5\n* TODO B1\n* TODO B2\n* TODO B3\n")
+    ("obra.org" . "* TODO C1\n* TODO C2\n"))
+  "No task of today or before: NEXT ones and open ones of three projects.")
+
+(defun me-day-decide-tests--prioritize (root)
+  "Give every heading of the projects under ROOT priority A, so all are suggested."
+  (dolist (name '("loja" "casa" "obra"))
+    (let ((file (expand-file-name (concat name ".org") root)))
+      (when (file-exists-p file)
+        (me-day-decide-tests--edit
+         file (replace-regexp-in-string "^\\* \\(TODO\\|NEXT\\|WAIT\\) " "* \\1 [#A] "
+                                        (me-day-decide-tests--read file)))))))
+
+(defun me-day-decide-tests--next (root)
+  "Return the titles of the tasks in NEXT on disk under ROOT, sorted."
+  (sort (cl-loop for file in (directory-files-recursively root "\\.org\\'")
+                 nconc (with-temp-buffer
+                         (insert-file-contents file)
+                         (cl-loop while (re-search-forward "^\\*+ NEXT \\(?:\\[#A\\] \\)?\\(.*\\)$" nil t)
+                                  collect (match-string 1))))
+        #'string<))
+
+(defmacro me-day-decide-tests--picking (names &rest body)
+  "Run BODY, `e' answered with the choices that start with each of NAMES.
+`offered' is every name that was offered, in order."
+  (declare (indent 1))
+  `(let (offered)
+     (cl-letf (((symbol-function 'completing-read-multiple)
+                (lambda (_prompt table &rest _)
+                  (setq offered (all-completions "" table))
+                  (mapcar (lambda (name)
+                            (or (seq-find (lambda (each) (string-prefix-p name each)) offered) name))
+                          ,names))))
+       ,@body)))
+
+(defmacro me-day-decide-tests--tomorrow-page (files &rest body)
+  "Run BODY on the page of tomorrow of FILES, every task of priority A."
+  (declare (indent 1))
+  `(me-day-decide-tests--panel ,files
+     (me-day-decide-tests--prioritize root)
+     (me/day-close)
+     ,@body))
+
+(ert-deftest me-day-decide-page-opens-at-once-and-suggests-past-the-next-ones ()
+  (me-day-decide-tests--tomorrow-page me-day-decide-tests--tomorrow
+    (me-day-decide-tests--has "fechando o dia" "Amanhã" "Foco hoje: 0 min" "Fechadas hoje (0)"
+                              "Adiadas (0)" "Em NEXT (5)" "N1 · " "Sugestões (5)" "y primeira")
+    (let ((suggested (mapcar (lambda (task) (plist-get task :title))
+                             (with-current-buffer "*Zerar*"
+                               (plist-get (me/decide--tomorrow) :suggested)))))
+      (should (= 5 (length suggested)))
+      (should-not (seq-some (lambda (title) (string-prefix-p "N" title)) suggested)))))
+
+(ert-deftest me-day-decide-page-y-takes-the-first-suggestion-and-u-takes-it-back ()
+  (me-day-decide-tests--tomorrow-page '(("inbox.org" . "") ("loja.org" . "* TODO A1\n* TODO A2\n")
+                                        ("casa.org" . "* TODO A3\n"))
+    (me-day-decide-tests--has "Sugestões (3)" "Em NEXT (0)")
+    (me-day-decide-tests--keys "y")
+    (me-day-decide-tests--has "Sugestões (2)" "Em NEXT (1)")
+    (should (= 1 (length (me-day-decide-tests--next root))))
+    (me-day-decide-tests--keys "u")
+    (should-not (me-day-decide-tests--next root))
+    (me-day-decide-tests--has "Sugestões (3)")))
+
+(ert-deftest me-day-decide-page-y-without-a-suggestion-writes-nothing ()
+  (me-day-decide-tests--panel '(("inbox.org" . "") ("loja.org" . "* NEXT A1\n* TODO Sem regra\n"))
+    (me/day-close)
+    (let ((before (me-day-decide-tests--files-text root)))
+      (should (string-search "Sem sugestão"
+                             (cadr (should-error (me/decide-accept) :type 'user-error))))
+      (should (equal before (me-day-decide-tests--files-text root))))))
+
+(ert-deftest me-day-decide-page-e-takes-two-of-two-files-with-one-undo ()
+  (me-day-decide-tests--tomorrow-page me-day-decide-tests--tomorrow
+    (me-day-decide-tests--picking '("A2 " "B2 ")
+      (me-day-decide-tests--keys "e")
+      (should-not (seq-some (lambda (name) (string-match-p "\\`\\(N[0-9]\\|Espera\\) " name)) offered))
+      (should (string-prefix-p (plist-get (car (with-current-buffer "*Zerar*"
+                                                 (plist-get (me/decide--tomorrow) :suggested)))
+                                          :title)
+                               (car offered))))
+    (should (equal (me-day-decide-tests--next root) '("A2" "B2" "N1" "N2" "N3" "N4" "N5")))
+    (me-day-decide-tests--keys "u")
+    (should (equal (me-day-decide-tests--next root) '("N1" "N2" "N3" "N4" "N5")))))
+
+(ert-deftest me-day-decide-page-e-with-a-failure-leaves-every-file ()
+  (me-day-decide-tests--panel '(("inbox.org" . "") ("loja.org" . "* TODO A1\n")
+                                ("casa.org" . "#+TODO: TODO | DONE\n\n* TODO B1\n"))
+    (me/day-close)
+    (let ((before (me-day-decide-tests--files-text root)))
+      (me-day-decide-tests--picking '("A1 " "B1 ")
+        (should-error (me/decide-answer) :type 'user-error))
+      (should (equal before (me-day-decide-tests--files-text root)))
+      (should-not (with-current-buffer (find-file-noselect (expand-file-name "loja.org" root))
+                    (string-search "NEXT" (buffer-string)))))))
+
+(ert-deftest me-day-decide-page-e-does-not-save-a-file-with-edits ()
+  (me-day-decide-tests--panel '(("inbox.org" . "") ("loja.org" . "* TODO A1\n"))
+    (me/day-close)
+    (let ((file (expand-file-name "loja.org" root)))
+      (with-current-buffer (find-file-noselect file)
+        (goto-char (point-max))
+        (insert "minha\n"))
+      (me-day-decide-tests--picking '("A1 ")
+        (me-day-decide-tests--keys "e"))
+      (should (equal (me-day-decide-tests--read file) "* TODO A1\n"))
+      (should (string-search "NEXT A1" (with-current-buffer (find-file-noselect file)
+                                         (buffer-string)))))))
+
+(ert-deftest me-day-decide-page-names-tell-tasks-apart ()
+  (me-day-decide-tests--panel '(("inbox.org" . "") ("loja.org" . "* TODO Ligar\n* TODO Um; dois, tres\n")
+                                ("casa.org" . "* TODO Ligar\n"))
+    (me/day-close)
+    (me-day-decide-tests--picking '("Um, dois, tres ")
+      (me-day-decide-tests--keys "e")
+      (should (= 2 (seq-count (lambda (name) (string-prefix-p "Ligar · " name)) offered)))
+      (should (= 3 (length (delete-dups (copy-sequence offered)))))
+      (should-not (seq-some (lambda (name) (string-search ";" name)) offered)))
+    (should (equal (me-day-decide-tests--next root) '("Um; dois, tres")))))
+
+(ert-deftest me-day-decide-page-empty-answer-writes-nothing ()
+  (me-day-decide-tests--panel '(("inbox.org" . "") ("loja.org" . "* TODO A1\n"))
+    (me/day-close)
+    (let ((before (me-day-decide-tests--files-text root)))
+      (me-day-decide-tests--picking '("")
+        (cl-letf (((symbol-function 'completing-read-multiple) (lambda (&rest _) nil)))
+          (me-day-decide-tests--keys "e")))
+      (should (equal before (me-day-decide-tests--files-text root))))))
+
+(ert-deftest me-day-decide-page-comes-when-a-shown-kind-runs-out-and-u-leaves-it ()
+  (me-day-decide-tests--panel '(("inbox.org" . "") ("loja.org" . "* TODO Hoje\nSCHEDULED: <2026-12-24 Thu>\n"))
+    (me/day-close)
+    (with-current-buffer "*Zerar*"
+      (setq me/decide--kind 'today)
+      (org-with-point-at (plist-get me/decide--item :target)
+        (let ((org-log-done 'time)) (org-todo "DONE")))
+      (me/decide-refresh))
+    (me-day-decide-tests--has "Amanhã" "Fechadas hoje (1)" "Hoje")))
+
+(ert-deftest me-day-decide-workday-after-skips-the-weekend ()
+  (dolist (case '(("2026-12-24" . "2026-12-25") ("2026-12-25" . "2026-12-28")
+                  ("2026-12-26" . "2026-12-28") ("2026-12-27" . "2026-12-28")))
+    (should (equal (format-time-string "%F" (me/decide--workday-after (car case))) (cdr case)))))
+
+(ert-deftest me-day-decide-page-ret-opens-the-daily-of-the-next-workday ()
+  (me-day-decide-tests--panel '(("inbox.org" . "") ("loja.org" . "* TODO A1\n"))
+    (me/day-close)
+    (me-day-decide-tests--has "RET daily")
+    (unwind-protect
+        (progn
+          (me-day-decide-tests--keys "RET")
+          (with-current-buffer "*Daily*"
+            (should (string-prefix-p "#+title: Daily 2026-12-25" (buffer-string)))))
+      (when (get-buffer "*Daily*") (kill-buffer "*Daily*")))))
+
 (provide 'me-day-decide-tests)
 ;;; me-day-decide-tests.el ends here

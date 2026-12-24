@@ -45,4 +45,6 @@ A meeting is a calendar event: a heading that org-gcal keeps in =agenda/gcal-*.o
 
 The daily follows the active scope, picked with =S= (empty shows all): it lists only the headings of that scope, meetings included, and the header line names it. The header line always shows =Daily= and =? teclas=.
 
+=RET= on the page of tomorrow of [[file:Decisions.org::*Closing the day][Zerar]] opens the daily as it reads on the next day from Monday to Friday: what was done since the workday before that day, and the tasks and meetings of that day. The header says /para 25/12/; =g=, a change of scope and =x d= keep the day, and =C-c n d= goes back to today.
+
 =C-u C-c n d= asks for the first day of the period, for the return from a holiday; so does =x d= in the buffer. =n= and =p= go from one row to the next, =RET=, =o= and =SPC= open the heading of its task or event, and =g= reads the files again for the same period. On a row, the [[file:Keybindings.org::*Task keys in the panels][task keys]] change its heading. The other keys are those of every panel ([[file:Dashboard-and-Board.org::*Panel keys][Dashboard and Board]]).

@@ -10,6 +10,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'crm)
 (require 'seq)
 (require 'me-day)
 
@@ -51,16 +52,20 @@ the panels always open."
   (org-with-point-at marker
     (list (org-get-todo-state) (org-entry-get nil "SCHEDULED") (org-entry-get nil "DEADLINE"))))
 
-(defun me/day--late-decisions (projects today)
+(defun me/day--late-decisions (projects today &optional same)
   "Return the items of the tasks and milestones of PROJECTS late on TODAY.
 By date.  A heading that is both is there once; a waiting task and the
-headings of the inbox file, which are items of their own, are not."
-  (let ((inbox (me/org-file "agenda/inbox.org"))
+headings of the inbox file, which are items of their own, are not.
+With SAME, return instead those whose earliest date is TODAY."
+  (let ((before (if same #'string= #'string<))
+        (inbox (me/org-file "agenda/inbox.org"))
         (seen (make-hash-table :test #'equal))
         found)
     (dolist (project projects)
       (let ((milestones (plist-get project :milestones)))
-        (dolist (task (append (seq-filter (lambda (m) (eq (plist-get m :risk) 'late)) milestones)
+        (dolist (task (append (if same
+                                  milestones
+                                (seq-filter (lambda (m) (eq (plist-get m :risk) 'late)) milestones))
                               (plist-get project :tasks)))
           (let ((marker (plist-get task :marker)))
             (unless (or (gethash marker seen)
@@ -70,17 +75,17 @@ headings of the inbox file, which are items of their own, are not."
                 (let* ((scheduled (me/org-milestone--date "SCHEDULED"))
                        (deadline (me/org-milestone--date "DEADLINE"))
                        (date (car (sort (delq nil (list scheduled deadline)) #'string<))))
-                  (when (and date (string< date today)
+                  (when (and date (funcall before date today)
                              (not (equal (org-get-todo-state) "WAIT"))
                              (not (org-entry-is-done-p)))
                     (puthash marker t seen)
-                    (let* ((kind (if (and deadline (string< deadline today)) 'deadline 'scheduled))
+                    (let* ((kind (if (and deadline (funcall before deadline today)) 'deadline 'scheduled))
                            (days (- (me/dashboard--day-number today)
                                     (me/dashboard--day-number
                                      (if (eq kind 'deadline) deadline scheduled)))))
                       (push (cons date
                                   (me/day--decision
-                                   'late (plist-get task :title)
+                                   (if same 'today 'late) (plist-get task :title)
                                    (format "%s · %s"
                                            (if (member task milestones)
                                                (me/day--reason 'milestone (- days))
@@ -154,6 +159,58 @@ open inbox tasks (`inbox') and waiting tasks (`wait').  Each is a plist
      (me/day--inbox-decisions (plist-get model :inbox-tasks) projects)
      (me/day--wait-decisions projects))))
 
+;;; The round that closes the day
+
+(defun me/day--clock-decision (model projects)
+  "Return the item of the clock that runs in MODEL, or nil.
+Its project is named as in PROJECTS.  Its sig is the start of the clock:
+it leaves the round when the clock stops."
+  (when-let* ((running (seq-find (lambda (c) (not (plist-get c :end))) (plist-get model :clocks)))
+              (clock (car (me/day--focus (list running) projects)))
+              (marker (plist-get clock :target)))
+    (me/day--decision 'clock (plist-get clock :title)
+                      (format "desde %s · %s" (me/day--clock (plist-get clock :start))
+                              (plist-get clock :project))
+                      (format "clock::%s::%s" (plist-get clock :file) (plist-get clock :title))
+                      (plist-get clock :start) marker)))
+
+(defun me/day--dated-inbox (model projects today)
+  "Return (today . ITEMS) and (late . ITEMS) of the dated inbox tasks of MODEL.
+Those whose earliest date is TODAY or before it, keyed as in PROJECTS."
+  (let (now late)
+    (dolist (task (plist-get model :inbox-tasks))
+      (when-let* ((date (car (sort (cl-loop for key in '(:scheduled :deadline)
+                                            for stamp = (plist-get task key)
+                                            when stamp collect (substring stamp 1 11))
+                                   #'string<)))
+                  ((not (string< today date)))
+                  ((not (equal (plist-get task :state) "WAIT"))))
+        (let ((item (car (me/day--inbox-decisions (list task) projects))))
+          (plist-put item :kind (if (equal date today) 'today 'late))
+          (plist-put item :detail (concat (if (equal date today) "para hoje" "atrasada") " · inbox"))
+          (if (equal date today) (push item now) (push item late)))))
+    (list (cons 'today (nreverse now)) (cons 'late (nreverse late)))))
+
+(defun me/day-closing-items (&optional scope)
+  "Return what is left of the day in SCOPE, the items of the closing round.
+In this order: the task whose clock runs (`clock'), the open tasks and
+milestones scheduled or due today (`today') and the late ones (`late')."
+  (let* ((model (me/day--read scope))
+         (projects (me/dashboard--projects (plist-get model :data)))
+         (today (me/dashboard--today))
+         (me/panel-scope scope)
+         (clock (me/day--clock-decision model projects))
+         (inbox (me/day--dated-inbox model projects today)))
+    (append
+     (and clock (list clock))
+     (seq-remove (lambda (item) ;. the task of the clock is in the round as the clock
+                   (and clock (equal (me/decide--marker (plist-get item :target))
+                                     (plist-get clock :target))))
+                 (append (me/day--late-decisions projects today t)
+                         (alist-get 'today inbox)
+                         (me/day--late-decisions projects today)
+                         (alist-get 'late inbox))))))
+
 ;;; The panel
 
 (declare-function me/spec--item-markdown "me-spec" (item))
@@ -167,7 +224,8 @@ open inbox tasks (`inbox') and waiting tasks (`wait').  Each is a plist
   :group 'org)
 
 (defconst me/decide--kinds
-  '((agent . "Agente esperando") (question . "Pergunta") (change . "Change com tarefas suas")
+  '((clock . "Relógio rodando") (today . "Para hoje") ;. only in the round that closes the day
+    (agent . "Agente esperando") (question . "Pergunta") (change . "Change com tarefas suas")
     (finished . "Agente terminou") (late . "Atrasado") (inbox . "Inbox") (wait . "Em WAIT"))
   "The name of each kind of item, in the order of the queue.")
 
@@ -175,7 +233,7 @@ open inbox tasks (`inbox') and waiting tasks (`wait').  Each is a plist
   "Return the icon of the type of an item of KIND, or \"\"."
   (me/panel-icon (alist-get (pcase kind
                               ((or 'agent 'finished) 'agent)
-                              ((or 'late 'wait) 'task)
+                              ((or 'clock 'today 'late 'wait) 'task)
                               (_ kind))
                             me/panel-type-icons)))
 
@@ -185,6 +243,7 @@ open inbox tasks (`inbox') and waiting tasks (`wait').  Each is a plist
 (defvar-local me/decide--decided nil "What left the queue in this round, each (KEY SIG SESSION).")
 (defvar-local me/decide--kind nil "The only kind shown, or nil.")
 (defvar-local me/decide--scope nil "The scope of the last reading.")
+(defvar-local me/decide--closing nil "Non-nil in the round that closes the day.")
 
 (defun me/decide--session-p (item)
   "Non-nil when ITEM is a session: it is never put off, and comes back anew."
@@ -206,7 +265,9 @@ open inbox tasks (`inbox') and waiting tasks (`wait').  Each is a plist
   "Read the queue again and keep the item shown, or take the one that follows.
 An item that left the queue, or with another state or date, is decided;
 one decided that is back as it was, by an undo, is shown again."
-  (let ((all (me/day-decisions me/panel-scope))
+  (let ((all (if me/decide--closing
+                 (me/day-closing-items me/panel-scope)
+               (me/day-decisions me/panel-scope)))
         (hidden (me/day--hidden))
         restored)
     (setq me/decide--decided
@@ -227,6 +288,13 @@ one decided that is back as it was, by an undo, is shown again."
                          (equal key (plist-get me/decide--item :key))))
             (push (list key (plist-get old :sig) (me/decide--session-p old))
                   me/decide--decided)))))
+    (when (and me/decide--closing me/decide--kind ;. a kind that ran out does not stand for the whole round
+               (not (seq-some (lambda (item)
+                                (and (eq (plist-get item :kind) me/decide--kind)
+                                     (not (member (plist-get item :key) hidden))
+                                     (not (assoc (plist-get item :key) me/decide--decided))))
+                              all)))
+      (setq me/decide--kind nil))
     (let ((round (seq-filter
                   (lambda (item)
                     (and (or (not me/decide--kind) (eq (plist-get item :kind) me/decide--kind))
@@ -253,7 +321,7 @@ one decided that is back as it was, by an undo, is shown again."
 
 (defun me/decide--task (item)
   "Return the (TITLE . MARKER) of the Org task of ITEM, or nil."
-  (when (memq (plist-get item :kind) '(late inbox wait))
+  (when (memq (plist-get item :kind) '(clock today late inbox wait))
     (cons (plist-get item :title) ;. as read, not the heading there now: the task action refuses when they differ
           (me/decide--marker (plist-get item :target)))))
 
@@ -294,8 +362,126 @@ one decided that is back as it was, by an undo, is shown again."
                          "e responder · RET abrir · x x adiar"))
             ('change "y confirmar a primeira tarefa · RET abrir tasks.md · x x adiar")
             ((or 'agent 'finished) "RET abrir a sessão")
-            (_ "t estado · s agendar · d prazo · , prioridade · z nota · w mover · i relógio · m marcar · RET abrir · x x adiar"))
+            (_ (concat "t estado · s agendar · d prazo · , prioridade · z nota · w mover · i relógio · m marcar · RET abrir"
+                       (unless (eq (plist-get item :kind) 'clock) " · x x adiar"))))
           " · n próximo · / tipo · u desfazer"))
+
+;;; The page of tomorrow
+
+(declare-function me/panel-task--act "me-panel-task"
+                  (title marker function &optional buffers forget extra))
+(declare-function me/panel-task--shown "me-panel-task" (title marker))
+(declare-function me/panel-task--state-said "me-panel-task" ())
+
+(defun me/decide--page-p ()
+  "Non-nil when the closing round is over and *Zerar* shows tomorrow."
+  (and me/decide--closing (not me/decide--item)))
+
+(defun me/decide--tomorrow ()
+  "Return what the page of tomorrow shows, of the active scope.
+A plist: :closed and :focus of today, :next the tasks in NEXT, :open the
+tasks that may still be, both as (TASK . PROJECT), and :suggested, the
+first of the queue of the day panel that are not in NEXT."
+  (let* ((model (me/day--read me/panel-scope))
+         (data (plist-get model :data))
+         (projects (me/dashboard--projects data))
+         next open)
+    (dolist (project projects)
+      (dolist (task (plist-get project :tasks))
+        (pcase (plist-get task :state)
+          ("NEXT" (push (cons task (plist-get project :label)) next))
+          ("TODO" (push (cons task (plist-get project :label)) open)))))
+    (list :closed (plist-get model :closed)
+          :focus (me/day--focused (list :focus (plist-get model :clocks) :minute (me/day--minute)))
+          :next (nreverse next)
+          :open (nreverse open)
+          :suggested (car (me/day--queue data me/panel-scope (me/day--hidden) t)))))
+
+(defun me/decide--page ()
+  "Insert the page of tomorrow."
+  (let* ((page (me/decide--tomorrow))
+         (hidden (me/day--hidden))
+         (part (lambda (title lines)
+                 (insert (me/day--section (format "%s (%d)" title (length lines))
+                                          (or lines '("nada")))))))
+    (insert (format "Amanhã. Foco hoje: %s.\n" (me/day--focus-time (plist-get page :focus))))
+    (funcall part "Fechadas hoje"
+             (mapcar (lambda (task) (format "%s  %s" (me/day--clock (plist-get task :minute))
+                                            (plist-get task :title)))
+                     (plist-get page :closed)))
+    (funcall part "Adiadas"
+             (cl-loop for item in me/decide--all
+                      when (and (not (me/decide--session-p item))
+                                (member (plist-get item :key) hidden))
+                      collect (plist-get item :title)))
+    (funcall part "Em NEXT"
+             (mapcar (lambda (each) (format "%s · %s" (plist-get (car each) :title) (cdr each)))
+                     (plist-get page :next)))
+    (funcall part "Sugestões"
+             (mapcar (lambda (task) (format "%s · %s · %s" (plist-get task :title)
+                                            (plist-get task :project) (plist-get task :reason)))
+                     (plist-get page :suggested)))
+    (insert "\n" (propertize "y primeira sugestão para NEXT · e escolher · RET daily do próximo dia útil · u desfazer" 'face 'shadow) "\n")))
+
+(defun me/decide--to-next (marker)
+  "Set the task or the list of tasks at MARKER to NEXT."
+  (require 'me-panel-task)
+  (me/panel-task--act (and (markerp marker)
+                           (org-with-point-at marker
+                             (me/panel-task--shown (org-get-heading t t t t) marker)))
+                      marker
+                      (lambda () (org-todo "NEXT") (me/panel-task--state-said))))
+
+(defun me/decide--suggestion ()
+  "Set the first suggestion of the page to NEXT."
+  (let ((first (car (plist-get (me/decide--tomorrow) :suggested))))
+    (unless first
+      (user-error "Sem sugestão para aceitar"))
+    (me/decide--to-next (plist-get first :target))))
+
+(defun me/decide--choices (page)
+  "Return (NAME . MARKER) of each task of PAGE that may go to NEXT.
+The suggestions come first.  No name has a \";\", which separates them."
+  (let* ((suggested (mapcar (lambda (task) (plist-get task :target)) (plist-get page :suggested)))
+         (open (plist-get page :open))
+         (first (delq nil (mapcar (lambda (marker)
+                                    (seq-find (lambda (each) (equal (plist-get (car each) :marker) marker))
+                                              open))
+                                  suggested)))
+         choices)
+    (dolist (each (append first (seq-difference open first #'eq)) (nreverse choices))
+      (let* ((base (string-replace ";" "," (format "%s · %s" (plist-get (car each) :title) (cdr each))))
+             (name base)
+             (n 1))
+        (while (assoc name choices) ;. two tasks of one title in one project
+          (setq name (format "%s <%d>" base (cl-incf n))))
+        (push (cons name (plist-get (car each) :marker)) choices)))))
+
+(defun me/decide--choose ()
+  "Ask for tasks of the page and set them to NEXT."
+  (let* ((choices (or (me/decide--choices (me/decide--tomorrow))
+                      (user-error "Nenhuma task para escolher")))
+         (names (let ((crm-separator "[ ]*;[ ]*"))
+                  (completing-read-multiple
+                   "Para NEXT (separe com ;): "
+                   (lambda (string predicate action) ;. keep the suggestions first
+                     (if (eq action 'metadata)
+                         '(metadata (display-sort-function . identity)
+                                    (cycle-sort-function . identity))
+                       (complete-with-action action choices string predicate)))
+                   nil t)))
+         (markers (delete-dups (delq nil (mapcar (lambda (name) (cdr (assoc name choices)))
+                                                 names)))))
+    (when markers
+      (me/decide--to-next markers))))
+
+(declare-function me/daily-of "me-meeting" (day))
+
+(defun me/decide--workday-after (date)
+  "Return the noon of the first day from Monday to Friday after DATE."
+  (let* ((time (org-time-string-to-time (concat date " 12:00")))
+         (days (pcase (decoded-time-weekday (decode-time time)) (5 3) (6 2) (_ 1))))
+    (time-add time (days-to-time days))))
 
 (defun me/decide--draw ()
   "Draw the item shown and the counts of the round."
@@ -309,13 +495,17 @@ one decided that is back as it was, by an undo, is shown again."
              (seq-count (lambda (each) (and (not (me/decide--session-p each))
                                             (member (plist-get each :key) hidden)))
                         me/decide--all))
-     (and me/decide--kind (format " · só %s" (alist-get me/decide--kind me/decide--kinds))))
+     (and me/decide--kind (format " · só %s" (alist-get me/decide--kind me/decide--kinds)))
+     (and me/decide--closing " · fechando o dia"))
     (me/panel--count-marks)
     (erase-buffer)
-    (if (not item)
+    (cond
+     ((me/decide--page-p) (me/decide--page))
+     ((not item)
         (insert (format "%s. Decididos nesta rodada: %d.\n"
                         (if me/decide--all "Nada mais nesta rodada" "Nada espera decisão")
-                        (length me/decide--decided)))
+                        (length me/decide--decided))))
+     (t
       (let* ((task (me/decide--task item))
              (marked (and task (seq-find (lambda (mark) (me/panel--same-task-p mark task))
                                          me/panel--marks))))
@@ -333,7 +523,7 @@ one decided that is back as it was, by an undo, is shown again."
                 (me/decide--body item)
                 "\n\n"
                 (propertize (me/decide--keys item) 'face 'shadow)
-                "\n")))
+                "\n"))))
     (goto-char (point-min))))
 
 (defun me/decide-refresh ()
@@ -402,9 +592,11 @@ The queue is read again first: its places are those of the last reading."
     (me/decide-refresh)))
 
 (defun me/decide-clear ()
-  "Show every kind again."
+  "Show every kind again; in the closing round, go back to the whole queue."
   (interactive)
-  (setq me/decide--kind nil)
+  (if me/decide--closing
+      (me/decide--reset nil)
+    (setq me/decide--kind nil))
   (me/decide-refresh))
 
 ;;; Deciding
@@ -418,9 +610,23 @@ Signal a `user-error' when it no longer waits."
       (user-error "Já não espera decisão"))
     me/decide--item))
 
+(defun me/decide--on-page (command)
+  "Read the queue again and call COMMAND, still on the page of tomorrow."
+  (me/decide-refresh)
+  (unless (me/decide--page-p)
+    (user-error "Há itens novos na rodada"))
+  (funcall command))
+
 (defun me/decide-accept ()
-  "Accept the decision of the question, or confirm the task of the change."
+  "Accept the decision of the question, or confirm the task of the change.
+On the page of tomorrow, set the first suggestion to NEXT."
   (interactive)
+  (if (me/decide--page-p)
+      (me/decide--on-page #'me/decide--suggestion)
+    (me/decide--accept-item)))
+
+(defun me/decide--accept-item ()
+  "Accept what the item shown proposes."
   (let* ((item (me/decide--current))
          (said (pcase (plist-get item :kind)
                  ('question
@@ -433,8 +639,15 @@ Signal a `user-error' when it no longer waits."
     (message "%s" said)))
 
 (defun me/decide-answer ()
-  "Write an answer to the question shown."
+  "Write an answer to the question shown.
+On the page of tomorrow, choose the tasks to set to NEXT."
   (interactive)
+  (if (me/decide--page-p)
+      (me/decide--on-page #'me/decide--choose)
+    (me/decide--answer-item)))
+
+(defun me/decide--answer-item ()
+  "Ask for the answer of the question shown."
   (let ((item (me/decide--current)))
     (unless (eq (plist-get item :kind) 'question)
       (user-error "Só uma pergunta se responde"))
@@ -448,13 +661,22 @@ Signal a `user-error' when it no longer waits."
   (let ((item (or me/decide--item (user-error "Nada para adiar"))))
     (when (me/decide--session-p item)
       (user-error "Uma sessão não se adia"))
+    (when (eq (plist-get item :kind) 'clock)
+      (user-error "O relógio rodando não se adia; i para"))
     (me/day--hide (plist-get item :key))
     (setq me/decide--item (me/decide--next (remove item me/decide--queue)))
     (me/decide-refresh)))
 
 (defun me/decide-visit ()
-  "Show the source of the item: session, question, tasks.md or Org heading."
+  "Show the source of the item: session, question, tasks.md or Org heading.
+On the page of tomorrow, show the daily of the next workday."
   (interactive)
+  (if (me/decide--page-p)
+      (me/daily-of (me/decide--workday-after (me/dashboard--today)))
+    (me/decide--visit-item)))
+
+(defun me/decide--visit-item ()
+  "Show the source of the item shown."
   (let* ((item (if me/decide--item (me/decide--current) ;. read again: its place may have moved
                  (user-error "Nada para abrir aqui")))
          (target (plist-get item :target)))
@@ -514,14 +736,27 @@ shows one kind and \\`x' puts off (`me/decide-verbs')."
   (pop-to-buffer-same-window (me/decide--buffer))
   (me/decide-refresh))
 
-(defun me/decide-kind (kind)
-  "Start a new round in *Zerar* with only the items of KIND."
+(defun me/decide--reset (kind &optional closing)
+  "Forget the round: the next one has the items of KIND, or closes the day.
+CLOSING non-nil makes it the round that closes the day."
   (with-current-buffer (me/decide--buffer)
     (setq me/decide--item nil
           me/decide--queue nil
           me/decide--all nil
           me/decide--decided nil
-          me/decide--kind kind))
+          me/decide--kind kind
+          me/decide--closing closing)))
+
+(defun me/decide-kind (kind)
+  "Start a new round in *Zerar* with only the items of KIND."
+  (me/decide--reset kind)
+  (me/decide))
+
+;;;###autoload
+(defun me/day-close () ;> x f in the day panel
+  "Start the round that closes the day: what is left of today and the late."
+  (interactive)
+  (me/decide--reset nil t)
   (me/decide))
 
 (provide 'me-day-decide)

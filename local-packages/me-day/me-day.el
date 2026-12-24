@@ -170,6 +170,75 @@ marker when the file is visited, else nil."
                            closed))))))))))
     (seq-sort-by (lambda (c) (plist-get c :minute)) #'< (nreverse closed))))
 
+;;; Clocked time
+
+(defun me/day--running-p () ;> the line at point is that of the clock that runs
+  "Non-nil when the clock that runs is that of the line at point."
+  (and (org-clock-is-active)
+       (eq (marker-buffer org-clock-marker) (current-buffer))
+       (= (line-beginning-position)
+          (save-excursion (goto-char org-clock-marker) (line-beginning-position)))))
+
+(defun me/day--clocks (scope) ;> the stretches clocked today in the agenda files and archives, by start
+  "Return the stretches of SCOPE clocked today, by start.
+Each is (:title :file :start :end :target), in minutes cut at midnight;
+:end is nil for the clock that runs, and another line without an end does
+not count.  TARGET is a marker when the file is visited, else nil."
+  (let* ((today (me/dashboard--today))
+         (yesterday (me/dashboard--day-string (1- (me/dashboard--day-number today))))
+         (touched (format "CLOCK:.*\\[\\(?:%s\\|%s\\)" today yesterday))
+         (line (concat "^[ \t]*CLOCK: \\[\\([0-9-]+\\)[^]\n]* \\([0-9]+:[0-9]+\\)\\]"
+                       "\\(?:--\\[\\([0-9-]+\\)[^]\n]* \\([0-9]+:[0-9]+\\)\\]\\)?"))
+         (me/panel-scope scope)
+         (files (org-agenda-files))
+         (running (and (org-clock-is-active)
+                       (buffer-file-name (org-base-buffer (marker-buffer org-clock-marker)))))
+         stretches)
+    (dolist (file (append files (seq-filter #'file-exists-p
+                                            (mapcar (lambda (f) (concat f "_archive")) files))))
+      (when (or (and running (file-equal-p file running)) ;. it may have started days ago
+                (me/day--file-has file touched))
+        (let ((source (string-remove-suffix "_archive" file)))
+          (me/daily--map-file
+           file
+           (lambda ()
+             (let ((end-of-entry (save-excursion (outline-next-heading) (point))))
+               (save-excursion
+                 (while (re-search-forward line end-of-entry t)
+                   (let* ((from (match-string 1))
+                          (begin (match-string 2)) ;. all four first: reading a minute searches again
+                          (to (match-string 3))
+                          (finish (match-string 4))
+                          (at (me/day--stamp-minute begin))
+                          (till (and to (me/day--stamp-minute finish)))
+                          (start (if (string< from today) 0 at))
+                          (end (cond ((not to) nil)
+                                     ((string< today to) 1440)
+                                     ((string< to today) 0)
+                                     (t till))))
+                     (when (and (not (string< today from))
+                                (if end (< start end) (me/day--running-p))
+                                (me/panel-scope-p (me/panel-scope-of-heading
+                                                   (me/daily--file-profile source))))
+                       (push (list :title (save-excursion (org-back-to-heading t)
+                                                          (me/dashboard--title))
+                                   :file source :start start :end end
+                                   :target (and buffer-file-name
+                                                (save-excursion (org-back-to-heading t)
+                                                                (point-marker))))
+                             stretches)))))))))))
+    (seq-sort-by (lambda (c) (plist-get c :start)) #'< (nreverse stretches))))
+
+(defun me/day--focus (stretches projects) ;> STRETCHES with the label of their project
+  "Return STRETCHES with :project, the label of their file in PROJECTS."
+  (mapcar (lambda (stretch)
+            (let* ((file (plist-get stretch :file))
+                   (project (seq-find (lambda (p) (equal (plist-get p :file) file)) projects)))
+              (append stretch (list :project (if project
+                                                 (plist-get project :label)
+                                               (file-name-base file))))))
+          stretches))
+
 ;;; Hidden tasks
 
 (defvar me/day-hidden-file (expand-file-name "var/me-day-hidden.eld" user-emacs-directory) ;> the tasks the user put off until tomorrow
@@ -279,8 +348,9 @@ for the project when nothing else puts it in the queue.  TODAY is a date."
      ((eq candidate suggested)
       (list 4 "" (me/day--reason 'next (plist-get project :label)))))))
 
-(defun me/day--queue (data _scope hidden)
+(defun me/day--queue (data _scope hidden &optional no-next)
   "Return (QUEUE . MORE-TODAY) from the dashboard DATA, without HIDDEN.
+With NO-NEXT, the tasks in NEXT do not take a place.
 DATA is already of the scope in use.  QUEUE holds up to 5 plists (:title
 :project :reason :target :key), at most 2 of a project, by the first
 rule each task matches: due today or before; under a milestone late or at
@@ -298,7 +368,8 @@ last 14 days.  MORE-TODAY counts the tasks due that did not fit."
                                              candidates)
                                    (car candidates)))))
           (dolist (candidate candidates)
-            (when-let* ((rank (me/day--rank candidate project suggested today)))
+            (when-let* (((not (and no-next (equal (plist-get (car candidate) :state) "NEXT"))))
+                        (rank (me/day--rank candidate project suggested today)))
               (push (append rank (list (plist-get project :label) (car candidate)))
                     ranked))))))
     (dolist (item (sort (nreverse ranked) ;. stable: the order of the dashboard breaks ties
@@ -330,6 +401,7 @@ last 14 days.  MORE-TODAY counts the tasks due that did not fit."
 ;; `me-day-decide' requires this file, so it is loaded inside the function
 (declare-function me/day-decisions "me-day-decide" (&optional scope))
 (declare-function me/decide-kind "me-day-decide" (kind))
+(declare-function me/day-close "me-day-decide" ())
 
 (defconst me/day--counted ;> the kinds of the queue of decisions that take one row with a count
   '((question "pergunta" "perguntas" "OpenSpec · esperam sua resposta")
@@ -389,15 +461,18 @@ started before today starts at midnight."
 ;;; Deliveries, sprint and activity
 
 (defun me/day--milestone-detail (milestone)
-  "Return what the panel says about the deadline of MILESTONE."
-  (if-let* ((deadline (plist-get milestone :deadline)))
-      (let* ((left (me/dashboard--days-left deadline))
-             (days (if (= (abs left) 1) "1 dia" (format "%d dias" (abs left)))))
-        (cond ((< left 0) (concat "atrasado há " days))
-              ((= left 0) "vence hoje")
-              ((eq (plist-get milestone :risk) 'risk) (concat days " · em risco"))
-              (t (concat days " · no ritmo"))))
-    "sem prazo"))
+  "Return what the panel says about the deadline and forecast of MILESTONE."
+  (concat
+   (if-let* ((deadline (plist-get milestone :deadline)))
+       (let* ((left (me/dashboard--days-left deadline))
+              (days (if (= (abs left) 1) "1 dia" (format "%d dias" (abs left)))))
+         (cond ((< left 0) (concat "atrasado há " days))
+               ((= left 0) "vence hoje")
+               ((eq (plist-get milestone :risk) 'risk) (concat days " · em risco"))
+               (t (concat days " · no ritmo"))))
+     "sem prazo")
+   (when-let* ((forecast (plist-get milestone :forecast)))
+     (concat " · " forecast))))
 
 (defun me/day--milestones (projects)
   "Return the unfinished milestones of PROJECTS, late and at risk first.
@@ -460,6 +535,7 @@ The count is over PROJECTS.  Nil too while the first sprint is to come."
     (let* ((data (me/dashboard-data scope)) ;. first: it visits the files, so the markers read after it live
            (model (list :events (me/day--events scope)
                         :closed (me/day--closed scope)
+                        :clocks (me/day--clocks scope)
                         :inbox-tasks (me/daily-inbox-tasks scope)
                         :data data)))
       ;; the signature after the read, which visits files
@@ -472,13 +548,16 @@ Its keys are listed in the commentary of me-day-draw.el."
   (let* ((model (me/day--read scope))
          (data (plist-get model :data))
          (projects (me/dashboard--projects data))
-         (queue (me/day--queue data scope (me/day--hidden))))
+         (queue (me/day--queue data scope (me/day--hidden)))
+         (focus (me/day--focus (plist-get model :clocks) projects)))
     (list :minute (me/day--minute)
           :date (me/dashboard--today)
           :all-day (car (plist-get model :events))
           :events (cdr (plist-get model :events))
           :runs (me/day--runs scope)
           :closed (plist-get model :closed)
+          :focus focus
+          :clock (seq-find (lambda (c) (not (plist-get c :end))) focus)
           :queue (car queue)
           :more-today (cdr queue)
           :no-next (let ((own (seq-filter (lambda (p) (plist-get p :area)) projects))) ;. files outside the areas are not projects
@@ -486,6 +565,7 @@ Its keys are listed in the commentary of me-day-draw.el."
           :needs (me/day--needs scope)
           :milestones (me/day--milestones projects)
           :sprint (me/day--sprint data projects)
+          :balance (me/dashboard--balance projects)
           :heat (me/day--heat projects))))
 
 ;;; The text under the drawing
@@ -532,6 +612,13 @@ The rows of the item SELECTED, a (TARGET . TITLE), are marked."
                                          (plist-get e :title))))
               (plist-get data :events)))
      (me/day--section
+      (format "Foco: %s" (me/day--focus-time (me/day--focused data)))
+      (mapcar (lambda (f)
+                (funcall mark f (funcall row (concat (me/day--clock (plist-get f :start)) "-"
+                                                     (me/day--clock (me/day--till f data)))
+                                         (plist-get f :title) (plist-get f :project))))
+              (plist-get data :focus)))
+     (me/day--section
       "Agentes"
       (mapcar (lambda (r) (funcall row (me/day--clock (plist-get r :start)) (plist-get r :title)))
               (plist-get data :runs)))
@@ -562,7 +649,9 @@ The rows of the item SELECTED, a (TARGET . TITLE), are marked."
               (plist-get data :closed)))
      (when sprint
        (format "\nSprint: dia %d, %d fechadas\n"
-               (plist-get sprint :day) (plist-get sprint :closed))))))
+               (plist-get sprint :day) (plist-get sprint :closed)))
+     (when-let* ((balance (me/day--balance-text (plist-get data :balance))))
+       (concat "\n" balance "\n")))))
 
 ;;; The panel
 
@@ -768,7 +857,8 @@ The drawing has no point to speak for it, so one must be selected."
 (transient-define-prefix me/day-verbs () ;> x in the day panel
   "Comandos que só o painel do dia tem."
   [["Dia"
-    ("x" "esconder até amanhã" me/day-hide)]])
+    ("x" "esconder até amanhã" me/day-hide)
+    ("f" "fechar o dia" me/day-close)]])
 
 (defvar-keymap me/day-mode-map
   :doc "Keymap of `me/day-mode'.
@@ -779,7 +869,7 @@ The other keys are those of `me/panel-mode-map'."
   "4" #'me/day-open-queue
   "5" #'me/day-open-queue)
 
-(dotimes (i 40) ;> one click per area of the drawing, which has at most 40
+(dotimes (i me/day-area-limit) ;> one click per area of the drawing
   (let ((area (intern (format "me-day-%d" i))))
     (define-key me/day-mode-map (vector area 'mouse-1) #'me/day-open-mouse)
     (define-key me/day-mode-map (vector area 'down-mouse-1) #'ignore)))

@@ -19,6 +19,8 @@
              (:title "Revisão de arquitetura" :start 840 :end 900 :target nil)
              (:title "Entrevista" :start 870 :end 930 :target nil)
              (:title "1:1 semanal" :start 1020 :end 1050 :target nil))
+    :focus ((:title "Atualizar dependências" :project "loja-web" :start 495 :end 531 :target nil)
+            (:title "Corrigir cálculo de frete" :project "loja-web" :start 572 :end 634 :target nil))
     :runs ((:title "checkout-v2" :start 510)
            (:title "relatorios" :start 605))
     :closed ((:title "Atualizar dependências" :minute 531 :target nil)
@@ -34,11 +36,12 @@
             (:title "3 perguntas" :detail "OpenSpec · esperam sua resposta" :level notice :count 3 :target nil)
             (:title "relatorios" :detail "agente terminou" :level notice :target nil)
             (:title "Acesso ao painel do fornecedor" :detail "WAIT · compras" :level quiet :target nil))
-    :milestones ((:title "Checkout novo" :done 13 :total 21 :detail "6 dias · em risco" :level risk :target nil)
+    :milestones ((:title "Checkout novo" :done 13 :total 21 :detail "6 dias · em risco · fim em 02/01" :level risk :target nil)
                  (:title "Relatórios 2.0" :done 8 :total 10 :detail "12 dias · no ritmo" :target nil)
                  (:title "Migração de clientes" :done 3 :total 16 :detail "25 dias · no ritmo" :target nil)
-                 (:title "Portal de parceiros" :done 0 :total 9 :detail "sem prazo" :target nil))
+                 (:title "Portal de parceiros" :done 0 :total 9 :detail "sem prazo · não termina" :target nil))
     :sprint (:day 4 :closed 17)
+    :balance (:from "2026-12-07" :before 143 :open 138)
     :heat (0 4 3 0 2 0 0 3 0 0 0 1 0 0 0 1 0 2 1 0 0 2 0 4 0 3 0 0
            1 0 0 0 2 0 0 2 1 0 5 0 0 0 3 0 0 0 4 0 2 0 0 1 0 3 0 0
            0 2 1 0 4 0 0 2 0 1 0 3 0 0 1 0 2 0 1 3 0 2 1 3 2 nil nil nil))

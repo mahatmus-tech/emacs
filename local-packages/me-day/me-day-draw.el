@@ -25,6 +25,9 @@
 ;;   :events     (:title :start :end :target), by start
 ;;   :runs       (:title :start)
 ;;   :closed     (:title :minute :target), by minute
+;;   :focus      (:title :project :start :end :target), the stretches clocked
+;;               today, by start; :end is nil for the clock that runs
+;;   :clock      the stretch of the clock that runs, or nil
 ;;   :queue      up to 5 (:title :project :reason :target :key)
 ;;   :more-today tasks for today that are not in the queue
 ;;   :no-next    non-nil when no project of an area has a NEXT task
@@ -34,6 +37,8 @@
 ;;   :milestones (:title :done :total :detail :level :target), level late, risk
 ;;               or nil
 ;;   :sprint     (:day N :closed N) or nil
+;;   :balance    (:from "YYYY-MM-DD" :before N :open N), the open tasks on the
+;;               base day and now, or nil
 ;;   :heat       84 numbers from a Monday, nil for a day after today
 ;;   :selected   (TARGET . TITLE) of the area to outline, or nil
 
@@ -50,6 +55,9 @@
 
 (defvar me/day-mono-font "GeistMono Nerd Font Mono, monospace" ;> the clock, the hours and the counts
   "Monospace font family of the day panel, as SVG takes it.")
+
+(defconst me/day-area-limit 60 ;> `me/day-mode-map' has a click for each
+  "How many clickable areas the drawing has at most.")
 
 (defconst me/day-weekday-names ;> Sunday first, as `decode-time' counts; not from the locale
   ["domingo" "segunda-feira" "terça-feira" "quarta-feira" "quinta-feira" "sexta-feira" "sábado"]
@@ -136,17 +144,41 @@ with MONO."
     (format "%s, %d de %s" (aref me/day-weekday-names weekday) day
             (aref me/day-month-names (1- month)))))
 
+(defun me/day--balance-text (balance) ;> "saldo -5 desde 07/12", or nil without a balance
+  "Return how the open tasks of BALANCE changed and since when, or nil."
+  (when balance
+    (let ((from (plist-get balance :from)))
+      (format "saldo %+d desde %s/%s" (- (plist-get balance :open) (plist-get balance :before))
+              (substring from 8 10) (substring from 5 7)))))
+
+(defun me/day--focus-time (minutes)
+  "Return MINUTES of focus as \"48 min\", \"2 h\" or \"2 h 10\"."
+  (cond ((< minutes 60) (format "%d min" minutes))
+        ((= 0 (% minutes 60)) (format "%d h" (/ minutes 60)))
+        (t (format "%d h %02d" (/ minutes 60) (% minutes 60)))))
+
 ;;; What the day holds
+
+(defun me/day--till (stretch data)
+  "Return the minute STRETCH ends at: the present of DATA while it runs."
+  (or (plist-get stretch :end) (plist-get data :minute)))
+
+(defun me/day--focused (data)
+  "Return the minutes clocked today in DATA."
+  (cl-loop for stretch in (plist-get data :focus)
+           sum (max 0 (- (me/day--till stretch data) (plist-get stretch :start)))))
 
 (defun me/day--current (data)
   "Return what DATA says is happening now.
 That is (event . EVENT) for the event in progress that started last,
-else (queue . TASK) for the first task of the queue, else nil."
+else (clock . STRETCH) for the clock that runs, else (queue . TASK) for
+the first task of the queue, else nil."
   (let* ((minute (plist-get data :minute))
          (event (car (last (seq-filter (lambda (e) (and (<= (plist-get e :start) minute)
                                                         (< minute (plist-get e :end))))
                                        (plist-get data :events))))))
     (cond (event (cons 'event event))
+          ((plist-get data :clock) (cons 'clock (plist-get data :clock)))
           ((plist-get data :queue) (cons 'queue (car (plist-get data :queue)))))))
 
 (defun me/day--next-event (data)
@@ -157,13 +189,14 @@ else (queue . TASK) for the first task of the queue, else nil."
 (defun me/day--hours (data)
   "Return (FIRST . LAST), the hours the timeline of DATA spans.
 It is 8 to 19, grown to whole hours that hold every event, closed task,
-run and the present."
+run, clocked stretch and the present."
   (let* ((minute (plist-get data :minute))
          (events (plist-get data :events))
          (marks (cons minute (mapcar (lambda (c) (plist-get c :minute)) (plist-get data :closed))))
          (starts (append marks
                          (mapcar (lambda (e) (plist-get e :start)) events)
-                         (mapcar (lambda (r) (plist-get r :start)) (plist-get data :runs))))
+                         (mapcar (lambda (r) (plist-get r :start)) (plist-get data :runs))
+                         (mapcar (lambda (f) (plist-get f :start)) (plist-get data :focus))))
          (ends (append marks (mapcar (lambda (e) (plist-get e :end)) events))))
     (cons (min 8 (/ (apply #'min starts) 60))
           (min 24 (max 19 (ceiling (apply #'max ends) 60))))))
@@ -351,7 +384,7 @@ LAYOUT is from `me/day--layout' and COLORS from `me/day-colors'."
          (down (if (cdr lines) 36 0))) ;. what is under the title moves this far
     (me/day--write svg margin 350 (me/day--clock minute) 330 fg :weight 700 :mono t)
     (me/day--write svg (+ margin 16) 450 (me/day--fit date 50 (- x margin 40)) 50 muted)
-    (me/day--write svg x 150 (if event "Agora" "Sugestão para agora") 44
+    (me/day--write svg x 150 (pcase (car current) ('event "Agora") ('clock "Em foco") (_ "Sugestão para agora")) 44
                    (plist-get colors (if event :plan :fg)) :weight 700)
     (seq-do-indexed (lambda (line i)
                       (me/day--write svg x (if (= down 0) 262 (+ 228 (* i 70)))
@@ -368,7 +401,11 @@ LAYOUT is from `me/day--layout' and COLORS from `me/day-colors'."
                           (plist-get colors :plan) :rx 15)))
           (item
            (me/day--write svg x (+ 340 down)
-                          (me/day--fit (format "%s · %s" (plist-get item :project) (plist-get item :reason))
+                          (me/day--fit (format "%s · %s" (plist-get item :project)
+                                               (if (eq (car current) 'clock)
+                                                   (concat "há " (me/day--duration
+                                                                  (- minute (plist-get item :start))))
+                                                 (plist-get item :reason)))
                                        44 width)
                           44 muted)))
     (if wide
@@ -460,6 +497,18 @@ LAYOUT is from `me/day--layout' and COLORS from `me/day-colors'."
                              (if suggested (plist-get suggested :title) "livre")
                              (me/day--duration (- end start))
                              (if now fg muted))))
+    (dolist (stretch (plist-get data :focus)) ;. the past half of the lane
+      (let* ((till (min minute (me/day--till stretch data)))
+             (a (min (funcall at (plist-get stretch :start)) (- now-x 6)))
+             (width (max 6 (- (funcall at till) a)))
+             (y (+ (nth 1 tops) 2)))
+        (apply #'me/day--box svg a y width (- lane 4) fg
+               :rx 10 (and (plist-get stretch :end) (list :fill-opacity 0.55)))
+        (push (list a y width (- lane 4) (plist-get stretch :target) (plist-get stretch :title))
+              areas)
+        (me/day--block-label svg a y width (- lane 4) (plist-get stretch :title)
+                             (me/day--duration (- till (plist-get stretch :start)))
+                             (plist-get colors :bg))))
     (when-let* ((runs (seq-take (plist-get data :runs) 4)))
       (let ((block (/ (- lane (* (1- (length runs)) 6)) (float (length runs)))))
         (seq-do-indexed
@@ -478,10 +527,17 @@ LAYOUT is from `me/day--layout' and COLORS from `me/day-colors'."
         (svg-circle svg (round x) (round marks) 15 :fill (plist-get colors :done))
         (push (list (- x 15) (- marks 15) 30 30 (plist-get task :target) (plist-get task :title))
               areas)))
-    (when-let* ((closed (plist-get data :closed)))
-      (let* ((count (length closed))
-             (text (format (if (= count 1) "%d concluída hoje" "%d concluídas hoje") count))
-             (fits (< (+ now-x 30 (* (length text) 34 0.52)) x1)))
+    (let* ((count (length (plist-get data :closed)))
+           (focused (me/day--focused data))
+           (text (string-join
+                  (delq nil (list (and (> count 0)
+                                       (format (if (= count 1) "%d concluída hoje" "%d concluídas hoje")
+                                               count))
+                                  (and (> focused 0)
+                                       (concat (me/day--focus-time focused) " de foco"))))
+                  " · "))
+           (fits (< (+ now-x 30 (* (length text) 34 0.52)) x1)))
+      (unless (string-empty-p text)
         (me/day--write svg (+ now-x (if fits 30 -30)) (+ marks 12) text 34 muted
                        :anchor (if fits "start" "end"))))
     (me/day--box svg (- now-x 3) (- base 90) 6 (+ (- marks base) 120) fg)
@@ -595,10 +651,12 @@ LAYOUT is from `me/day--layout' and COLORS from `me/day-colors'."
   (let ((muted (plist-get colors :muted)))
     (pcase-let* ((`(,x ,y ,width) (me/day--tile svg layout colors 2 "Entregas"))
                  (`(,shown . ,step) (me/day--tile-rows (plist-get data :milestones) layout 100 2))
+                 (longest (apply #'max 1 (mapcar (lambda (m) (length (plist-get m :detail)))
+                                                 shown)))
+                 ;; a detail so long that the bar would get under 200 is written smaller
+                 (size (min 32 (floor (- width 350) (* 0.52 longest))))
                  ;; one length for every bar: right of it go the detail and the count
-                 (bar (- width 150
-                         (* 32 0.52 (apply #'max 0 (mapcar (lambda (m) (length (plist-get m :detail)))
-                                                           shown))))))
+                 (bar (- width 150 (* size 0.52 longest))))
       (unless (plist-get data :milestones)
         (me/day--write svg x (+ y 150) "Nenhum marco aberto" 36 muted))
       (seq-do-indexed
@@ -616,7 +674,7 @@ LAYOUT is from `me/day--layout' and COLORS from `me/day-colors'."
              (me/day--box svg x (+ baseline 24) (* bar (/ (float done) total)) 16
                           (plist-get colors (pcase level ('late :late) ('risk :wait) (_ :plan)))
                           :rx 8))
-           (me/day--write svg (+ x width -120) (+ baseline 42) (plist-get milestone :detail) 32
+           (me/day--write svg (+ x width -120) (+ baseline 42) (plist-get milestone :detail) size
                           (if late (plist-get colors :late) muted) ;. only a late mark is coloured text
                           :weight (if level 600 400) :anchor "end")
            (me/day--write svg (+ x width) (+ baseline 42) (format "%d/%d" done total) 32 muted
@@ -627,7 +685,8 @@ LAYOUT is from `me/day--layout' and COLORS from `me/day-colors'."
 (defun me/day--draw-sprint (svg data layout colors)
   "Draw on SVG the sprint tile of DATA: the count left, the heatmap right.
 LAYOUT is from `me/day--layout' and COLORS from `me/day-colors'."
-  (let ((sprint (plist-get data :sprint)))
+  (let ((sprint (plist-get data :sprint))
+        (balance (me/day--balance-text (plist-get data :balance))))
     (pcase-let* ((`(,x ,y ,width)
                   (me/day--tile svg layout colors 3 "Sprint"
                                 (and sprint (format "dia %d de 14" (plist-get sprint :day)))))
@@ -636,10 +695,13 @@ LAYOUT is from `me/day--layout' and COLORS from `me/day-colors'."
                               (- (/ (* width 0.6) 12.0) 6))))
       (when sprint
         (let ((closed (plist-get sprint :closed)))
-          (me/day--write svg x (+ y 180) (number-to-string closed) 120 (plist-get colors :fg)
-                         :weight 700 :mono t)
-          (me/day--write svg x (+ y 232) (if (= closed 1) "tarefa fechada" "tarefas fechadas")
+          ;; with a balance the count is smaller: a low tile has no room for three lines, and it would touch the title
+          (me/day--write svg x (+ y (if balance 156 180)) (number-to-string closed) (if balance 92 120)
+                         (plist-get colors :fg) :weight 700 :mono t)
+          (me/day--write svg x (+ y (if balance 202 232)) (if (= closed 1) "tarefa fechada" "tarefas fechadas")
                          36 (plist-get colors :muted))))
+      (when balance ;. under the count, at its place without a sprint
+        (me/day--write svg x (+ y (if sprint 242 180)) balance 32 (plist-get colors :muted)))
       (when (>= square 10)
         (let ((left (- (+ x width) (* 12 (+ square 6)) -6)))
           (seq-do-indexed
@@ -686,12 +748,12 @@ WIDTH and HEIGHT are the pixels of the SVG and COLORS the plist of
       (me/day--outline svg (append queue needs milestones timeline top) ;. TOP last: it repeats a row below
                        (plist-get data :selected) colors)
       (cons svg
-            ;; the tiles first: the cut to 40 drops events, not tasks
+            ;; the tiles first: the cut at the limit drops events, not tasks
             (mapcar (pcase-lambda (`(,x ,y ,w ,h ,target ,title))
                       (list (floor (* x scale)) (floor (* y scale))
                             (max 1 (floor (* w scale))) (max 1 (floor (* h scale)))
                             target title))
-                    (seq-take (append top queue needs milestones timeline) 40))))))
+                    (seq-take (append top queue needs milestones timeline) me/day-area-limit))))))
 
 (provide 'me-day-draw)
 ;;; me-day-draw.el ends here

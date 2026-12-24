@@ -747,5 +747,259 @@ Each file is an area named after it."
   (me-dashboard-tests--with-buffer "* Um :milestone:\nDEADLINE: <2020-02-01 Sat>\n"
     (should (string-search "◆ Um" (buffer-string)))))
 
+;;; The balance
+
+(defun me-dashboard-tests--history (&rest rows)
+  "Write the history file with ROWS, each \"date,project,done,total\"."
+  (with-temp-file (me/org-file me/dashboard-history-file)
+    (insert "date,project,done,total,closed14\n")
+    (dolist (row rows) (insert row ",0\n")))
+  (setq me/dashboard--rows-cache nil))
+
+(defun me-dashboard-tests--headings (n state &optional day)
+  "Return N headings in STATE, closed on DAY when given."
+  (mapconcat (lambda (i)
+               (concat (format "** %s %s %d\n" state (downcase state) i)
+                       (and day (format "CLOSED: [%s]\n" day))))
+             (number-sequence 1 n) ""))
+
+(defun me-dashboard-tests--balance (&optional scope)
+  "Return the balance of the model of SCOPE."
+  (me/dashboard--balance (me/dashboard--projects (me/dashboard-data scope))))
+
+(defmacro me-dashboard-tests--on (day org-text &rest body)
+  "Run BODY on DAY with proj.org holding ORG-TEXT and the CANCELED keyword."
+  (declare (indent 2))
+  `(let ((org-todo-keywords '((sequence "TODO" "NEXT" "WAIT" "|" "DONE" "CANCELED"))))
+     (me-dashboard-tests--with-config ,org-text
+       (setq me/dashboard-today ,day)
+       ,@body)))
+
+(ert-deftest me-dashboard-balance-counts-what-came-in ()
+  "143 open then, 138 now, 48 closed and 3 cancelled since: 46 came in."
+  (me-dashboard-tests--on "2026-12-21"
+      (concat "* F\n" (me-dashboard-tests--headings 138 "TODO")
+              (me-dashboard-tests--headings 47 "DONE" "2026-12-10 Thu 10:00")
+              (me-dashboard-tests--headings 1 "DONE" "2026-12-07 Mon 18:00") ;. the base day counts
+              (me-dashboard-tests--headings 2 "DONE" "2026-12-06 Sun 10:00")
+              (me-dashboard-tests--headings 3 "CANCELED" "2026-12-11 Fri 10:00"))
+    (me-dashboard-tests--history "2026-12-07,Work,0,143")
+    (should (equal (me-dashboard-tests--balance)
+                   '(:from "2026-12-07" :before 143 :open 138 :closed 48 :cancelled 3 :in 46 :left-out 0)))))
+
+(ert-deftest me-dashboard-balance-base-day ()
+  "The last day at least 14 days ago, else the first one before today."
+  (me-dashboard-tests--on "2026-12-21" "* F\n** TODO a\n"
+    (me-dashboard-tests--history "2026-12-01,Work,0,1" "2026-12-04,Work,0,5" "2026-12-10,Work,0,9")
+    (should (equal (me/dashboard--base-day) "2026-12-04"))
+    (should (= (plist-get (me-dashboard-tests--balance) :before) 5))
+    (me-dashboard-tests--history "2026-12-18,Work,0,4" "2026-12-19,Work,0,6" "2026-12-21,Work,0,8")
+    (should (equal (me/dashboard--base-day) "2026-12-18"))
+    (should (= (plist-get (me-dashboard-tests--balance) :before) 4))))
+
+(ert-deftest me-dashboard-balance-without-a-history ()
+  "Rows of today only, no file and a disabled history give no balance."
+  (me-dashboard-tests--on "2026-12-21" "* F\n** TODO a\n"
+    (should-not (me-dashboard-tests--balance))
+    (me-dashboard-tests--history "2026-12-21,Work,0,8")
+    (should-not (me/dashboard--base-day))
+    (should-not (me-dashboard-tests--balance))
+    (let ((me/dashboard-history-file nil))
+      (should-not (me-dashboard-tests--balance)))))
+
+(ert-deftest me-dashboard-balance-counts-the-archive ()
+  "Closed and cancelled tasks that were archived count like the others."
+  (me-dashboard-tests--on "2026-12-21" "* F\n** TODO a\n"
+    (with-temp-file (concat proj "_archive")
+      (insert "* DONE b\nCLOSED: [2026-12-09 Wed 10:00]\n"
+              "* CANCELED c\nCLOSED: [2026-12-09 Wed 10:00]\n"))
+    (me-dashboard-tests--history "2026-12-07,Work,0,3")
+    (should (equal (me-dashboard-tests--balance)
+                   '(:from "2026-12-07" :before 3 :open 1 :closed 1 :cancelled 1 :in 0 :left-out 0)))
+    (should (equal (me/dashboard--closed-days proj) '("2026-12-09")))))
+
+(defun me-dashboard-tests--project (label done total &rest closed)
+  "Return a project plist LABEL with DONE of TOTAL, CLOSED days."
+  (list :label label :done done :total total :closed-days closed :cancelled-days nil))
+
+(ert-deftest me-dashboard-balance-of-several-projects ()
+  "Late joiners, commas, moves and the cut at zero."
+  (me-dashboard-tests--on "2026-12-21" "* F\n** TODO a\n"
+    (me-dashboard-tests--history "2026-12-07,A,0,10" "2026-12-07,B  C,0,10"
+                                 "2026-12-18,New,0,20")
+    ;; joined 3 days ago with 20 open and got 2 more: 2 came in, not 22
+    (should (= (plist-get (me/dashboard--balance
+                           (list (me-dashboard-tests--project "New" 0 22)))
+                          :in)
+               2))
+    ;; a label with a comma is found
+    (should (= (plist-get (me/dashboard--balance
+                           (list (me-dashboard-tests--project "B, C" 0 11)))
+                          :in)
+               1))
+    ;; a task moved between projects does not change what came in
+    (should (= (plist-get (me/dashboard--balance
+                           (list (me-dashboard-tests--project "A" 0 9)
+                                 (me-dashboard-tests--project "B, C" 0 11)))
+                          :in)
+               0))
+    ;; a project without a row is left out
+    (should-not (me/dashboard--balance (list (me-dashboard-tests--project "None" 0 1))))
+    ;; never below zero
+    (should (= (plist-get (me/dashboard--balance
+                           (list (me-dashboard-tests--project "A" 0 4)))
+                          :in)
+               0))))
+
+(ert-deftest me-dashboard-balance-leaves-a-mixed-file-out ()
+  "Under a scope a file of two scopes is not counted and is said."
+  (me-dashboard-tests--on "2026-12-21"
+      "#+PROPERTY: TASK_PROFILE acme\n* F\n** TODO a\n"
+    (with-temp-file (me/org-file "mix.org")
+      (insert "* TODO b\n:PROPERTIES:\n:TASK_PROFILE: acme\n:END:\n* TODO c\n:PROPERTIES:\n:TASK_PROFILE: pessoal\n:END:\n"))
+    (cl-letf (((symbol-function 'me/org-agenda-category-children)
+               (lambda (_) '(("m" "Mix" "mix.org")))))
+      (me-dashboard-tests--history "2026-12-07,Work (general),0,3" "2026-12-07,Mix,0,9")
+      (let ((balance (me-dashboard-tests--balance "acme")))
+        (should (= (plist-get balance :before) 3))
+        (should (= (plist-get balance :open) 1))
+        (should (= (plist-get balance :left-out) 1))))))
+
+;;; The forecast
+
+(ert-deftest me-dashboard-forecast-days-and-text ()
+  "Open over pace, rounded up; no pace, no end; the year only when another."
+  (let ((me/dashboard-today "2026-12-24"))
+    (should (= (me/dashboard--forecast-days 8 (/ 7 14.0)) 16))
+    (should (= (me/dashboard--forecast-days 3 (/ 3 14.0)) 14))
+    (should (= (me/dashboard--forecast-days 9 (/ 7 14.0)) 18))
+    (should-not (me/dashboard--forecast-days 8 0.0))
+    (should-not (me/dashboard--forecast-days 8 -1.0))
+    (should (equal (me/dashboard--forecast-text nil) "não termina"))
+    (should (equal (me/dashboard--forecast-text 3) "fim em 27/12"))
+    (should (equal (me/dashboard--forecast-text 16) "fim em 09/01/2027"))
+    (should (equal (me/dashboard--forecast-text 365) "fim em 24/12/2027"))
+    (should (equal (me/dashboard--forecast-text 366) "fim em mais de 1 ano"))))
+
+(ert-deftest me-dashboard-milestone-forecast ()
+  "Late, at risk and undated milestones with open tasks have one."
+  (me-dashboard-tests--on "2026-12-24"
+      (concat "* F\n" (me-dashboard-tests--headings 7 "DONE" "2026-12-20 Sun 10:00")
+              "** TODO Risco :milestone:\nDEADLINE: <2026-12-30 Wed>\n"
+              "*** TODO a\n*** TODO a\n*** TODO a\n*** TODO a\n*** TODO a\n*** TODO a\n*** TODO a\n*** TODO a\n"
+              "** TODO Folga :milestone:\nDEADLINE: <2027-03-01 Mon>\n*** TODO b\n"
+              "** TODO Vago :milestone:\n*** TODO c\n"
+              "** TODO Vazio :milestone:\n"
+              "** DONE Feito :milestone:\nDEADLINE: <2026-12-01 Tue>\n*** TODO d\n")
+    (let ((ms (plist-get (car (me/dashboard--projects (me/dashboard-data))) :milestones)))
+      (should (equal (mapcar (lambda (m) (list (plist-get m :title) (plist-get m :forecast))) ms)
+                     '(("Risco" "fim em 09/01/2027") ("Folga" nil) ("Vago" "fim em 26/12")
+                       ("Vazio" nil) ("Feito" nil)))))))
+
+(ert-deftest me-dashboard-milestone-that-stopped ()
+  "Nothing closed in 14 days: a late milestone does not end."
+  (me-dashboard-tests--on "2026-12-24" "* T :milestone:\nDEADLINE: <2026-12-01 Tue>\n** TODO a\n"
+    (should (equal (plist-get (car (plist-get (car (me/dashboard--projects (me/dashboard-data)))
+                                              :milestones))
+                              :forecast)
+                   "não termina"))))
+
+(ert-deftest me-dashboard-forecast-agrees-with-the-risk ()
+  "A milestone at risk ends after its deadline at the same pace."
+  (let ((me/dashboard-today "2026-12-24"))
+    (dotimes (closed14 30)
+      (dotimes (open 40)
+        (dotimes (days 20)
+          (let ((m (list :done 0 :total (1+ open)
+                         :deadline (me/dashboard--day-string
+                                    (+ (me/dashboard--day-number "2026-12-24") days)))))
+            (when (eq (me/dashboard--risk m closed14) 'risk)
+              (let ((end (me/dashboard--forecast-days (1+ open) (/ closed14 14.0))))
+                (should (or (null end) (> end days) (= days 0)))))))))))
+
+;;; The balance in the dashboard
+
+(defmacro me-dashboard-tests--with-history (org-text rows &rest body)
+  "Run BODY in a dashboard buffer of ORG-TEXT on 2020-01-15, with history ROWS."
+  (declare (indent 2))
+  `(me-dashboard-tests--with-buffer ,org-text
+     (apply #'me-dashboard-tests--history ,rows)
+     (me/dashboard-refresh)
+     ,@body))
+
+(ert-deftest me-dashboard-balance-lines ()
+  "The two lines of the Activity section, and the change in the headings."
+  (me-dashboard-tests--with-history
+      (concat "* F\n" (me-dashboard-tests--headings 13 "TODO")
+              (me-dashboard-tests--headings 2 "DONE" "2020-01-02 Thu 10:00"))
+      '("2020-01-01,Work,0,10")
+    (should (equal (me-dashboard-tests--buffer-line "saldo desde")
+                   "  saldo desde 01/01  entraram 5 · fechadas 2 · abertas 10 → 13"))
+    (should (equal (me-dashboard-tests--buffer-line "previsão")
+                   "  previsão           não termina nesse ritmo"))
+    (should-not (string-search "canceladas" (buffer-string)))
+    (should (string-search "saldo: +3" (me-dashboard-tests--buffer-line "2/15")))
+    (let ((page (me/dashboard--html (me/dashboard-data))))
+      (dolist (word '("saldo" "previsão" "fim em" "não termina"))
+        (should-not (string-search word page))))))
+
+(ert-deftest me-dashboard-balance-without-closings ()
+  "Cancelled tasks are said, and a falling debt has a date; nothing closed."
+  (me-dashboard-tests--with-history
+      (concat "* F\n** TODO a\n" (me-dashboard-tests--headings 1 "CANCELED"))
+      '("2020-01-01,Work,0,3")
+    (should (string-search "Atividade" (buffer-string)))
+    (should (string-search "abertas 3 → 1" (me-dashboard-tests--buffer-line "saldo desde")))
+    (should (string-search "fim em 22/01" (me-dashboard-tests--buffer-line "previsão")))
+    (should (string-search "saldo: -2" (buffer-string)))))
+
+(ert-deftest me-dashboard-balance-of-nothing-open ()
+  "With no task open there is no forecast; a change of zero is not a signal."
+  (me-dashboard-tests--with-history (concat "* F\n" (me-dashboard-tests--headings 1 "DONE" "2020-01-02 Thu 10:00"))
+      '("2020-01-01,Work,0,0")
+    (should (string-search "abertas 0 → 0" (buffer-string)))
+    (should-not (string-search "previsão" (buffer-string)))
+    (should-not (string-search "saldo:" (buffer-string)))))
+
+(ert-deftest me-dashboard-balance-follows-the-area-filter ()
+  "The balance is of the areas shown."
+  (me-dashboard-tests--with-config "* F\n** TODO a\n** TODO b\n"
+    (setq me/dashboard-today "2020-01-15")
+    (with-temp-file (me/org-file "home.org") (insert "* G\n** TODO c\n"))
+    (cl-letf (((symbol-function 'me/org-agenda--categories)
+               (lambda () '(("work" "Work" "proj.org" nil nil nil) ("home" "Home" "home.org" nil nil nil)))))
+      (me-dashboard-tests--history "2020-01-01,Work,0,1" "2020-01-01,Home,0,4")
+      (with-temp-buffer
+        (me/dashboard-mode)
+        (me/dashboard-refresh)
+        (should (string-search "abertas 5 → 3" (buffer-string)))
+        (setq me/dashboard--areas '("Work"))
+        (me/dashboard-refresh)
+        (should (string-search "abertas 1 → 2" (buffer-string)))))))
+
+(ert-deftest me-dashboard-balance-fits-80-columns ()
+  "Every line of the balance fits, with a mixed file named."
+  (cl-letf (((symbol-function 'me/panel-columns) (lambda () 80))
+            ((symbol-function 'me/dashboard--balance)
+             (lambda (_) '(:from "2020-01-01" :before 143 :open 138 :closed 148 :cancelled 13 :in 146 :left-out 1))))
+    (let ((me/dashboard-today "2020-01-18"))
+      (with-temp-buffer
+        (me/dashboard--insert-balance (me/dashboard--balance nil))
+        (should (string-search "fora 1 arquivo misto" (buffer-string)))
+        (should (string-search "fim em mais de 1 ano" (buffer-string)))
+        (dolist (line (split-string (buffer-string) "\n"))
+          (should (<= (string-width line) 80))))))
+  (cl-letf (((symbol-function 'me/panel-columns) (lambda () 120)))
+    (with-temp-buffer
+      (me/dashboard--insert-balance '(:from "2020-01-01" :before 1 :open 0 :closed 1 :cancelled 0 :in 0 :left-out 2))
+      (should (string-search "abertas 1 → 0 · fora 2 arquivos mistos" (buffer-string))))))
+
+(ert-deftest me-dashboard-milestone-row-has-the-forecast ()
+  "After the badge of a late milestone, and on an undated one."
+  (me-dashboard-tests--with-buffer
+      "* F\n** TODO Ship :milestone:\nDEADLINE: <2020-01-08 Wed>\n*** TODO a\n** TODO Vago :milestone:\n*** TODO b\n"
+    (should (string-suffix-p "atrasado 7d · não termina" (string-trim-right (me-dashboard-tests--buffer-line "Ship"))))
+    (should (string-search "sem prazo · não termina" (me-dashboard-tests--buffer-line "◆ Vago")))))
+
 (provide 'me-dashboard-tests)
 ;;; me-dashboard-tests.el ends here

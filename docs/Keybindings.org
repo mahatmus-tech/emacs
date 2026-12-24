@@ -76,7 +76,7 @@ Back to [[file:Home.org][Home]]. =C-h B= opens a searchable list of every bindin
 |----------+----------------------------+------------------------------------------------------------|
 | =C-c c=  | ~org-capture~              | Capture dispatcher                                         |
 | =C-c a=  | ~org-agenda~               | Agenda dispatcher                                          |
-| =C-c h=  | ~me/day~                   | Day panel (=1= … =5= open a queue task, =x x= hide one)       |
+| =C-c h=  | ~me/day~                   | Day panel (=1= … =5= open a queue task, =x x= hide one, =x f= close the day)       |
 | =C-c D=  | ~me/dashboard~             | Project dashboard                                          |
 | =C-c C=  | ~me/calendar~              | Week calendar in time blocks                               |
 | =C-c g=  | ~org-gcal-sync~            | Pull/push Google Calendar events                           |

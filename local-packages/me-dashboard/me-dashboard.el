@@ -224,13 +224,47 @@ CLOSED14 is the project's count of tasks closed in the last 14 days."
                                    (me/dashboard--day-number (me/dashboard--today))))))
                (if (> remaining (* (/ closed14 14.0) days)) 'risk 'ok))))))
 
+;; ---- the forecast at the present pace
+
+(defun me/dashboard--short-day (date) ;> "YYYY-MM-DD" → "dd/mm"
+  "Return DATE as day/month."
+  (concat (substring date 8) "/" (substring date 5 7)))
+
+(defun me/dashboard--forecast-days (open per-day) ;> whole days to close OPEN tasks at PER-DAY, rounded up; nil when the pace is not above zero
+  "Return the days OPEN tasks take at PER-DAY tasks a day, or nil."
+  (when (> per-day 0)
+    (ceiling (- (/ open per-day) 1e-9)))) ;. [fix]: 3 open at 3/14 a day is 14.000000000000002 days
+
+(defun me/dashboard--forecast-text (days) ;> "fim em 09/01", "fim em mais de 1 ano" or, for nil, "não termina"
+  "Return the words of a forecast of DAYS days from today."
+  (cond ((null days) "não termina")
+        ((> days 365) "fim em mais de 1 ano")
+        (t (let* ((today (me/dashboard--today))
+                  (end (me/dashboard--day-string (+ (me/dashboard--day-number today) days))))
+             (concat "fim em " (me/dashboard--short-day end)
+                     (unless (equal (substring end 0 4) (substring today 0 4))
+                       (concat "/" (substring end 0 4))))))))
+
+(defun me/dashboard--milestone-forecast (milestone closed14) ;> forecast text of a late, at risk or undated MILESTONE with open tasks, else nil
+  "Return when MILESTONE ends at the pace of its project, or nil.
+The pace is CLOSED14 tasks in 14 days, the one of `me/dashboard--risk'."
+  (let ((open (- (plist-get milestone :total) (plist-get milestone :done))))
+    (when (and (> open 0) (memq (plist-get milestone :risk) '(late risk nil)))
+      (me/dashboard--forecast-text (me/dashboard--forecast-days open (/ closed14 14.0))))))
+
 (defun me/dashboard--closed-days (file &optional scope) ;> the day each task of FILE and of its archive was closed: what the activity heatmap counts
   "Return the day, \"YYYY-MM-DD\", each task of FILE and its archive was closed.
+A cancelled task does not count.  SCOPE is that of `me/dashboard--ended-days'."
+  (car (me/dashboard--ended-days file scope)))
+
+(defun me/dashboard--ended-days (file &optional scope) ;> (closed . cancelled) days of FILE and its archive, from one pass
+  "Return (CLOSED . CANCELLED), the days the tasks of FILE ended.
+Each is a list of \"YYYY-MM-DD\", one for each task closed, or cancelled.
 The archive (FILE_archive) is read too, so a task archived after it was
 closed still counts.  A file that a buffer visits is read from the buffer,
-whole, so an unsaved edit counts.  A cancelled task does not.
+whole, so an unsaved edit counts.
 With SCOPE, only the headings of that scope count."
-  (let (days profile)
+  (let (days cancelled profile)
     (dolist (source (list file (concat file "_archive")))
       (when (file-exists-p source)
         (with-temp-buffer
@@ -244,9 +278,10 @@ With SCOPE, only the headings of that scope count."
               (while (re-search-forward
                       "^[ \t]*CLOSED: \\[\\([0-9]\\{4\\}-[0-9][0-9]-[0-9][0-9]\\)" nil t)
                 (let ((day (match-string 1)))
-                  (unless (save-excursion
-                            (forward-line -1) ;. Org keeps the CLOSED line right under its heading
-                            (looking-at-p "\\*+ CANCELED\\(?:[ \t]\\|$\\)"))
+                  (if (save-excursion
+                        (forward-line -1) ;. Org keeps the CLOSED line right under its heading
+                        (looking-at-p "\\*+ CANCELED\\(?:[ \t]\\|$\\)"))
+                      (push day cancelled)
                     (push day days))))
             (when (and (equal source file) ;. the archive has no #+PROPERTY line: its headings fall back to the one of FILE
                        (re-search-forward "^#\\+PROPERTY:[ \t]+TASK_PROFILE[ \t]+\\(.*[^ \t\n]\\)" nil t))
@@ -256,10 +291,11 @@ With SCOPE, only the headings of that scope count."
             (org-map-entries
              (lambda ()
                (when-let* ((closed (me/org-milestone--date "CLOSED"))
-                           ((not (equal (org-get-todo-state) "CANCELED")))
                            ((equal scope (me/panel-scope-of-heading profile))))
-                 (push closed days))))))))
-    days))
+                 (if (equal (org-get-todo-state) "CANCELED")
+                     (push closed cancelled)
+                   (push closed days)))))))))
+    (cons days cancelled)))
 
 (defun me/dashboard--closed-since (days first &optional last) ;> DAYS from FIRST on, up to LAST
   "Return how many of the date strings DAYS are FIRST or later.
@@ -273,16 +309,18 @@ Return nil when FILE is missing or has nothing to show, under SCOPE
 nothing of that scope.  PROPS are extra keys merged into the plist."
   (when (file-exists-p file)
     (let* ((scan (me/dashboard--scan-file file scope))
-           (days (me/dashboard--closed-days file scope)) ;. the one source of every closed count
+           (ended (me/dashboard--ended-days file scope))
+           (days (car ended)) ;. the one source of every closed count
            (closed14 (me/dashboard--closed-since
                       days (me/dashboard--day-string
                             (- (me/dashboard--day-number (me/dashboard--today)) 13))))
            (sprint (me/dashboard--sprint-range))
            (milestones (mapcar (lambda (m)
-                                 (append m (list :project label :risk (me/dashboard--risk m closed14))))
+                                 (let ((m (append m (list :project label :risk (me/dashboard--risk m closed14)))))
+                                   (append m (list :forecast (me/dashboard--milestone-forecast m closed14)))))
                                (plist-get scan :milestones))))
       (when (or (> (plist-get scan :total) 0) milestones)
-        (append (list :label label :file file :closed-days days :closed14 closed14
+        (append (list :label label :file file :closed-days days :cancelled-days (cdr ended) :closed14 closed14
                       :closed-sprint (if sprint
                                          (me/dashboard--closed-since days (car sprint) (cdr sprint))
                                        0))
@@ -374,6 +412,70 @@ used: the files are scanned once more, and only when today has no row."
       (when (equal (nth 1 r) label)
         (setf (alist-get (nth 0 r) by-date nil nil #'equal) (list (nth 2 r) (nth 3 r)))))
     (last (sort by-date (lambda (a b) (string< (car a) (car b)))) 30)))
+
+;; ---- the balance: what came in against what went out, from the history and the CLOSED lines
+
+(defun me/dashboard--base-day () ;> day the balance counts from: last history day 14 days ago or more, else the first before today
+  "Return the base day of the balance, or nil without a row before today."
+  (let* ((today (me/dashboard--today))
+         (limit (me/dashboard--day-string (- (me/dashboard--day-number today) 14)))
+         (days (mapcar #'car (me/dashboard--history-rows)))
+         (old (seq-filter (lambda (day) (not (string< limit day))) days)))
+    (car (if old
+             (last (sort old #'string<))
+           (sort (seq-filter (lambda (day) (string< day today)) days) #'string<)))))
+
+(defun me/dashboard--project-balance (project base) ;> (:from :before :open :closed :cancelled :in) of one project since BASE; nil without a row or when mixed
+  "Return the balance of PROJECT since the day BASE, or nil.
+It counts from the last history row of the project on or before BASE,
+else from its first one before today.  A file of more than one scope has
+none: its history counts every scope.  :in may be negative here."
+  (when (and base (not (plist-get project :mixed)))
+    (let ((label (replace-regexp-in-string "," " " (plist-get project :label)))
+          (today (me/dashboard--today))
+          old first)
+      (dolist (row (me/dashboard--history-rows)) ;. oldest first
+        (when (and (equal (nth 1 row) label) (string< (car row) today))
+          (unless first (setq first row))
+          (unless (string< base (car row)) (setq old row))))
+      (when-let* ((row (or old first)))
+        (let ((from (car row))
+              (before (- (nth 3 row) (nth 2 row)))
+              (open (- (plist-get project :total) (plist-get project :done)))
+              (closed (me/dashboard--closed-since (plist-get project :closed-days) (car row)))
+              (cancelled (me/dashboard--closed-since (plist-get project :cancelled-days) (car row))))
+          (list :from from :before before :open open :closed closed :cancelled cancelled
+                :in (+ (- open before) closed cancelled)))))))
+
+(defun me/dashboard--balance (projects) ;> the balances of PROJECTS summed, :in cut at zero after the sum; nil when none has one
+  "Return the balance of PROJECTS since the base day, or nil.
+The keys are those of `me/dashboard--project-balance', :from being the
+base day, plus :left-out, the number of files of more than one scope."
+  (when-let* ((base (me/dashboard--base-day))
+              (balances (delq nil (mapcar (lambda (p) (me/dashboard--project-balance p base))
+                                          projects))))
+    (let ((sum (lambda (key) (me/dashboard--sum balances key))))
+      (list :from base
+            :before (funcall sum :before) :open (funcall sum :open)
+            :closed (funcall sum :closed) :cancelled (funcall sum :cancelled)
+            :in (max 0 (funcall sum :in)) ;. after the sum: a moved task is one more here and one less there
+            :left-out (seq-count (lambda (p) (plist-get p :mixed)) projects)))))
+
+(defun me/dashboard--change (projects) ;> change of the open count of PROJECTS since the base day; nil without a balance
+  "Return how the open tasks of PROJECTS changed since the base day, or nil."
+  (when-let* ((balance (me/dashboard--balance projects)))
+    (- (plist-get balance :open) (plist-get balance :before))))
+
+(defun me/dashboard--debt-forecast (balance) ;> when the open tasks of BALANCE end at its net pace; nil with nothing open
+  "Return the forecast of the open tasks of BALANCE, or nil when none is open."
+  (let ((open (plist-get balance :open))
+        (fall (- (plist-get balance :before) (plist-get balance :open)))
+        (days (- (me/dashboard--day-number (me/dashboard--today))
+                 (me/dashboard--day-number (plist-get balance :from)))))
+    (cond ((= open 0) nil)
+          ((<= fall 0) "não termina nesse ritmo") ;. new tasks keep coming: the net pace, not the closed one
+          (t (me/dashboard--forecast-text
+              (me/dashboard--forecast-days open (/ fall (float days))))))))
 
 (defun me/dashboard-data (&optional scope) ;> the whole dashboard model: areas → projects → fronts, milestones, signals; one scan feeds buffer and HTML
   "Return (:areas AREAS :today DATE :sprint RANGE :scope SCOPE).
@@ -766,12 +868,14 @@ STATS."
                     (propertize (format "%d/%d" done total) 'face 'default 'font-lock-face 'default)
                     (and stats (concat "  " stats))))))
 
-(defun me/dashboard--signals (closed14 sprint wait) ;> "14d: 7 · sprint: 3 · em espera: 1", zeros left out
-  "Return the signals of the counts CLOSED14, SPRINT and WAIT."
+(defun me/dashboard--signals (closed14 sprint wait &optional change) ;> "14d: 7 · sprint: 3 · saldo: +2 · em espera: 1", zeros left out
+  "Return the signals of the counts CLOSED14, SPRINT and WAIT.
+CHANGE is that of the open count since the base day of the balance."
   (propertize
    (string-join
     (delq nil (list (if (> closed14 0) (format "14d: %d" closed14) "nada fechado em 14 dias")
                     (and (> sprint 0) (format "sprint: %d" sprint))
+                    (and change (/= change 0) (format "saldo: %+d" change))
                     (and (> wait 0) (format "em espera: %d" wait))))
     " · ")
    'face 'shadow 'font-lock-face 'shadow))
@@ -790,7 +894,10 @@ STATS."
                        (pcase risk ;. the two states that ask for you are badges
                          ('risk (me/panel-badge "em risco" face))
                          ('late (me/panel-badge (me/dashboard--late-text m) face))
-                         (_ "")))))
+                         (_ ""))
+                       (if-let* ((forecast (plist-get m :forecast)))
+                           (propertize (concat " · " forecast) 'face 'shadow)
+                         ""))))
     (me/dashboard--line indent (concat (let ((icon (me/panel-icon (alist-get 'milestone me/panel-type-icons))))
                                          (if (string-empty-p icon) "◆ " icon)) ;. the diamond where no icon can be drawn
                                        (plist-get m :title))
@@ -863,7 +970,7 @@ unfinished milestone under them, and each other finished milestone as
             2 (me/dashboard--shown label) 'me/panel-name (plist-get project :done) (plist-get project :total)
             (me/dashboard--risk-color nil)
             (me/dashboard--signals (plist-get project :closed14) (plist-get project :closed-sprint)
-                                   (plist-get project :wait)))
+                                   (plist-get project :wait) (me/dashboard--change (list project))))
            (and (not next) (plist-get project :area) ;. files outside the areas (inbox) are not projects
                 (propertize "  sem NEXT" 'face 'warning 'font-lock-face 'warning))
            (and series
@@ -945,11 +1052,38 @@ CELLS is the list `me/dashboard--heatmap-svg' returns with SVG."
                                   ,text (help-echo ,text)))
                               cells)))
 
-(defun me/dashboard--insert-activity (data) ;> heatmap of the tasks closed per day, and the count of each of the last sprints
-  "Insert the activity section of DATA: the heatmap and the sprint counts."
+(defun me/dashboard--insert-balance (balance) ;> the two lines of the BALANCE: what came in and out, and when the debt ends
+  "Insert the lines of BALANCE, from `me/dashboard--balance'.
+A part that does not fit the window goes to the next line."
+  (let* ((cancelled (plist-get balance :cancelled))
+         (mixed (plist-get balance :left-out))
+         (label (format "  saldo desde %s  " (me/dashboard--short-day (plist-get balance :from))))
+         (column (string-width label))
+         (parts (delq nil (list (format "entraram %d" (plist-get balance :in))
+                                (format "fechadas %d" (plist-get balance :closed))
+                                (and (> cancelled 0) (format "canceladas %d" cancelled))
+                                (format "abertas %d → %d" (plist-get balance :before) (plist-get balance :open))
+                                (and (> mixed 0) (format "fora %d %s" mixed
+                                                         (if (= mixed 1) "arquivo misto" "arquivos mistos"))))))
+         (width column))
+    (insert (propertize label 'face 'shadow) (car parts))
+    (cl-incf width (string-width (car parts)))
+    (dolist (part (cdr parts))
+      (if (< (+ width 3 (string-width part)) (me/panel-columns))
+          (progn (insert " · " part)
+                 (cl-incf width (+ 3 (string-width part))))
+        (insert "\n" (make-string column ?\s) part) ;. a narrow window: under the numbers
+        (setq width (+ column (string-width part)))))
+    (insert "\n")
+    (when-let* ((forecast (me/dashboard--debt-forecast balance)))
+      (insert (propertize "  previsão           " 'face 'shadow) forecast "\n"))))
+
+(defun me/dashboard--insert-activity (data) ;> heatmap of the tasks closed per day, the count of each of the last sprints and the balance
+  "Insert the activity section of DATA: heatmap, sprint counts and balance."
   (let* ((counts (me/dashboard--activity (me/dashboard--projects data)))
-         (sprint (plist-get data :sprint)))
-    (when (> (hash-table-count counts) 0)
+         (sprint (plist-get data :sprint))
+         (balance (me/dashboard--balance (me/dashboard--projects data))))
+    (when (or (> (hash-table-count counts) 0) balance)
       (pcase-let ((`(,svg . ,cells) (me/dashboard--heatmap-svg counts (plist-get data :today) sprint)))
         (magit-insert-section (activity "activity" nil)
           (magit-insert-heading
@@ -965,6 +1099,7 @@ CELLS is the list `me/dashboard--heatmap-svg' returns with SVG."
                       (propertize " · agora " 'face 'shadow)
                       (propertize (number-to-string (car (last closed))) 'face 'bold)
                       "\n")))
+          (when balance (me/dashboard--insert-balance balance))
           (insert "\n"))))))
 
 (defun me/dashboard--insert-crosscutting (data) ;> one section per cross-cutting tag listing its active tasks
@@ -993,7 +1128,8 @@ CELLS is the list `me/dashboard--heatmap-svg' returns with SVG."
                     (list (me/dashboard--sum projects :done) (me/dashboard--sum projects :total) nil
                           (me/dashboard--signals (me/dashboard--sum projects :closed14)
                                                  (me/dashboard--sum projects :closed-sprint)
-                                                 (me/dashboard--sum projects :wait))))))
+                                                 (me/dashboard--sum projects :wait)
+                                                 (me/dashboard--change projects))))))
       (mapc #'me/dashboard--insert-project projects)
       (insert "\n"))))
 

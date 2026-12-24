@@ -43,6 +43,21 @@ The line above the item names its kind, with the icon of its type where icons ar
 
 A round lasts while the =*Zerar*= buffer lives: the header says how many items wait, how many were decided in it and how many are put off. Leaving the panel and coming back goes on with it. Opening a kind from the day panel starts a new round with only that kind. The panel is read again after each action, on =g= and when the window or the theme changes, never while you read.
 
+* Closing the day
+
+=x f= in the [[file:Day-Panel.org][day panel]] starts a round with only what is left of the day, in the active scope: the task whose clock runs, the open tasks and milestones scheduled or due today, then the late ones. =WAIT= tasks and undated inbox tasks are left out. The header says /fechando o dia/, and =c= goes back to the whole queue.
+
+When nothing is left the panel shows /Amanhã/: the time clocked today, the tasks closed today, the ones put off, the ones in =NEXT= and up to five suggestions, the first tasks of the queue of the day panel that are not in =NEXT=.
+
+| Key | Does                                                                              |
+|-----+-----------------------------------------------------------------------------------|
+| =y= | Sets the first suggestion to =NEXT=                                               |
+| =e= | Asks for one or more open tasks, suggestions first, separated by =;=, for =NEXT=  |
+| =RET= | Opens the [[file:Task-Files-and-Meetings.org][daily]] of the next workday                              |
+| =u= | Takes the last action back                                                        |
+
+Writing follows the [[file:Keybindings.org::*Task keys in the panels][task keys]]: all the chosen tasks or none, saved unless the file had unsaved edits.
+
 * Putting off
 
 =x x= leaves the item out until tomorrow, also after a restart; it still counts in the header and in the day panel. A session cannot be put off. Putting off writes no Org file and nothing in the OpenSpec store: the choice is kept in ~me/day-hidden-file~, shared with the queue of the day panel.

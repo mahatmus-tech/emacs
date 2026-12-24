@@ -237,10 +237,10 @@ Before Emacs 31 `svg-print' puts a space before each text, dropped here."
                      "Migrar tabela de clientes" "Acesso ao painel do fornecedor" "Checkout novo"))
       (should (member title titles)))))
 
-(ert-deftest me-day-draw-at-most-forty-areas ()
+(ert-deftest me-day-draw-areas-have-a-limit ()
   (let ((events (mapcar (lambda (i) (list :title (format "e%d" i) :start (+ 480 (* 10 i)) :end (+ 490 (* 10 i))))
-                        (number-sequence 0 59))))
-    (should (= 40 (length (me-day-draw-tests--areas (me-day-draw-tests--with :events events) 3840 2064))))))
+                        (number-sequence 0 79))))
+    (should (= me/day-area-limit (length (me-day-draw-tests--areas (me-day-draw-tests--with :events events) 3840 2064))))))
 
 (ert-deftest me-day-draw-cut-title-is-whole-in-its-area ()
   (let* ((long (concat "Tarefa " (make-string 200 ?x) " fim"))
@@ -401,7 +401,7 @@ Before Emacs 31 `svg-print' puts a space before each text, dropped here."
     (should (< reason (- me/day--base 104)))))
 
 (ert-deftest me-day-draw-delivery-detail-is-on-the-bar-line ()
-  (let ((title (me-day-draw-tests--text-y me/day-sample 3840 2064 "6 dias · em risco"))
+  (let ((title (me-day-draw-tests--text-y me/day-sample 3840 2064 "6 dias · em risco · fim em 02/01"))
         (name (seq-filter (lambda (node) (equal (me-day-draw-tests--plain node) "Checkout novo"))
                           (dom-by-tag (car (me/day-draw me/day-sample 3840 2064 (me/day-colors))) 'text))))
     (should (> title (dom-attr (car name) 'y)))))
@@ -420,6 +420,133 @@ Before Emacs 31 `svg-print' puts a space before each text, dropped here."
                                                  (not (equal (dom-attr rect 'width) 10))))
                              (dom-by-tag (car (me/day-draw data width height (me/day-colors)))
                                          'rect))))))
+
+;;; Focus
+
+(defun me-day-draw-tests--stretch (title start end)
+  "Return the clocked stretch of TITLE from START to END."
+  (list :title title :project "p" :start start :end end :target nil))
+
+(defun me-day-draw-tests--blocks (data)
+  "Return the rectangles of the clocked stretches in the drawing of DATA."
+  (seq-filter (lambda (rect) (equal (dom-attr rect 'rx) 10))
+              (dom-by-tag (car (me/day-draw data 3840 2064 (me/day-colors))) 'rect)))
+
+(ert-deftest me-day-draw-focus-blocks-end-by-the-present ()
+  "Each block ends at or before the present; a short one has no text."
+  (let* ((running (me-day-draw-tests--stretch "Rodando" 642 nil))
+         (data (me-day-draw-tests--with
+                :focus (list (me-day-draw-tests--stretch "Curta" 600 602) running)
+                :clock running))
+         (layout (me/day--layout data 3840 2064))
+         (hours (plist-get layout :hours))
+         (now (+ 330 (* (- 642 (* 60 (car hours)))
+                        (/ (- (plist-get layout :vw) me/day--margin 330)
+                           (float (* 60 (- (cdr hours) (car hours))))))))
+         (blocks (me-day-draw-tests--blocks data)))
+    (should (= 2 (length blocks)))
+    (dolist (block blocks)
+      (should (>= (dom-attr block 'width) 6))
+      (should (<= (+ (dom-attr block 'x) (dom-attr block 'width)) (1+ now))))
+    (should (equal (mapcar (lambda (b) (dom-attr b 'fill-opacity)) blocks) '(0.55 nil)))
+    (should-not (string-match-p ">Curta<" (me-day-draw-tests--xml
+                                           (me-day-draw-tests--with
+                                            :focus (list (me-day-draw-tests--stretch "Curta" 600 602))))))))
+
+(ert-deftest me-day-draw-focus-total ()
+  "Beside the count of closed tasks; only the part that is not zero."
+  (let ((focus (list (me-day-draw-tests--stretch "a" 480 570)
+                     (me-day-draw-tests--stretch "b" 602 nil))))
+    (should (string-match-p ">3 concluídas hoje · 2 h 10 de foco<"
+                            (me-day-draw-tests--xml (me-day-draw-tests--with :focus focus))))
+    (should (string-match-p ">2 h 10 de foco<"
+                            (me-day-draw-tests--xml
+                             (me-day-draw-tests--with :focus focus :closed nil))))
+    (should (string-match-p ">3 concluídas hoje<"
+                            (me-day-draw-tests--xml (me-day-draw-tests--with :focus nil)))))
+  (should (equal (me/day--focus-time 48) "48 min"))
+  (should (equal (me/day--focus-time 120) "2 h"))
+  (should (equal (me/day--focus-time 125) "2 h 05")))
+
+(ert-deftest me-day-draw-running-clock-is-the-current-item ()
+  "After the event in progress and before the queue."
+  (let* ((running (me-day-draw-tests--stretch "Rodando" 617 nil))
+         (data (me-day-draw-tests--with :focus (list running) :clock running))
+         (xml (me-day-draw-tests--xml data)))
+    (should (eq (car (me/day--current data)) 'clock))
+    (should (string-match-p ">Em foco<" xml))
+    (should (string-match-p ">p · há 25 min<" xml))
+    (should-not (string-match-p "termina em" xml))
+    (let ((data (plist-put (copy-sequence data) :minute 860)))
+      (should (eq (car (me/day--current data)) 'event))
+      (should-not (string-match-p ">Em foco<" (me-day-draw-tests--xml data)))
+      (should (= 1 (length (me-day-draw-tests--blocks data)))))))
+
+(ert-deftest me-day-draw-early-stretch-widens-the-hours ()
+  (should (equal (me/day--hours (me-day-draw-tests--with
+                                 :focus (list (me-day-draw-tests--stretch "a" 390 420))))
+                 '(6 . 19))))
+
+(ert-deftest me-day-draw-twelve-stretches-have-their-areas ()
+  "Every area of a full day has a key."
+  (let* ((data (me-day-draw-tests--with
+                :focus (mapcar (lambda (i)
+                                 (me-day-draw-tests--stretch (format "s%d" i) (+ 480 (* 13 i))
+                                                             (+ 490 (* 13 i))))
+                               (number-sequence 0 11))
+                :closed (mapcar (lambda (i) (list :title (format "c%d" i) :minute (+ 480 (* 15 i))))
+                                (number-sequence 0 9))))
+         (areas (me-day-draw-tests--areas data 3840 2064)))
+    (dotimes (i 12)
+      (should (member (format "s%d" i) (mapcar (lambda (a) (nth 5 a)) areas))))
+    (should (< (length areas) me/day-area-limit))))
+
+(ert-deftest me-day-draw-without-focus-is-as-before ()
+  (let ((bare (copy-sequence me/day-sample)))
+    (cl-remf bare :focus)
+    (should (equal (me-day-draw-tests--xml (me-day-draw-tests--with :focus nil))
+                   (me-day-draw-tests--xml bare)))
+    (should-not (string-match-p "de foco" (me-day-draw-tests--xml bare)))
+    (should-not (me-day-draw-tests--blocks bare))))
+
+;;; Balance and forecast
+
+(ert-deftest me-day-draw-balance-text ()
+  (should (equal (me/day--balance-text '(:from "2026-12-07" :before 143 :open 138))
+                 "saldo -5 desde 07/12"))
+  (should (equal (me/day--balance-text '(:from "2026-12-07" :before 137 :open 138))
+                 "saldo +1 desde 07/12"))
+  (should-not (me/day--balance-text nil)))
+
+(ert-deftest me-day-draw-balance-in-the-sprint-tile ()
+  "Under the count, or at its place; inside the tile and left of the heatmap."
+  (pcase-dolist (`(,data ,width ,height) (me-day-draw-tests--cases))
+    (dolist (sprint (list (plist-get data :sprint) nil))
+      (let* ((data (plist-put (copy-sequence data) :sprint sprint))
+             (layout (me/day--layout data width height))
+             (svg (car (me/day-draw data width height (me/day-colors))))
+             (y (me-day-draw-tests--text-y data width height "saldo -5 desde 07/12"))
+             (left (apply #'min (mapcar (lambda (rect) (dom-attr rect 'x))
+                                        (seq-filter (lambda (rect)
+                                                      (and (equal (dom-attr rect 'rx) 5)
+                                                           (not (equal (dom-attr rect 'width) 10))))
+                                                    (dom-by-tag svg 'rect))))))
+        (pcase-let ((`(,x ,top ,_ ,h) (nth 3 (plist-get layout :tiles))))
+          (should y)
+          (should (< top y (+ top h)))
+          (should (< (+ x 44 (* 20 32 0.52)) left))))))
+  (should-not (string-match-p "saldo" (me-day-draw-tests--xml (me-day-draw-tests--with :balance nil)))))
+
+(ert-deftest me-day-draw-longest-detail-leaves-a-bar ()
+  (dolist (size '((3840 . 2064) (1280 . 1380))) ;. wide and narrow
+    (let* ((data (me-day-draw-tests--with
+                  :milestones '((:title "a" :done 1 :total 2 :level late
+                                 :detail "atrasado há 120 dias · fim em mais de 1 ano"))))
+           (svg (car (me/day-draw data (car size) (cdr size) (me/day-colors))))
+           (bar (seq-find (lambda (rect) (and (equal (dom-attr rect 'height) 16)
+                                              (equal (dom-attr rect 'rx) 8)))
+                          (dom-by-tag svg 'rect))))
+      (should (>= (dom-attr bar 'width) 200)))))
 
 (provide 'me-day-draw-tests)
 ;;; me-day-draw-tests.el ends here

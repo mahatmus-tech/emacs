@@ -173,6 +173,91 @@ is 2026-12-24 and it is 10:42.  The variable `root' is the directory."
     (should (equal '("Revisar MR do checkout")
                    (mapcar (lambda (c) (plist-get c :title)) (me/day--closed nil))))))
 
+;;; Clocked time
+
+(defun me-day-tests--clock (from &optional to)
+  "Return a clock line from FROM to TO, stamps as \"2026-12-24 09:00\"."
+  (concat "CLOCK: [" from "]" (if to (concat "--[" to "] =>  0:00") "") "\n"))
+
+(defun me-day-tests--stretches (clocks)
+  "Return (TITLE START END) for each of CLOCKS."
+  (mapcar (lambda (c) (list (plist-get c :title) (plist-get c :start) (plist-get c :end)))
+          clocks))
+
+(ert-deftest me-day-clocks-of-today ()
+  "By start, cut at midnight, each on the heading that holds the line."
+  (me-day-tests--with
+      `(("loja.org" . ,(concat "* TODO Segunda\n"
+                               (me-day-tests--clock "2026-12-24 11:00" "2026-12-24 11:40")
+                               "** TODO Filha\n"
+                               (me-day-tests--clock "2026-12-24 09:00" "2026-12-24 10:30")
+                               "* TODO Virada\n"
+                               (me-day-tests--clock "2026-12-23 23:30" "2026-12-24 00:20")
+                               (me-day-tests--clock "2026-12-23 09:00" "2026-12-23 10:00")
+                               "* TODO Caiu\n"
+                               (me-day-tests--clock "2026-12-24 08:00")))
+        ("loja.org_archive" . ,(concat "* DONE Arquivada\n"
+                                       (me-day-tests--clock "2026-12-24 07:00" "2026-12-24 07:15"))))
+    (let ((org-clock-marker (make-marker)))
+      (should (equal '(("Virada" 0 20) ("Arquivada" 420 435) ("Filha" 540 630) ("Segunda" 660 700))
+                     (me-day-tests--stretches (me/day--clocks nil)))))))
+
+(ert-deftest me-day-clocks-the-running-one ()
+  "The open line of the running clock counts, without an end."
+  (me-day-tests--with
+      `(("loja.org" . ,(concat "* TODO Rodando\n" (me-day-tests--clock "2026-12-24 10:17"))))
+    (let ((org-clock-marker (make-marker))
+          (calls 0)
+          (original (symbol-function 'me/dashboard-data)))
+      (with-current-buffer (find-file-noselect (expand-file-name "loja.org" root))
+        (goto-char (point-min))
+        (search-forward "10:17]")
+        (set-marker org-clock-marker (point)))
+      (cl-letf (((symbol-function 'me/dashboard-data)
+                 (lambda (&rest args) (cl-incf calls) (apply original args))))
+        (let ((data (me/day-data)))
+          (should (equal '(("Rodando" 617 nil)) (me-day-tests--stretches (plist-get data :focus))))
+          (should (equal "loja" (plist-get (car (plist-get data :focus)) :project)))
+          (should (equal "Rodando" (plist-get (plist-get data :clock) :title)))
+          (should (= 617 (plist-get (plist-get data :clock) :start)))
+          (should (markerp (plist-get (plist-get data :clock) :target))))
+        (let* ((me/day-now "11:00")
+               (data (me/day-data)))
+          (should (= 660 (plist-get data :minute)))
+          (should-not (plist-get (car (plist-get data :focus)) :end))
+          (should (= 1 calls)))))))
+
+(ert-deftest me-day-text-lists-the-focus ()
+  (me-day-tests--with
+      `(("loja.org" . ,(concat "* TODO Feito um pouco\n"
+                               (me-day-tests--clock "2026-12-24 09:00" "2026-12-24 10:30"))))
+    (let ((org-clock-marker (make-marker))
+          (data nil))
+      (setq data (me/day-data))
+      (should (string-search "\nFoco: 1 h 30\n  09:00-10:30  Feito um pouco  loja\n"
+                             (me/day--text data))))))
+
+(ert-deftest me-day-clocks-follow-the-scope-and-skip-other-files ()
+  (me-day-tests--with
+      `(("acme.org" . ,(concat "#+PROPERTY: TASK_PROFILE acme\n* TODO A\n"
+                               (me-day-tests--clock "2026-12-24 09:00" "2026-12-24 09:30")))
+        ("globex.org" . ,(concat "#+PROPERTY: TASK_PROFILE globex\n* TODO G\n"
+                                 (me-day-tests--clock "2026-12-24 10:00" "2026-12-24 10:30")))
+        ("velho.org" . ,(concat "* TODO V\n"
+                                (me-day-tests--clock "2026-12-01 09:00" "2026-12-01 10:00")))
+        ("nada.org" . "* TODO N\n"))
+    (let ((org-clock-marker (make-marker))
+          (parsed nil)
+          (original (symbol-function 'me/daily--map-file)))
+      (should (equal '(("A" 540 570)) (me-day-tests--stretches (me/day--clocks "acme"))))
+      (cl-letf (((symbol-function 'me/daily--map-file)
+                 (lambda (file function)
+                   (push (file-name-nondirectory file) parsed)
+                   (funcall original file function))))
+        (should (= 2 (length (me/day--clocks nil))))
+        (should (equal '("acme.org" "globex.org")
+                       (sort (seq-uniq parsed) #'string<)))))))
+
 ;;; Queue
 
 (defun me-day-tests--queue ()
@@ -404,11 +489,11 @@ is 2026-12-24 and it is 10:42.  The variable `root' is the directory."
                                               (format "* DONE Recente %d\nCLOSED: [2026-12-20 Sun 10:00]\n" n))
                                             (number-sequence 1 14) ""))))
       (let ((milestones (plist-get (me/day-data) :milestones)))
-        (should (equal '(("Atrasado" "atrasado há 1 dia" late)
-                         ("Hoje" "vence hoje" risk)
-                         ("Em risco" "6 dias · em risco" risk)
+        (should (equal '(("Atrasado" "atrasado há 1 dia · não termina" late)
+                         ("Hoje" "vence hoje · não termina" risk)
+                         ("Em risco" "6 dias · em risco · não termina" risk)
                          ("No ritmo" "12 dias · no ritmo" nil)
-                         ("Sem prazo" "sem prazo" nil))
+                         ("Sem prazo" "sem prazo · não termina" nil))
                        (mapcar (lambda (m)
                                  (list (plist-get m :title) (plist-get m :detail)
                                        (plist-get m :level)))
@@ -452,6 +537,24 @@ is 2026-12-24 and it is 10:42.  The variable `root' is the directory."
     (let ((me/org-sprint-start "2026-12-24")
           (me/day--model nil))
       (should (= 1 (plist-get (plist-get (me/day-data) :sprint) :day))))))
+
+(ert-deftest me-day-balance-and-forecast ()
+  "The balance of the history and the forecast of a milestone, drawn or as text."
+  (me-day-tests--with
+      '(("loja.org" . "* Marco :milestone:\n:PROPERTIES:\n:END:\nDEADLINE: <2027-01-30 Sat>\n** DONE a\nCLOSED: [2026-12-20 Sun 09:00]\n** TODO b\n"))
+    (let ((data (me/day-data)))
+      (should-not (plist-get data :balance))
+      (should-not (string-search "saldo" (me/day--text data))))
+    (let ((me/dashboard-history-file "history.csv")
+          (me/dashboard--rows-cache nil)
+          (me/day--model nil))
+      (with-temp-file (expand-file-name "history.csv" root)
+        (insert "date,project,done,total,closed14\n2026-12-07,loja,0,5,0\n"))
+      (let ((data (me/day-data)))
+        (should (equal "saldo -4 desde 07/12" (me/day--balance-text (plist-get data :balance))))
+        (should (string-search "\nsaldo -4 desde 07/12\n" (me/day--text data)))
+        (should (string-match-p " · fim em [0-9/]+\\'"
+                                (plist-get (car (plist-get data :milestones)) :detail)))))))
 
 (ert-deftest me-day-inbox-counts-unprocessed-captures ()
   (me-day-tests--with '(("inbox.org" . ""))
