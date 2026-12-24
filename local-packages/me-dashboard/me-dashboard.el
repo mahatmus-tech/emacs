@@ -145,7 +145,8 @@ With SCOPE, count only the descendants of that scope."
 Keys: :done :total :closed14 :closed-sprint :wait :next :fronts :milestones
 :tasks.  With SCOPE, only the headings of that scope are counted and
 listed, and :mixed says whether the file holds more than one scope."
-  (with-current-buffer (find-file-noselect file)
+  (with-current-buffer (or (find-buffer-visiting file) ;. else a file changed on disk asks a question
+                           (find-file-noselect file))
     (org-with-wide-buffer
      (let* ((today (me/dashboard--today))
             (since (me/dashboard--day-string (- (me/dashboard--day-number today) 13)))
@@ -176,7 +177,7 @@ listed, and :mixed says whether the file holds more than one scope."
                        (unless loose (setq loose (list me/dashboard--loose-label 0 0 nil)))
                        (cl-incf (nth 2 loose))
                        (when donep (cl-incf (nth 1 loose)))))
-                (when donep
+                (when (and donep (not (equal state "CANCELED"))) ;. dropped is not done: it adds nothing to the pace or the sprint
                   (when-let* ((closed (me/org-milestone--date "CLOSED")))
                     (unless (string< closed since) (cl-incf closed14))
                     (when (and sprint (not (string< closed (car sprint))) (not (string< (cdr sprint) closed)))
@@ -220,11 +221,11 @@ CLOSED14 is the project's count of tasks closed in the last 14 days."
                                    (me/dashboard--day-number (me/dashboard--today))))))
                (if (> remaining (* (/ closed14 14.0) days)) 'risk 'ok))))))
 
-(defun me/dashboard--closed-days (file &optional scope) ;> the day of every CLOSED line of FILE and of its archive: what the activity heatmap counts
-  "Return the day, \"YYYY-MM-DD\", of every CLOSED line of FILE and its archive.
+(defun me/dashboard--closed-days (file &optional scope) ;> the day each task of FILE and of its archive was closed: what the activity heatmap counts
+  "Return the day, \"YYYY-MM-DD\", each task of FILE and its archive was closed.
 The files are read from disk, the archive too (FILE_archive), so a task
-archived after it was closed still counts.  With SCOPE, only the
-headings of that scope count."
+archived after it was closed still counts.  A cancelled task does not.
+With SCOPE, only the headings of that scope count."
   (let (days profile)
     (dolist (source (list file (concat file "_archive")))
       (when (file-exists-p source)
@@ -233,7 +234,11 @@ headings of that scope count."
           (if (not scope) ;. a text search: parsing Org is only worth it to tell the scopes apart
               (while (re-search-forward
                       "^[ \t]*CLOSED: \\[\\([0-9]\\{4\\}-[0-9][0-9]-[0-9][0-9]\\)" nil t)
-                (push (match-string 1) days))
+                (let ((day (match-string 1)))
+                  (unless (save-excursion
+                            (forward-line -1) ;. Org keeps the CLOSED line right under its heading
+                            (looking-at-p "\\*+ CANCELED\\(?:[ \t]\\|$\\)"))
+                    (push day days))))
             (when (and (equal source file) ;. the archive has no #+PROPERTY line: its headings fall back to the one of FILE
                        (re-search-forward "^#\\+PROPERTY:[ \t]+TASK_PROFILE[ \t]+\\(.*[^ \t\n]\\)" nil t))
               (setq profile (match-string-no-properties 1)))
@@ -242,6 +247,7 @@ headings of that scope count."
             (org-map-entries
              (lambda ()
                (when-let* ((closed (me/org-milestone--date "CLOSED"))
+                           ((not (equal (org-get-todo-state) "CANCELED")))
                            ((equal scope (me/panel-scope-of-heading profile))))
                  (push closed days))))))))
     days))
@@ -372,7 +378,8 @@ projects and numbers are those of that scope only."
       (dolist (file (org-agenda-files)) ;; files outside the category list (inbox, someday…)
         (unless (seq-find (lambda (l) (file-equal-p l file)) listed)
           (when-let* ((p (me/dashboard--project
-                          (with-current-buffer (find-file-noselect file)
+                          (with-current-buffer (or (find-buffer-visiting file)
+                                                   (find-file-noselect file))
                             (org-with-wide-buffer (org-get-category (point-min))))
                           file scope :area nil)))
             (push p others))))

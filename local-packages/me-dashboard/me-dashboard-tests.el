@@ -297,6 +297,30 @@ Each file is an area named after it."
             (should (equal (days) '("2019-12-30" "2019-12-31" "2020-01-07" "2020-01-08")))))
       (delete-directory dir t))))
 
+(ert-deftest me-dashboard-closed-days-leave-out-cancelled ()
+  "A cancelled task has a CLOSED line too, but it is not work done."
+  (let* ((dir (make-temp-file "me-dashboard-cancelled" t))
+         (file (expand-file-name "work.org" dir))
+         (org-todo-keywords '((sequence "TODO" "|" "DONE" "CANCELED"))))
+    (unwind-protect
+        (progn
+          (with-temp-file file
+            (insert "#+PROPERTY: TASK_PROFILE acme\n"
+                    "* DONE a\nCLOSED: [2020-01-07 Tue 10:00]\n"
+                    "* CANCELED b\nCLOSED: [2020-01-08 Wed 10:00]\n"))
+          (with-temp-file (concat file "_archive")
+            (insert "* CANCELED old\nCLOSED: [2019-12-30 Mon 09:00]\n"))
+          (should (equal (me/dashboard--closed-days file) '("2020-01-07")))
+          (should (equal (me/dashboard--closed-days file "acme") '("2020-01-07")))
+          (let* ((me/dashboard-today "2020-01-08")
+                 (me/org-sprint-start "2020-01-06")
+                 (scan (me/dashboard--scan-file file)))
+            (should (equal 1 (plist-get scan :closed14)))
+            (should (equal 1 (plist-get scan :closed-sprint)))
+            (should (equal 2 (plist-get scan :done))))) ;. progress still counts it: a milestone must be able to end
+      (when-let* ((buffer (find-buffer-visiting file))) (kill-buffer buffer))
+      (delete-directory dir t))))
+
 (ert-deftest me-dashboard-scope-hides-mixed-burn-up ()
   "Under a scope a file of several scopes draws no burn-up; one of a single scope does."
   (me-dashboard-tests--with-scoped-files
