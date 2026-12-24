@@ -7,14 +7,18 @@ Five read-only buffers present the work: the *day panel* ([[file:Day-Panel.org][
 
 * Dashboard (=C-c D=)
 
-~me/dashboard~ opens =*Dashboard*. It is drawn with =magit-section= and =svg.el=; no external program is needed.
+~me/dashboard~ opens =*Dashboard*. It is drawn with =magit-section= and =svg.el=; no external program is needed. The buffer and its HTML page are in Portuguese; names that come from Org files stay as written.
 
 ** What it shows
 
-- *Header line*: open milestones, milestones at risk or late, tasks closed in the sprint, tasks waiting, projects with no next action.
-- *Timeline* of milestones.
-- *Activity*: a heatmap of tasks closed per day over the last 16 weeks (a column per week, Monday on top, greener with more tasks, the days of the current sprint outlined, today outlined stronger; the tooltip names the day and its count), and the tasks closed in each of the last six sprints. Days come from the =CLOSED= lines of the agenda files and their =_archive= siblings, so archived tasks count; cancelled ones do not. The same days give every closed count (header, project rows, sprint, last 14 days, pace, day panel); a file open in a buffer is read from the buffer, so a task closed and not saved yet counts.
-- *Sections* area → project → front → milestone, each with a progress bar and the project's next action. A burn-up sparkline appears next to a project once there are two days of history.
+- *Header line*: =marcos abertos=, =em risco ou atrasados=, =fechadas na sprint=, =em espera=, =sem NEXT=.
+- *Linha do tempo* of the milestones. A deadline older than the first day shown is drawn at the left edge with the cut mark.
+- *Areas*: area → project → front → milestone, each with a progress bar. An area with one project shows only its name; with several, their done and total together.
+- The *project heading* has the bar, done/total, the signals (closed in 14 days, closed in the sprint, waiting; a count of zero is left out, and =nada fechado em 14 dias= stands for no recent close), =sem NEXT= when there is no next action, and the burn-up once there are two days of history.
+- *Finished work* (milestones, and fronts with every task done and no unfinished milestone under them) is one line at the end of its project, =concluídos N=. =TAB= unfolds it and a refresh keeps it so.
+- *Atividade*, after the areas: a heatmap of tasks closed per day over the last 16 weeks (a column per week, Monday on top, greener with more tasks, the days of the current sprint outlined, today outlined stronger; the tooltip names the day and its count), and the tasks closed in each of the last six sprints. Days come from the =CLOSED= lines of the agenda files and their =_archive= siblings, so archived tasks count; cancelled ones do not. The same days give every closed count (header, project rows, sprint, last 14 days, pace, day panel); a file open in a buffer is read from the buffer, so a task closed and not saved yet counts.
+
+The bars start at the longest title, between column 48 and the window width less 60. The colours are those of every panel ([[file:Appearance.org::*Colours of the panels][Appearance]]).
 
 ** Keys
 
@@ -29,7 +33,7 @@ The dashboard has the [[*Panel keys][keys of every panel]]. Its own:
 
 - A project's /pace/ is the tasks it closed in the last 14 days divided by 14. A =CANCELED= task adds nothing to the pace or the sprint count, but counts as done in the progress of its project and milestone.
 - A dated milestone is *at risk* when its remaining tasks exceed pace × days left (at least one day), and *late* when the deadline is past.
-- A milestone is /finished/ when its own heading is in a done state, also with open tasks under it, or when it has tasks and all are done. Its row shows the deadline with no days left or late, =done= and, when there are any, how many tasks are still =open=. It leaves the timeline and the open and late counts; its open tasks stay on the board.
+- A milestone is /finished/ when its own heading is in a done state, also with open tasks under it, or when it has tasks and all are done. Its row shows the deadline with no days left or late, =concluído= and, when there are any, how many tasks are still open (=1 aberta=). A late one shows its date and the badge =atrasado Nd=. It leaves the timeline and the open and late counts; its open tasks stay on the board.
 - A milestone bar on the timeline runs from its =START= property, else the earliest =CLOSED= among its tasks, else =CREATED=, to the =DEADLINE=.
 - ~me/org-sprint-start~ (a Monday, ="YYYY-MM-DD"=, in =local.el=) anchors 14-day sprints that roll forward by themselves. Unset, the sprint band and counts are omitted.
 - Every build appends one row per project to =agenda/dashboard-history.csv= (~me/dashboard-history-file~, nil disables): =date,project,done,total,closed14=, at most one row per project per day. An idle timer calls ~me/dashboard-snapshot~ after 10 idle minutes, so a day with the dashboard closed leaves no hole.
@@ -40,7 +44,7 @@ The dashboard has the [[*Panel keys][keys of every panel]]. Its own:
 
 * Board (=C-c n b=)
 
-~me/board~ opens =*Board*, the second view of the package. One section per TODO keyword in the keyword's Org face, inside it one section per project, one row per task with aligned columns: the team's ID, title, day, tags. The header line has the sprint, the counts and the active filters.
+~me/board~ opens =*Board*, the second view of the package. One section per TODO keyword that has cards, inside it one section per project, one row per task with aligned columns: the team's ID, title, day, tags. The title column is as wide as the longest title shown, up to what day, tags and icons leave. The states without cards are named in one line at the end (=vazios: INBOX · NEXT=), which =n= and =p= skip. The header line has the sprint, the counts and the active filters.
 
 - A card is a heading with a keyword in an agenda file that has a =#+PROPERTY: TASK_PROFILE= line, or in the archive file of one. The project is the label the dashboard gives to the file.
 - A card belongs to the [[*Panel keys][scope]] of its heading (=TASK_PROFILE=). The board, its sprint and tag lists and its HTML page hold only the cards of the active scope; the page's title names it.
@@ -59,7 +63,7 @@ The board has the [[*Panel keys][keys of every panel]]. Its own:
 | =/ d=      | A period; each end is typed as Org reads a date (=2026-12-01=, =12-01=, =-3d=, =+1w=; empty leaves the end open). A task without a day does not pass |
 | =/ /=      | Text in the ID or title                                                                     |
 | =x h=      | Export the task page of the card and open it in the browser                                 |
-| =x e=      | Write the HTML board and open it: a full-width column per keyword in the dashboard colours, the same filters as controls, project, ticket, merge requests and task page on each card |
+| =x e=      | Write the HTML board and open it: a full-width column per keyword (=NEXT= blue, =WAIT= amber, =DONE= green, =TODO= neutral), the same filters as controls, project, ticket, merge requests and task page on each card |
 
 =RET= on a card opens its task file, or its heading when it has none.
 
@@ -80,5 +84,5 @@ The six panels share these; [[file:Keybindings.org][Keybindings]] has the table.
 - =g= keeps point on its entry even when lines were added above; when the entry is gone, point stays on its line number.
 - *Zoom*: =C-x C-+=, =C-x C--=, =C-wheel= scale one panel. Columns count characters of the panel's font, bars, gauges and charts scale with it. The header line and tabs keep the frame's size.
 - *Redraw*: a panel redraws itself 0.2 s after its font size, its window width, the frame font or the theme changes.
-- *Icons* (tabs, cockpit sections, board keywords, timeline, merge request rows, one icon per board task for its merge request, ticket and task file) need a graphic display and a Nerd Font. ~(setq me/panel-icons nil)~ turns them off.
-- *Badges* (=review=, =you=, =AT RISK=, =LATE=) are inverse-video text, so they grow with the font.
+- *Icons* (tabs, cockpit sections, board keywords, timeline, merge request rows, one icon per board task for its merge request, ticket and task file, and one per type of item: milestone, agent, run, question, change, merge request, the same in the dashboard, the board, the cockpit and Zerar) need a graphic display and a Nerd Font. ~(setq me/panel-icons nil)~ turns them off.
+- *Badges* (=review=, =you=, =em risco=, =atrasado=) are inverse-video text, so they grow with the font.

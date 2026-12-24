@@ -78,7 +78,17 @@
       (format-time-string "%F" (org-time-string-to-time (match-string 0 value))))))
 
 ;; Name of the front that collects tasks with no level-1 parent.
-(defconst me/dashboard--loose-label "Loose tasks")
+(defconst me/dashboard--loose-label "Loose tasks") ;. a value: folds and the jump table hold it; `me/dashboard--shown' is what a reader sees
+
+(defun me/dashboard--shown (label) ;> the Portuguese of a name the dashboard made up; a name from Org stays
+  "Return LABEL as the dashboard shows it.
+The names it makes up itself are translated here only, at drawing time:
+the label stays as it was for folds, filters and the history."
+  (cond ((equal label me/dashboard--loose-label) "Tarefas soltas")
+        ((equal label "Other") "Outros")
+        ((string-suffix-p " (general)" label)
+         (concat (string-remove-suffix " (general)" label) " (geral)"))
+        (t label)))
 
 (defvar me/org-sprint-start nil ;> "YYYY-MM-DD" of a sprint's first day (a Monday) — sprints last 14 days; set in local.el
   "Nil by default: the dashboard then omits the sprint band and the sprint counts.")
@@ -403,10 +413,6 @@ projects and numbers are those of that scope only."
 
 ;; ---- dashboard SVG renderers: each returns an `svg' object, shared by the buffer (`svg-image') and the HTML block (`svg-print')
 
-(defconst me/dashboard-risk-colors ;> fixed state colours — readable on both light and dark themes
-  '((done . "#6ac4a0") (ok . "#7cb8e8") (risk . "#f0b35a") (late . "#ef7a7a"))
-  "Alist from risk state to its hex colour.")
-
 (defun me/dashboard--palette (&optional html) ;> (:fg :track :grid) colours; HTML output uses currentColor so the theme decides
   "Return the neutral colours as a plist.
 With HTML non-nil they are theme-relative; otherwise they come from the
@@ -489,7 +495,7 @@ TODAY and the SPRINT (START . END) are date strings; COLORS is a
                 (x1 (funcall x (min hi (1+ (funcall day (cdr sprint)))))))
             (when (> x1 x0)
               (svg-rectangle svg x0 (- top 8) (- x1 x0) (- height top -4 12)
-                             :fill (cdr (assq 'ok me/dashboard-risk-colors))
+                             :fill (alist-get 'plan me/panel-colors)
                              :opacity 0.12))))
         (cl-loop for n from lo to hi
                  when (= (mod n 7) 1) ;. Mondays
@@ -499,9 +505,10 @@ TODAY and the SPRINT (START . END) are date strings; COLORS is a
         (cl-loop for m in rows for i from 0
                  do (let* ((y (+ top (* i row-h)))
                            (risk (plist-get m :risk))
-                           (color (cdr (assq (or risk 'ok) me/dashboard-risk-colors)))
+                           (color (me/dashboard--risk-color risk))
                            (title (plist-get m :title))
-                           (x1 (funcall x (funcall day (plist-get m :deadline))))
+                           (end-n (funcall day (plist-get m :deadline)))
+                           (x1 (funcall x (max lo end-n))) ;. an old deadline stays on the scale, never over a title
                            (start (plist-get m :start))
                            (start-n (and start (funcall day start)))
                            (x0 (and start-n (funcall x (max lo start-n))))
@@ -515,16 +522,18 @@ TODAY and the SPRINT (START . END) are date strings; COLORS is a
                                          14 :rx 4 :fill color))
                         (when (< start-n edge) ;. clamped: mark the cut
                           (svg-line svg x0 (+ y 2) x0 (+ y 20) :stroke fg :stroke-width 2)))
+                      (when (< end-n lo) ;. the same mark: it began, and ended, before the chart
+                        (svg-line svg x1 (+ y 2) x1 (+ y 20) :stroke fg :stroke-width 2))
                       (svg-path svg `((moveto ((,x1 . ,(+ y 3)))) (lineto ((,(+ x1 8) . ,(+ y 11))))
                                       (lineto ((,x1 . ,(+ y 19)))) (lineto ((,(- x1 8) . ,(+ y 11))))
                                       (closepath))
                                 :fill color)
                       (svg-text svg (format "%d/%d%s" (plist-get m :done) total
-                                            (pcase risk ('risk " · at risk") ('late " · late") (_ "")))
+                                            (pcase risk ('risk " · em risco") ('late " · atrasado") (_ "")))
                                 :x (+ x1 14) :y (+ y 15) :fill color :font-size 13)))
         (let ((tx (funcall x today-n)))
-          (svg-line svg tx (- top 8) tx (- height 12) :stroke "#ef7a7a" :stroke-dasharray "3 3")
-          (svg-text svg "today" :x (+ tx 3) :y (- height 2) :fill "#ef7a7a" :font-size 13))
+          (svg-line svg tx (- top 8) tx (- height 12) :stroke (alist-get 'late me/panel-colors) :stroke-dasharray "3 3")
+          (svg-text svg "hoje" :x (+ tx 3) :y (- height 2) :fill (alist-get 'late me/panel-colors) :font-size 13))
         svg))))
 
 (defun me/dashboard--sparkline-svg (series &optional width height color colors) ;> done (solid) over total (thin) from SERIES of (date done total); nil under 2 points
@@ -544,7 +553,7 @@ default to 100 and 24.  COLOR draws the line; COLORS is the palette."
       (svg-polyline svg (cl-mapcar (lambda (n p) (funcall pt n (caddr p))) days series)
                     :fill "none" :stroke (plist-get colors :fg) :stroke-width 1 :opacity 0.5)
       (svg-polyline svg (cl-mapcar (lambda (n p) (funcall pt n (cadr p))) days series)
-                    :fill "none" :stroke (or color (cdr (assq 'done me/dashboard-risk-colors)))
+                    :fill "none" :stroke (or color (alist-get 'done me/panel-colors))
                     :stroke-width 2)
       svg)))
 
@@ -569,7 +578,7 @@ COUNTS is the hash table of `me/dashboard--activity'.  The grid has
 WEEKS columns (`me/dashboard-heatmap-weeks' by default), the last one
 the week of TODAY; a day of SPRINT, a (FIRST . LAST) pair of days, has
 an outline and TODAY a stronger one.  CELLS is a list of (X Y SIZE
-TEXT), the place of each day in SVG and its \"YYYY-MM-DD: N closed\"."
+TEXT), the place of each day in SVG and its \"YYYY-MM-DD: N fechadas\"."
   (let* ((weeks (or weeks me/dashboard-heatmap-weeks))
          (cell 11) (step 13)
          (last (me/dashboard--day-number today))
@@ -577,7 +586,7 @@ TEXT), the place of each day in SVG and its \"YYYY-MM-DD: N closed\"."
          (lo (and sprint (me/dashboard--day-number (car sprint))))
          (hi (and sprint (me/dashboard--day-number (cdr sprint))))
          (palette (me/dashboard--palette))
-         (color (cdr (assq 'done me/dashboard-risk-colors)))
+         (color (alist-get 'done me/panel-colors))
          (svg (svg-create (- (* weeks step) 2) (- (* 7 step) 2)))
          cells)
     (cl-loop for day from first to last
@@ -591,7 +600,9 @@ TEXT), the place of each day in SVG and its \"YYYY-MM-DD: N closed\"."
                               (list :stroke (plist-get palette :fg) :stroke-width 1.5))
                              ((and lo (<= lo day hi))
                               (list :stroke (plist-get palette :fg) :stroke-width 1 :stroke-opacity 0.45))))
-                (push (list x y cell (format "%s: %d closed" (me/dashboard--day-string day) n)) cells))
+                (push (list x y cell (format "%s: %d %s" (me/dashboard--day-string day) n
+                                    (if (= n 1) "fechada" "fechadas")))
+                      cells))
     (cons svg (nreverse cells))))
 
 (defun me/dashboard--sprint-counts (counts sprint &optional sprints) ;> tasks closed in each of the last SPRINTS sprints, oldest first, the current one last
@@ -655,21 +666,24 @@ no front claims."
         (push (list front ms self) rows)))
     (cons (nreverse rows) (seq-remove (lambda (m) (memq m placed)) milestones))))
 
-(defun me/dashboard--deadline-text (m) ;> "10-16 · 3d left", "10-10 · 2d late", "10-10" once finished, or "no deadline"
+(defun me/dashboard--deadline-text (m) ;> "10-16 · faltam 3d", "10-10" once late or finished (the badge says how late), or "sem prazo"
   "Return the deadline and days left of the milestone plist M.
-A finished milestone has no days left or late."
+A finished or late milestone has its date only."
   (if-let* ((deadline (plist-get m :deadline)))
-      (if (eq (plist-get m :risk) 'done)
-          (substring deadline 5)
-        (let ((left (me/dashboard--days-left deadline)))
-          (format "%s · %s" (substring deadline 5)
-                  (if (< left 0) (format "%dd late" (- left)) (format "%dd left" left)))))
-    "no deadline"))
+      (let ((left (me/dashboard--days-left deadline)))
+        (if (or (eq (plist-get m :risk) 'done) (< left 0))
+            (substring deadline 5)
+          (format "%s · faltam %dd" (substring deadline 5) left)))
+    "sem prazo"))
 
-(defun me/dashboard--open-text (m) ;> " · 2 open" under a finished milestone: one marked done may hide them
+(defun me/dashboard--late-text (m) ;> "atrasado 48d"
+  "Return the badge text of the late milestone plist M."
+  (format "atrasado %dd" (- (me/dashboard--days-left (plist-get m :deadline)))))
+
+(defun me/dashboard--open-text (m) ;> " · 2 abertas" under a finished milestone: one marked done may hide them
   "Return how many tasks are still open under the milestone plist M, or \"\"."
   (let ((open (- (plist-get m :total) (plist-get m :done))))
-    (if (> open 0) (format " · %d open" open) "")))
+    (if (> open 0) (format " · %d %s" open (if (= open 1) "aberta" "abertas")) "")))
 
 (defun me/dashboard--days-left (deadline) ;> whole days from today to DEADLINE, negative when past
   "Return the days between today and the \"YYYY-MM-DD\" DEADLINE."
@@ -682,11 +696,12 @@ A finished milestone has no days left or late."
 
 (defun me/dashboard--risk-face (risk) ;> face for a risk state
   "Return the face used for the risk state RISK."
-  (pcase risk ('late 'error) ('risk 'warning) ('done 'shadow) (_ 'success)))
+  (pcase risk ('late 'error) ('risk 'warning) (_ 'shadow))) ;. green is for finished work: on time, or with no deadline, asks for nothing
 
 (defun me/dashboard--risk-color (risk) ;> hex colour for a risk state (ok when nil)
-  "Return the bar colour of RISK."
-  (cdr (assq (or risk 'ok) me/dashboard-risk-colors)))
+  "Return the colour of RISK from `me/panel-colors'."
+  (alist-get (pcase risk ('risk 'wait) ('late 'late) ('done 'done) (_ 'plan))
+             me/panel-colors))
 
 (defun me/dashboard--target (key target) ;> remember where the row KEY jumps to; returns KEY so it doubles as the section value
   "Store TARGET under KEY in the buffer's jump table and return KEY."
@@ -704,8 +719,23 @@ under a tag share a key there, and a write must not reach the wrong one."
   (when-let* ((task (get-text-property (line-beginning-position) 'me/dashboard-task)))
     (list task)))
 
-(defconst me/dashboard-bar-column 48 ;> text column where every front/milestone bar starts — :align-to keeps it straight whatever the glyph widths
-  "Column of the progress bars in the dashboard buffer.")
+(defconst me/dashboard-bar-column 48 ;> the least text column where the front/milestone bars start
+  "Least column of the progress bars in the dashboard buffer.")
+
+(defvar me/dashboard--column me/dashboard-bar-column ;> the column of the bars in the buffer being drawn; :align-to keeps it straight whatever the glyph widths
+  "Column of the progress bars, bound while the buffer is drawn.")
+
+(defun me/dashboard--column (projects) ;> longest row title of PROJECTS, from `me/dashboard-bar-column' to 60 columns short of the window
+  "Return the column of the bars for the rows of PROJECTS.
+It holds the longest title, is at least `me/dashboard-bar-column' and
+leaves 60 columns of the window for the bar and what follows it."
+  (let ((longest 0))
+    (dolist (project projects)
+      (dolist (front (plist-get project :fronts))
+        (setq longest (max longest (+ 6 (string-width (nth 0 front))))))
+      (dolist (m (plist-get project :milestones))
+        (setq longest (max longest (+ 10 (string-width (plist-get m :title))))))) ;. indent 6, "◆ " and the gap
+    (max me/dashboard-bar-column (min longest (- (me/panel-columns) 60)))))
 
 (defun me/dashboard--bar-image (done total color &optional height) ;> bar image, 120 px wide
   "Return the inline bar of DONE/TOTAL in COLOR, HEIGHT pixels tall."
@@ -717,30 +747,34 @@ under a tag share a key there, and a write must not reach the wrong one."
 It holds TITLE in FACE, a progress bar in COLOR at the bar column,
 DONE/TOTAL, then TAIL."
   (concat (make-string indent ?\s)
-          (propertize (me/panel-fit title (- me/dashboard-bar-column indent 2))
+          (propertize (me/panel-fit title (- me/dashboard--column indent 2))
                       'face (or face 'default) 'font-lock-face (or face 'default))
-          (me/panel-align me/dashboard-bar-column)
+          (me/panel-align me/dashboard--column)
           (me/dashboard--bar-image done total color)
           (format " %3d/%-3d" done total)
           (if tail (concat "  " tail) "")))
 
-(defun me/dashboard--head-line (indent label face done total color stats) ;> area/project heading: coloured name, bar right after it, then the numbers
+(defun me/dashboard--head-line (indent label face &optional done total color stats) ;> area/project heading: coloured name, bar right after it, then the numbers
   "Return a heading string indented by INDENT.
-It holds LABEL in FACE, a bar for DONE/TOTAL in COLOR, then STATS."
+It holds LABEL in FACE, then with TOTAL a bar in COLOR, DONE/TOTAL and
+STATS."
   (concat (make-string indent ?\s)
           (propertize label 'face face 'font-lock-face face)
-          "  "
-          (when color (concat (me/dashboard--bar-image done total color 12) " "))
-          (propertize (format "%d/%d" done total) 'face 'default 'font-lock-face 'default)
-          (propertize (concat "  " stats) 'face 'shadow 'font-lock-face 'shadow)))
+          (when total
+            (concat "  "
+                    (when color (concat (me/dashboard--bar-image done total color 12) " "))
+                    (propertize (format "%d/%d" done total) 'face 'default 'font-lock-face 'default)
+                    (and stats (concat "  " stats))))))
 
-(defface me/dashboard-area '((t :inherit font-lock-function-name-face :weight bold)) ;> area names: the function-name colour of the theme
-  "Face of area headings in the dashboard buffer."
-  :group 'me-dashboard)
-
-(defface me/dashboard-project '((t :inherit font-lock-keyword-face :weight bold)) ;> project names: the keyword colour of the theme
-  "Face of project headings in the dashboard buffer."
-  :group 'me-dashboard)
+(defun me/dashboard--signals (closed14 sprint wait) ;> "14d: 7 · sprint: 3 · em espera: 1", zeros left out
+  "Return the signals of the counts CLOSED14, SPRINT and WAIT."
+  (propertize
+   (string-join
+    (delq nil (list (if (> closed14 0) (format "14d: %d" closed14) "nada fechado em 14 dias")
+                    (and (> sprint 0) (format "sprint: %d" sprint))
+                    (and (> wait 0) (format "em espera: %d" wait))))
+    " · ")
+   'face 'shadow 'font-lock-face 'shadow))
 
 (defun me/dashboard--milestone-line (m indent) ;> milestone row: ◆ title, bar, deadline, days left, risk
   "Return the buffer row for the milestone plist M, indented by INDENT."
@@ -748,66 +782,114 @@ It holds LABEL in FACE, a bar for DONE/TOTAL in COLOR, then STATS."
          (face (me/dashboard--risk-face risk))
          (tail (concat (propertize (concat (me/dashboard--deadline-text m)
                                            (pcase risk
-                                             ((or 'risk 'late) " · ")
-                                             ('done (concat " · done" (me/dashboard--open-text m)))
+                                             ('risk " · ")
+                                             ('late " ")
+                                             ('done (concat " · concluído" (me/dashboard--open-text m)))
                                              (_ "")))
                                    'face face)
                        (pcase risk ;. the two states that ask for you are badges
-                         ('risk (me/panel-badge "AT RISK" face))
-                         ('late (me/panel-badge "LATE" face))
+                         ('risk (me/panel-badge "em risco" face))
+                         ('late (me/panel-badge (me/dashboard--late-text m) face))
                          (_ "")))))
-    (me/dashboard--line indent (concat "◆ " (plist-get m :title))
+    (me/dashboard--line indent (concat (let ((icon (me/panel-icon (alist-get 'milestone me/panel-type-icons))))
+                                         (if (string-empty-p icon) "◆ " icon)) ;. the diamond where no icon can be drawn
+                                       (plist-get m :title))
                         (plist-get m :done) (plist-get m :total)
                         (me/dashboard--risk-color risk)
                         tail)))
 
-(defun me/dashboard--insert-project (project) ;> project section: signals, next action, fronts with their milestones
+(defun me/dashboard--insert-milestone (label front m indent) ;> one milestone section; FRONT is nil for one that no front claims
+  "Insert the row of the milestone M of FRONT in the project LABEL at INDENT."
+  (magit-insert-section (milestone (me/dashboard--target (format "ms|%s|%s|%s" label (or front "") (plist-get m :title))
+                                                         (plist-get m :marker))
+                                   nil)
+    (insert (me/dashboard--task-row
+             (plist-get m :title) (plist-get m :marker)
+             (me/dashboard--milestone-line m indent) "\n"))))
+
+(defun me/dashboard--insert-front (label row) ;> a front section with the milestones of ROW under it
+  "Insert the section of ROW, (FRONT MILESTONES SELF), of the project LABEL."
+  (pcase-let* ((`(,front ,ms ,self) row)
+               (name (nth 0 front)))
+    (magit-insert-section (front (me/dashboard--target (format "front|%s|%s" label name) (nth 3 front)) nil)
+      (magit-insert-heading
+        (if self
+            (me/dashboard--milestone-line self 4)
+          (me/dashboard--line 4 (me/dashboard--shown name) (nth 1 front) (nth 2 front)
+                              (if (me/dashboard--finished-p (nth 1 front) (nth 2 front))
+                                  (me/dashboard--risk-color 'done)
+                                "#8a8f98"))))
+      (dolist (m ms)
+        (me/dashboard--insert-milestone label name m 6)))))
+
+(defun me/dashboard--milestone-done-p (m) ;> true when the milestone plist M is finished
+  "Non-nil when the milestone plist M is finished."
+  (eq (plist-get m :risk) 'done))
+
+(defun me/dashboard--split (layout) ;> (OPEN . DONE): the rows of LAYOUT still worked on, and the finished fronts and milestones
+  "Split LAYOUT, from `me/dashboard--front-layout', in open and finished.
+Return (OPEN . DONE).  OPEN is (ROWS . LOOSE) as in LAYOUT, without what
+is finished.  DONE is (ROWS . MILESTONES): the fronts with all done and no
+unfinished milestone under them, and each other finished milestone as
+\(FRONT-NAME . MILESTONE)."
+  (let (open closed milestones)
+    (pcase-dolist (`(,front ,ms ,self) (car layout))
+      (if (and (if self
+                   (me/dashboard--milestone-done-p self)
+                 (me/dashboard--finished-p (nth 1 front) (nth 2 front)))
+               (seq-every-p #'me/dashboard--milestone-done-p ms))
+          (push (list front ms self) closed)
+        (dolist (m (seq-filter #'me/dashboard--milestone-done-p ms))
+          (push (cons (nth 0 front) m) milestones))
+        (push (list front (seq-remove #'me/dashboard--milestone-done-p ms) self) open)))
+    (dolist (m (seq-filter #'me/dashboard--milestone-done-p (cdr layout)))
+      (push (cons nil m) milestones))
+    (cons (cons (nreverse open) (seq-remove #'me/dashboard--milestone-done-p (cdr layout)))
+          (cons (nreverse closed) (nreverse milestones)))))
+
+(defun me/dashboard--insert-project (project) ;> project section: heading with signals and burn-up, next action, open work, then the finished one folded
   "Insert the section of PROJECT."
   (let* ((label (plist-get project :label))
          (key (me/dashboard--target (format "project|%s" label) (plist-get project :file)))
-         (done (plist-get project :done)) (total (plist-get project :total))
-         (layout (me/dashboard--front-layout project)))
-    (magit-insert-section (project key nil)
-			  (magit-insert-heading
-			   (me/dashboard--head-line
-			    2 label 'me/dashboard-project done total (me/dashboard--risk-color nil)
-			    (format "14d: %d · sprint: %d · waiting: %d"
-				    (plist-get project :closed14) (plist-get project :closed-sprint) (plist-get project :wait))))
-			  (if-let* ((next (plist-get project :next)))
-			      (magit-insert-section (next (me/dashboard--target (format "next|%s" label) (plist-get next :marker)) nil)
-						    (insert (me/dashboard--task-row
-							     (plist-get next :title) (plist-get next :marker)
-							     "    " (propertize "NEXT" 'face 'success) " "
-							     (plist-get next :title) "\n")))
-			    (when (plist-get project :area)
-			      (insert (propertize "    no NEXT defined\n" 'face 'shadow))))
-			  (pcase-dolist (`(,front ,ms ,self) (car layout))
-			    (let ((name (nth 0 front)))
-			      (magit-insert-section (front (me/dashboard--target (format "front|%s|%s" label name) (nth 3 front)) nil)
-						    (magit-insert-heading
-						     (if self
-							 (me/dashboard--milestone-line self 4)
-						       (me/dashboard--line 4 name (nth 1 front) (nth 2 front)
-									   (if (me/dashboard--finished-p (nth 1 front) (nth 2 front))
-									       (cdr (assq 'done me/dashboard-risk-colors))
-									     "#8a8f98"))))
-						    (dolist (m ms)
-						      (magit-insert-section (milestone (me/dashboard--target (format "ms|%s|%s|%s" label name (plist-get m :title))
-													     (plist-get m :marker))
-										       nil)
-									    (insert (me/dashboard--task-row
-										     (plist-get m :title) (plist-get m :marker)
-										     (me/dashboard--milestone-line m 6) "\n")))))))
-			  (dolist (m (cdr layout)) ;. milestones that are themselves a front
-			    (magit-insert-section (milestone (me/dashboard--target (format "ms|%s||%s" label (plist-get m :title))
-										   (plist-get m :marker))
-							     nil)
-						  (insert (me/dashboard--task-row
-							   (plist-get m :title) (plist-get m :marker)
-							   (me/dashboard--milestone-line m 4) "\n"))))
-			  (when-let* (((not (plist-get project :mixed))) ;. the history counts every scope of the file
-				      (series (me/dashboard--sparkline-svg (me/dashboard--history label))))
-			    (insert "    " (propertize "burn-up " 'face 'shadow) (me/panel-image series) "\n")))))
+         (next (plist-get project :next))
+         (series (and (not (plist-get project :mixed)) ;. the history counts every scope of the file
+                      (me/dashboard--sparkline-svg (me/dashboard--history label) 100 14))))
+    (pcase-let ((`((,open . ,loose) . (,closed . ,milestones))
+                 (me/dashboard--split (me/dashboard--front-layout project))))
+      (magit-insert-section (project key nil)
+        (magit-insert-heading
+          (concat
+           (me/dashboard--head-line
+            2 (me/dashboard--shown label) 'me/panel-name (plist-get project :done) (plist-get project :total)
+            (me/dashboard--risk-color nil)
+            (me/dashboard--signals (plist-get project :closed14) (plist-get project :closed-sprint)
+                                   (plist-get project :wait)))
+           (and (not next) (plist-get project :area) ;. files outside the areas (inbox) are not projects
+                (propertize "  sem NEXT" 'face 'warning 'font-lock-face 'warning))
+           (and series
+                (concat "  " (propertize "evolução " 'face 'shadow 'font-lock-face 'shadow)
+                        (me/panel-image series)))))
+        (when next
+          (magit-insert-section (next (me/dashboard--target (format "next|%s" label) (plist-get next :marker)) nil)
+            (insert (me/dashboard--task-row
+                     (plist-get next :title) (plist-get next :marker)
+                     "    " (propertize "NEXT" 'face 'success) " "
+                     (plist-get next :title) "\n"))))
+        (dolist (row open)
+          (me/dashboard--insert-front label row))
+        (dolist (m loose) ;. milestones that are themselves a front
+          (me/dashboard--insert-milestone label nil m 4))
+        (when (or closed milestones)
+          (magit-insert-section (finished (format "finished|%s" label) t)
+            (magit-insert-heading
+              (propertize (format "    concluídos %d"
+                                  (+ (length milestones)
+                                     (apply #'+ (mapcar (lambda (row) (1+ (length (nth 1 row)))) closed))))
+                          'face 'shadow 'font-lock-face 'shadow))
+            (dolist (row closed)
+              (me/dashboard--insert-front label row))
+            (pcase-dolist (`(,front . ,m) milestones)
+              (me/dashboard--insert-milestone label front m 6))))))))
 
 (defvar-local me/dashboard--areas nil ;> labels of the areas the buffer shows (a); nil shows all
   "Labels of the areas this dashboard buffer shows; nil shows every area.")
@@ -826,17 +908,16 @@ Without a filter return DATA itself."
   (let ((totals (me/dashboard--totals (me/dashboard--projects data)))
         (sprint (plist-get data :sprint)))
     (me/panel-header
-     (propertize "Dashboard" 'face 'bold) "  " (plist-get data :today)
+     (propertize "Dashboard" 'face 'bold) "   " (plist-get data :today)
      (and sprint (format "   sprint %s → %s" (car sprint) (cdr sprint)))
-     (format "   open milestones %d · " (plist-get totals :open))
-     (propertize (format "at risk or late %d" (plist-get totals :risk)) ;. the count that asks for you stands out
+     (format "   marcos abertos %d · " (plist-get totals :open))
+     (propertize (format "em risco ou atrasados %d" (plist-get totals :risk)) ;. the count that asks for you stands out
                  'face (and (> (plist-get totals :risk) 0) 'warning)) ;. [fix]: not `default', which `text-scale-adjust' remaps: the count would be bigger than the rest of the header
-     (format " · closed in sprint %d · waiting %d · no next action %d"
+     (format " · fechadas na sprint %d · em espera %d · sem NEXT %d"
              (plist-get totals :sprint) (plist-get totals :wait) (plist-get totals :no-next))
      (and me/dashboard--areas ;. a filter is on: the numbers above are of these areas only
-          (concat "   " (propertize (concat "areas: " (string-join me/dashboard--areas ", "))
-                                    'face 'warning)))
-     "   " (propertize "? keys" 'face 'bold))))
+          (concat "   " (propertize (concat "áreas: " (mapconcat #'me/dashboard--shown me/dashboard--areas ", "))
+                                    'face 'warning))))))
 
 (defun me/dashboard--insert-timeline (data) ;> timeline image plus the undated milestones listed underneath
   "Insert the timeline section of DATA."
@@ -849,11 +930,11 @@ Without a filter return DATA itself."
                               milestones)))
     (when (or image undated)
       (magit-insert-section (timeline "timeline" nil)
-			    (magit-insert-heading (propertize (concat (me/panel-icon ?\U000f066c) "Timeline") ;. nf-md-chart_gantt
-						      'face 'me/dashboard-area 'font-lock-face 'me/dashboard-area))
+			    (magit-insert-heading (propertize (concat (me/panel-icon ?\U000f066c) "Linha do tempo") ;. nf-md-chart_gantt
+						      'face 'me/panel-section 'font-lock-face 'me/panel-section))
 			    (when image (insert "  " (me/panel-image image) "\n"))
 			    (dolist (m undated)
-			      (insert (propertize "  no deadline: " 'face 'shadow) (plist-get m :title) "\n"))
+			      (insert (propertize "  sem prazo: " 'face 'shadow) (plist-get m :title) "\n"))
 			    (insert "\n")))))
 
 (defun me/dashboard--heatmap-image (svg cells) ;> the heatmap as an image whose squares answer the mouse: a tooltip with the day and its count
@@ -872,16 +953,16 @@ CELLS is the list `me/dashboard--heatmap-svg' returns with SVG."
       (pcase-let ((`(,svg . ,cells) (me/dashboard--heatmap-svg counts (plist-get data :today) sprint)))
         (magit-insert-section (activity "activity" nil)
           (magit-insert-heading
-            (propertize (concat (me/panel-icon ?\U000f00ef) "Activity") ;. nf-md-calendar_check
-                        'face 'me/dashboard-area 'font-lock-face 'me/dashboard-area)
-            (propertize (format "  tasks closed per day, %d weeks" me/dashboard-heatmap-weeks)
+            (propertize (concat (me/panel-icon ?\U000f00ef) "Atividade") ;. nf-md-calendar_check
+                        'face 'me/panel-section 'font-lock-face 'me/panel-section)
+            (propertize (format "  tarefas fechadas por dia, %d semanas" me/dashboard-heatmap-weeks)
                         'face 'shadow))
           (insert "  " (me/dashboard--heatmap-image svg cells) "\n")
           (when sprint
             (let ((closed (me/dashboard--sprint-counts counts sprint)))
-              (insert (propertize "  closed per sprint  " 'face 'shadow)
+              (insert (propertize "  fechadas por sprint  " 'face 'shadow)
                       (mapconcat #'number-to-string (butlast closed) " · ")
-                      (propertize " · now " 'face 'shadow)
+                      (propertize " · agora " 'face 'shadow)
                       (propertize (number-to-string (car (last closed))) 'face 'bold)
                       "\n")))
           (insert "\n"))))))
@@ -891,15 +972,30 @@ CELLS is the list `me/dashboard--heatmap-svg' returns with SVG."
   (dolist (group (me/dashboard--crosscutting data))
     (magit-insert-section (tag (format "tag|%s" (car group)) nil)
 			  (magit-insert-heading (propertize (concat (me/panel-icon ?\U000f04fc) (format "#%s" (car group))) 'face 'bold) ;. nf-md-tag_outline
-						(propertize (format "  %d tasks" (length (cdr group))) 'face 'shadow))
+						(propertize (format "  %d %s" (length (cdr group)) (if (cdr (cdr group)) "tarefas" "tarefa"))
+                    'face 'shadow))
 			  (dolist (task (cdr group))
 			    (magit-insert-section (task (me/dashboard--target (format "task|%s|%s" (car group) (plist-get task :title))
 									      (plist-get task :marker)) nil)
 						  (insert (me/dashboard--task-row
 							   (plist-get task :title) (plist-get task :marker)
 							   (format "    %-5s %s " (plist-get task :state) (plist-get task :title))
-							   (propertize (format "(%s)" (plist-get task :project)) 'face 'shadow) "\n"))))
+							   (propertize (format "(%s)" (me/dashboard--shown (plist-get task :project))) 'face 'shadow) "\n"))))
 			  (insert "\n"))))
+
+(defun me/dashboard--insert-area (area) ;> area section: its name, with the sum of its projects when they are several
+  "Insert the section of AREA and of its projects."
+  (let ((projects (plist-get area :projects)))
+    (magit-insert-section (area (format "area|%s" (plist-get area :label)) nil)
+      (magit-insert-heading
+        (apply #'me/dashboard--head-line 0 (me/dashboard--shown (plist-get area :label)) 'me/panel-section
+               (and (cdr projects) ;. one project: its heading says the numbers
+                    (list (me/dashboard--sum projects :done) (me/dashboard--sum projects :total) nil
+                          (me/dashboard--signals (me/dashboard--sum projects :closed14)
+                                                 (me/dashboard--sum projects :closed-sprint)
+                                                 (me/dashboard--sum projects :wait))))))
+      (mapc #'me/dashboard--insert-project projects)
+      (insert "\n"))))
 
 (defun me/dashboard-refresh (&optional data) ;> rebuild the buffer from the current files; folds and point survive
   "Rebuild the dashboard in the current buffer from DATA or a fresh scan."
@@ -909,43 +1005,37 @@ CELLS is the list `me/dashboard--heatmap-svg' returns with SVG."
     (me/panel-keeping-point
       (clrhash me/dashboard--targets)
       (erase-buffer)
-      (magit-insert-section (dashboard nil nil)
-			  (me/dashboard--header data)
-			  (me/dashboard--insert-timeline data)
-			  (me/dashboard--insert-activity data)
-			  (dolist (area (plist-get data :areas))
-			    (let ((projects (plist-get area :projects)))
-			      (magit-insert-section (area (format "area|%s" (plist-get area :label)) nil)
-						    (magit-insert-heading
-						     (me/dashboard--head-line
-						      0 (plist-get area :label) 'me/dashboard-area
-						      (me/dashboard--sum projects :done) (me/dashboard--sum projects :total) nil
-						      (format "14d: %d · sprint: %d · waiting: %d"
-							      (me/dashboard--sum projects :closed14)
-							      (me/dashboard--sum projects :closed-sprint)
-							      (me/dashboard--sum projects :wait))))
-						    (mapc #'me/dashboard--insert-project projects)
-						    (insert "\n"))))
-			  (me/dashboard--insert-crosscutting data))
+      (let ((me/dashboard--column (me/dashboard--column (me/dashboard--projects data))))
+        (magit-insert-section (dashboard nil nil)
+          (me/dashboard--header data)
+          (me/dashboard--insert-timeline data)
+          (dolist (area (plist-get data :areas))
+            (me/dashboard--insert-area area))
+          (me/dashboard--insert-activity data)
+          (me/dashboard--insert-crosscutting data)))
       (let ((pos (point-min))) ;; font-lock refontifies this buffer from `font-lock-face', so mirror every plain `face'
         (while (< pos (point-max))
           (let ((next (next-single-property-change pos 'face nil (point-max)))
                 (face (get-text-property pos 'face)))
             (when (and face (not (get-text-property pos 'font-lock-face)))
               (put-text-property pos next 'font-lock-face face))
-            (setq pos next))))))
+            (setq pos next)))))
+    (let ((magit-section-cache-visibility nil)) ;. [fix]: magit-section only records HIDE; the folds are drawn by a show pass from the root, which magit-mode runs after its own refresh
+      (magit-section-show magit-root-section)))
   (me/panel-show-marks))
 
 (defun me/dashboard-filter-area () ;> / a: show only some areas (hide Home before sharing the screen), as the checkboxes of the HTML page do
   "Ask for the areas to show, separated by commas; an empty answer shows all.
 The totals, the timeline and the tag sections follow the areas shown."
   (interactive)
-  (let ((data (me/dashboard-data me/panel-scope)))
+  (let* ((data (me/dashboard-data me/panel-scope))
+         (names (mapcar (lambda (area)
+                          (let ((label (plist-get area :label)))
+                            (cons (me/dashboard--shown label) label)))
+                        (plist-get data :areas))))
     (setq me/dashboard--areas
-          (completing-read-multiple
-           "Areas (empty = all): "
-           (mapcar (lambda (area) (plist-get area :label)) (plist-get data :areas))
-           nil t))
+          (mapcar (lambda (name) (cdr (assoc name names)))
+                  (completing-read-multiple "Áreas (vazio = todas): " names nil t)))
     (me/dashboard-refresh data)))
 
 (defun me/dashboard-clear () ;> c: every area again; the scope stays
@@ -1095,8 +1185,10 @@ block per tag in `me/org-agenda-crosscutting-tags'."
   (xml-escape-string (or text "")))
 
 (defconst me/dashboard-html-style ;> scoped under .me-dashboard so it coexists with the export theme; colours inherit from the theme
-  ".me-dashboard{--line:#8884;--soft:#8881;--ok:#7cb8e8;--done:#6ac4a0;--risk:#f0b35a;--late:#ef7a7a}
-.me-dashboard [hidden]{display:none!important}
+  (concat
+   (apply #'format ".me-dashboard{--line:#8884;--soft:#8881;--ok:%s;--risk:%s;--late:%s;--done:%s}\n"
+          (mapcar #'cdr me/panel-colors))
+   ".me-dashboard [hidden]{display:none!important}
 .me-dashboard svg{vertical-align:middle;max-width:100%}
 .me-dashboard .md-filter{margin:0 0 1rem;display:flex;flex-wrap:wrap;gap:1rem;font-size:.9em}
 .me-dashboard .md-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:.75rem;margin-bottom:1.5rem}
@@ -1122,7 +1214,7 @@ block per tag in `me/org-agenda-crosscutting-tags'."
 .me-dashboard ul.md-tasks li{padding:.1rem 0}
 .me-dashboard .md-st{display:inline-block;min-width:3.2rem;opacity:.7;font-size:.85em}
 .me-dashboard .md-path{opacity:.55;font-size:.85em}
-.me-dashboard .md-timeline{margin:0 0 1rem;overflow-x:auto}"
+.me-dashboard .md-timeline{margin:0 0 1rem;overflow-x:auto}")
   "CSS of the dashboard export block.")
 
 (defconst me/dashboard-html-script ;> area filter: unticking an area hides its [data-area] elements and recomputes the KPI totals from the visible cards
@@ -1166,9 +1258,9 @@ boxes.forEach(function(b){b.addEventListener('change',upd)});upd()})})();"
     (format "%s%s"
             (me/dashboard--deadline-text m)
             (pcase risk
-              ('risk " <span class=\"md-badge md-risk\">at risk</span>")
-              ('late " <span class=\"md-badge md-late\">late</span>")
-              ('done (concat " <span class=\"md-badge md-done\">done</span>"
+              ('risk " <span class=\"md-badge md-risk\">em risco</span>")
+              ('late (format " <span class=\"md-badge md-late\">%s</span>" (me/dashboard--late-text m)))
+              ('done (concat " <span class=\"md-badge md-done\">concluído</span>"
                              (me/dashboard--open-text m)))
               (_ "")))))
 
@@ -1197,14 +1289,14 @@ boxes.forEach(function(b){b.addEventListener('change',upd)});upd()})})();"
      (format "<article class=\"md-card\" data-area=\"%s\" data-open=\"%d\" data-risk=\"%d\" data-sprint=\"%d\" data-wait=\"%d\" data-nonext=\"%d\">\n"
              (me/dashboard--esc area) (plist-get totals :open) (plist-get totals :risk)
              (plist-get totals :sprint) (plist-get totals :wait) (plist-get totals :no-next))
-     (format "<div class=\"md-head\">%s<div><h3>%s</h3><div class=\"md-sig\">closed in 14d %d · in sprint %d · waiting %d</div></div></div>\n"
+     (format "<div class=\"md-head\">%s<div><h3>%s</h3><div class=\"md-sig\">fechadas em 14d %d · na sprint %d · em espera %d</div></div></div>\n"
              (me/dashboard--html-svg (me/dashboard--ring-svg done total 64 (me/dashboard--risk-color worst)
                                                              (plist-get colors :track) "currentColor"))
-             (me/dashboard--esc label)
+             (me/dashboard--esc (me/dashboard--shown label))
              (plist-get project :closed14) (plist-get project :closed-sprint) (plist-get project :wait))
      (cond ((plist-get project :next)
-            (format "<div class=\"md-next\">next: %s</div>\n" (me/dashboard--esc (plist-get (plist-get project :next) :title))))
-           ((plist-get project :area) "<div class=\"md-next md-warn\">no next action</div>\n")
+            (format "<div class=\"md-next\">próxima: %s</div>\n" (me/dashboard--esc (plist-get (plist-get project :next) :title))))
+           ((plist-get project :area) "<div class=\"md-next md-warn\">sem NEXT</div>\n")
            (t ""))
      (mapconcat
       (pcase-lambda (`(,front ,ms ,self))
@@ -1214,25 +1306,25 @@ boxes.forEach(function(b){b.addEventListener('change',upd)});upd()})})();"
           (concat
            (if mine
                (format "<details class=\"md-front\"><summary class=\"md-row\">%s</summary>%s</details>\n"
-                       (me/dashboard--html-row (me/dashboard--esc (or row name)) (nth 1 front) (nth 2 front)
+                       (me/dashboard--html-row (me/dashboard--esc (or row (me/dashboard--shown name))) (nth 1 front) (nth 2 front)
                                                (me/dashboard--risk-color (and self (plist-get self :risk)))
                                                (and self (me/dashboard--html-deadline self)))
                        (me/dashboard--html-tasks mine))
              (format "<div class=\"md-row\">%s</div>\n"
-                     (me/dashboard--html-row (me/dashboard--esc name) (nth 1 front) (nth 2 front)
+                     (me/dashboard--html-row (me/dashboard--esc (me/dashboard--shown name)) (nth 1 front) (nth 2 front)
                                              (me/dashboard--risk-color nil) nil)))
            (mapconcat (lambda (m) (concat (me/dashboard--html-milestone m) "\n")) ms ""))))
       (car layout) "")
      (mapconcat (lambda (m) (concat (me/dashboard--html-milestone m) "\n")) (cdr layout) "")
      (if-let* (((not (plist-get project :mixed))) ;. the history counts every scope of the file
                (series (me/dashboard--sparkline-svg (me/dashboard--history label) 160 28 nil colors)))
-         (format "<div class=\"md-sig\">burn-up %s</div>\n" (me/dashboard--html-svg series))
+         (format "<div class=\"md-sig\">evolução %s</div>\n" (me/dashboard--html-svg series))
        "")
      (if tasks
-         (format "<details><summary>Active tasks (%d)</summary>%s</details>\n" (length tasks)
+         (format "<details><summary>tarefas ativas (%d)</summary>%s</details>\n" (length tasks)
                  (mapconcat
                   (lambda (group)
-                    (format "<h4>%s</h4>%s" (me/dashboard--esc (car group)) (me/dashboard--html-tasks (cdr group))))
+                    (format "<h4>%s</h4>%s" (me/dashboard--esc (me/dashboard--shown (car group))) (me/dashboard--html-tasks (cdr group))))
                   (let (groups)
                     (dolist (task tasks)
                       (let* ((front (or (car (plist-get task :path)) me/dashboard--loose-label))
@@ -1260,18 +1352,19 @@ boxes.forEach(function(b){b.addEventListener('change',upd)});upd()})})();"
      (format "<p class=\"md-sig\">%s%s%s</p>\n" today
              (if sprint (format " · sprint %s → %s" (car sprint) (cdr sprint)) "")
              (if-let* ((scope (plist-get data :scope))) ;. the page says it is not the whole of the work
-                 (format " · scope: %s" (me/dashboard--esc scope))
+                 (format " · escopo: %s" (me/dashboard--esc scope))
                ""))
      "<div class=\"md-filter\">"
      (mapconcat (lambda (a) (format "<label><input type=\"checkbox\" value=\"%s\" checked> %s</label>"
-                                    (me/dashboard--esc (plist-get a :label)) (me/dashboard--esc (plist-get a :label))))
+                                    (me/dashboard--esc (plist-get a :label))
+                                    (me/dashboard--esc (me/dashboard--shown (plist-get a :label)))))
                 areas "")
      "</div>\n<div class=\"md-kpis\">"
      (mapconcat (lambda (k) (format "<div class=\"md-kpi\"><b data-total=\"%s\">%d</b><small>%s</small></div>"
                                     (car k) (plist-get totals (nth 1 k)) (nth 2 k)))
-                '(("open" :open "open milestones") ("risk" :risk "at risk or late")
-                  ("sprint" :sprint "closed in sprint") ("wait" :wait "waiting")
-                  ("nonext" :no-next "no next action"))
+                '(("open" :open "marcos abertos") ("risk" :risk "em risco ou atrasados")
+                  ("sprint" :sprint "fechadas na sprint") ("wait" :wait "em espera")
+                  ("nonext" :no-next "sem NEXT"))
                 "")
      "</div>\n"
      (mapconcat
@@ -1280,7 +1373,7 @@ boxes.forEach(function(b){b.addEventListener('change',upd)});upd()})})();"
                (ms (mapcan (lambda (p) (copy-sequence (plist-get p :milestones))) (plist-get area :projects)))
                (image (me/dashboard--timeline-svg ms 880 today sprint colors range)))
           (format "<section class=\"md-area\" data-area=\"%s\"><h2>%s</h2>\n%s%s</section>\n"
-                  (me/dashboard--esc label) (me/dashboard--esc label)
+                  (me/dashboard--esc label) (me/dashboard--esc (me/dashboard--shown label))
                   (if image (format "<div class=\"md-timeline\">%s</div>\n" (me/dashboard--html-svg image)) "")
                   (mapconcat #'me/dashboard--html-project (plist-get area :projects) ""))))
       areas "")
@@ -1315,14 +1408,14 @@ boxes.forEach(function(b){b.addEventListener('change',upd)});upd()})})();"
   (interactive)
   (let ((file (me/org-file me/dashboard-file)))
     (unless (file-exists-p file)
-      (user-error "No dashboard document at %s" file))
+      (user-error "Sem documento do dashboard em %s" file))
     (let ((me/dashboard--export-data (me/dashboard-data me/panel-scope)))
       (me/dashboard--record me/dashboard--export-data)
       (with-current-buffer (find-file-noselect file)
         (org-update-all-dblocks)
         (save-buffer)
         (let ((out (org-html-export-to-html)))
-          (message "Dashboard exported to %s" out)
+          (message "Dashboard exportado para %s" out)
           out)))))
 
 (provide 'me-dashboard)

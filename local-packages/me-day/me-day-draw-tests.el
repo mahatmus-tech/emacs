@@ -20,7 +20,59 @@
   (let ((colors (me/day-colors)))
     (should (equal (plist-get colors :bg) "#1c1c1e"))
     (should (equal (plist-get colors :fg) "#f5f5f7"))
-    (should (equal (plist-get colors :focus) "#d97f00"))))
+    (should (equal (plist-get colors :wait) (alist-get 'wait me/panel-colors)))))
+
+(ert-deftest me-day-draw-past-follows-the-background ()
+  (cl-letf (((symbol-function 'face-background) (lambda (&rest _) "#ffffff"))
+            ((symbol-function 'face-foreground) (lambda (&rest _) "#000000")))
+    (should (string< "#e8e8e8" (plist-get (me/day-colors) :past))))
+  (should (string< (plist-get (me/day-colors) :past) "#1c1c1e")))
+
+(defun me-day-draw-tests--fills (data class)
+  "Return the fills of the elements of tag CLASS in the drawing of DATA."
+  (mapcar (lambda (node) (dom-attr node 'fill))
+          (dom-by-tag (car (me/day-draw data 3840 2064 (me/day-colors))) class)))
+
+(defun me-day-draw-tests--rects (data &rest attributes)
+  "Return the fills of the rectangles of DATA that have every of ATTRIBUTES.
+ATTRIBUTES are attribute names and their values."
+  (let (fills)
+    (dolist (rect (dom-by-tag (car (me/day-draw data 3840 2064 (me/day-colors))) 'rect)
+                  (nreverse fills))
+      (when (cl-loop for (name value) on attributes by #'cddr
+                     always (equal (dom-attr rect name) value))
+        (push (dom-attr rect 'fill) fills)))))
+
+(ert-deftest me-day-draw-closed-and-heat-are-green ()
+  (let ((done (alist-get 'done me/panel-colors)))
+    (should (equal (seq-uniq (me-day-draw-tests--fills me/day-sample 'circle)) (list done)))
+    (should (member (me/day--blend (plist-get (me/day-colors) :line) done 1.0)
+                    (me-day-draw-tests--rects me/day-sample 'rx 5)))))
+
+(ert-deftest me-day-draw-risk-is-amber-and-late-red ()
+  (let ((line (plist-get (me/day-colors) :line))
+        (late '(:title "a" :done 1 :total 2 :detail "atrasado há 1 dia" :level late))
+        (risk '(:title "b" :done 1 :total 4 :detail "6 dias · em risco" :level risk))
+        (pace '(:title "c" :done 1 :total 8 :detail "12 dias · no ritmo")))
+    (should (equal (me-day-draw-tests--rects
+                    (me-day-draw-tests--with :milestones (list late risk)) 'height 16 'rx 8)
+                   (list line (alist-get 'late me/panel-colors)
+                         line (alist-get 'wait me/panel-colors))))
+    (should (equal (me-day-draw-tests--rects
+                    (me-day-draw-tests--with :milestones (list pace)) 'height 16 'rx 8)
+                   (list line (alist-get 'plan me/panel-colors))))))
+
+(ert-deftest me-day-draw-waiting-is-amber-and-late-row-red ()
+  (let ((data (me-day-draw-tests--with
+               :needs '((:title "agente" :detail "d" :level alert)
+                        (:title "5 atrasados" :detail "d" :level late :count 5)))))
+    (should (equal (me-day-draw-tests--rects data 'width 10)
+                   (list (alist-get 'wait me/panel-colors) (alist-get 'late me/panel-colors))))))
+
+(ert-deftest me-day-draw-outline-has-the-text-colour ()
+  (let ((outline (car (me-day-draw-tests--outlines
+                       (me-day-draw-tests--with :selected (cons nil "Checkout novo")) 3840 2064))))
+    (should (equal (dom-attr outline 'stroke) (plist-get (me/day-colors) :fg)))))
 
 (ert-deftest me-day-draw-fit ()
   (should (equal (me/day--fit "curto" 40 1000) "curto"))
@@ -32,7 +84,11 @@
 
 ;;; Layout and timeline
 
-(defconst me-day-draw-tests--sizes '((3840 . 2064) (2560 . 1380) (2560 . 1010) (1280 . 1380)))
+(defconst me-day-draw-tests--sizes '((3840 . 2064) (2560 . 1380) (2560 . 1010) (1900 . 2064) (1280 . 1380)))
+
+(defun me-day-draw-tests--tiles-top (layout)
+  "Return the top of the tiles of LAYOUT, in canvas units."
+  (nth 1 (car (plist-get layout :tiles))))
 
 (defun me-day-draw-tests--with (&rest changes)
   "Return the sample day with the CHANGES, keys and values, applied."
@@ -109,7 +165,7 @@ Before Emacs 31 `svg-print' puts a space before each text, dropped here."
   ;. the last two are almost wide, where the room is the tightest
   (dolist (size (append me-day-draw-tests--sizes '((1240 . 1000) (1249 . 1000))))
     (let ((layout (me/day--layout me/day-sample (car size) (cdr size))))
-      (should (< (+ (plist-get layout :marks-y) 30) (plist-get layout :tiles-top))))))
+      (should (< (+ (plist-get layout :marks-y) 30) (me-day-draw-tests--tiles-top layout))))))
 
 (ert-deftest me-day-draw-narrow-event-line-clears-the-bar ()
   (should (string-match-p "y=\"490\"[^>]*>48 min\\|y=\"490\"[^>]*>.* até "
@@ -161,7 +217,7 @@ Before Emacs 31 `svg-print' puts a space before each text, dropped here."
       (let* ((areas (me-day-draw-tests--areas (me-day-draw-tests--with :minute minute)
                                               (car size) (cdr size)))
              (tiles-top (let ((layout (me/day--layout me/day-sample (car size) (cdr size))))
-                          (* (plist-get layout :tiles-top) (/ (car size) (plist-get layout :vw)))))
+                          (* (me-day-draw-tests--tiles-top layout) (/ (car size) (plist-get layout :vw)))))
              (rows (seq-filter (lambda (a) (>= (nth 1 a) tiles-top)) areas)))
         (should areas)
         (should (<= (length areas) 40))
@@ -250,6 +306,120 @@ Before Emacs 31 `svg-print' puts a space before each text, dropped here."
   (let ((xml (me-day-draw-tests--xml (me-day-draw-tests--with :minute 870))))
     (should-not (string-match-p ">14:00<" xml))
     (should (string-match-p ">13:00<" xml))))
+
+;;; The layout of the tiles
+
+(defun me-day-draw-tests--cases ()
+  "Return (DATA WIDTH HEIGHT) for each size, with and without agent runs."
+  (mapcan (lambda (size)
+            (mapcar (lambda (data) (list data (car size) (cdr size)))
+                    (list me/day-sample (me-day-draw-tests--with :runs nil))))
+          me-day-draw-tests--sizes))
+
+(ert-deftest me-day-draw-tiles-fill-the-rest ()
+  (pcase-dolist (`(,data ,width ,height) (me-day-draw-tests--cases))
+    (let* ((layout (me/day--layout data width height))
+           (tiles (plist-get layout :tiles))
+           (under (+ (plist-get layout :marks-y) 15))
+           (margin me/day--margin)
+           (bottom (- (plist-get layout :vh) margin)))
+      (should (= 4 (length tiles)))
+      (cl-loop for (tile . rest) on tiles
+               do (pcase-let ((`(,x ,y ,w ,h) tile))
+                    (should (and (>= x margin) (> w 0) (> h 0)))
+                    (should (<= (+ x w) (+ (- (plist-get layout :vw) margin) 0.5)))
+                    (should (<= (+ y h) (+ bottom 0.5)))
+                    (should (>= y under)))
+               (should-not (seq-find (lambda (other) (me-day-draw-tests--overlap-p tile other)) rest)))
+      ;; no strip under the closed tasks, and the columns end at the margin
+      (should (<= (- (me-day-draw-tests--tiles-top layout) under) margin))
+      (should (< (abs (- bottom (apply #'max (mapcar (lambda (tile) (+ (nth 1 tile) (nth 3 tile))) tiles))))
+                 0.5)))))
+
+(ert-deftest me-day-draw-rows-lie-inside-their-tile ()
+  (pcase-dolist (`(,data ,width ,height) (me-day-draw-tests--cases))
+    (let* ((layout (me/day--layout data width height))
+           (scale (/ width (float (plist-get layout :vw))))
+           (top (* scale (me-day-draw-tests--tiles-top layout)))
+           (rows (seq-filter (lambda (a) (>= (nth 1 a) (1- top)))
+                             (me-day-draw-tests--areas data width height))))
+      (should rows)
+      (dolist (row rows)
+        (pcase-let ((`(,x ,y ,w ,h . ,_) row))
+          (should (seq-find (pcase-lambda (`(,tx ,ty ,tw ,th))
+                              (and (>= x (1- (* scale tx))) (>= y (1- (* scale ty)))
+                                   (<= (+ x w) (1+ (* scale (+ tx tw))))
+                                   (<= (+ y h) (1+ (* scale (+ ty th))))))
+                            (plist-get layout :tiles))))))))
+
+(ert-deftest me-day-draw-queue-holds-five-with-agents ()
+  "The lanes get lower before the queue loses a row, at every size."
+  (dolist (size me-day-draw-tests--sizes)
+    (let ((titles (mapcar (lambda (a) (nth 5 a))
+                          (me-day-draw-tests--areas me/day-sample (car size) (cdr size))))
+          (xml (me-day-draw-tests--xml me/day-sample (car size) (cdr size))))
+      (dolist (task (plist-get me/day-sample :queue))
+        (should (member (plist-get task :title) titles))
+        (should (string-match-p (concat ">" (plist-get task :reason) "<") xml))))))
+
+(ert-deftest me-day-draw-queue-title-is-whole ()
+  (let* ((title "Alterar o painel para ler outros produtos físicos da empresa")
+         (data (me-day-draw-tests--with
+                :queue (list (list :title title :project "p" :reason "marco venceu há 48 dias")))))
+    (should (= 60 (length title)))
+    (dolist (size '((3840 . 2064) (1900 . 2064)))
+      (should (string-match-p (concat ">" title "<")
+                              (me-day-draw-tests--xml data (car size) (cdr size)))))))
+
+(defun me-day-draw-tests--plain (node)
+  "Return the text of the SVG NODE, the numeric entities decoded."
+  (replace-regexp-in-string "&#\\([0-9]+\\);"
+                            (lambda (entity)
+                              (string (string-to-number (substring entity 2 -1))))
+                            (string-trim (dom-text node)) t t))
+
+(defun me-day-draw-tests--text-y (data width height text)
+  "Return the baseline of TEXT in the drawing of DATA at WIDTH and HEIGHT."
+  (when-let* ((node (seq-find (lambda (node) (equal (me-day-draw-tests--plain node) text))
+                              (dom-by-tag (car (me/day-draw data width height (me/day-colors))) 'text))))
+    (dom-attr node 'y)))
+
+(ert-deftest me-day-draw-long-title-takes-two-lines ()
+  (let* ((title "Responder chamado seguro saúde com nova requisição")
+         (data (me-day-draw-tests--with
+                :minute 860 :events nil
+                :queue (list (list :title title :project "casa" :reason "agendada para ontem"))))
+         (size '(3840 . 2064))
+         (first (me-day-draw-tests--text-y data (car size) (cdr size)
+                                           "Responder chamado seguro saúde com nova"))
+         (second (me-day-draw-tests--text-y data (car size) (cdr size) "requisição"))
+         (reason (me-day-draw-tests--text-y data (car size) (cdr size) "casa · agendada para ontem")))
+    (should (= 50 (length title)))
+    (should (and first second reason))
+    (should (< first second))
+    (should (>= (- reason second) 60))
+    (should (< reason (- me/day--base 104)))))
+
+(ert-deftest me-day-draw-delivery-detail-is-on-the-bar-line ()
+  (let ((title (me-day-draw-tests--text-y me/day-sample 3840 2064 "6 dias · em risco"))
+        (name (seq-filter (lambda (node) (equal (me-day-draw-tests--plain node) "Checkout novo"))
+                          (dom-by-tag (car (me/day-draw me/day-sample 3840 2064 (me/day-colors))) 'text))))
+    (should (> title (dom-attr (car name) 'y)))))
+
+(ert-deftest me-day-draw-two-deliveries-on-a-4k-screen-with-agents ()
+  (let ((titles (mapcar (lambda (a) (nth 5 a))
+                        (me-day-draw-tests--areas me/day-sample 3840 2064))))
+    (should (member "Checkout novo" titles))
+    (should (member "Relatórios 2.0" titles))))
+
+(ert-deftest me-day-draw-sprint-keeps-the-heatmap ()
+  (pcase-dolist (`(,data ,width ,height) (me-day-draw-tests--cases))
+    (should (string-match-p "tarefas fechadas" (me-day-draw-tests--xml data width height)))
+    ;; the 81 days up to today; the other rounded marks are the 10 wide bars of the needs
+    (should (= 81 (seq-count (lambda (rect) (and (equal (dom-attr rect 'rx) 5)
+                                                 (not (equal (dom-attr rect 'width) 10))))
+                             (dom-by-tag (car (me/day-draw data width height (me/day-colors)))
+                                         'rect))))))
 
 (provide 'me-day-draw-tests)
 ;;; me-day-draw-tests.el ends here

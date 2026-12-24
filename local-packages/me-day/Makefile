@@ -21,7 +21,7 @@ shot:
 	@mkdir -p $(SHOTDIR)
 	@set -e; for s in $(SHOTS); do \
 	  IFS=:; set -- $$s; unset IFS; \
-	  $(EMACS) -Q --batch -L . -l me-day-draw -l me-day-sample --eval "(with-temp-file \"$(SHOTDIR)/$$1.svg\" (svg-print (car (me/day-draw me/day-sample $$2 $$3 (me/day-colors)))))"; \
+	  $(EMACS) -Q --batch -L . -L ../me-panel -l me-day-draw -l me-day-sample --eval "(with-temp-file \"$(SHOTDIR)/$$1.svg\" (svg-print (car (me/day-draw me/day-sample $$2 $$3 (me/day-colors)))))"; \
 	  rsvg-convert -w $$4 -h $$5 -o $(SHOTDIR)/$$1.png $(SHOTDIR)/$$1.svg; \
 	done
 

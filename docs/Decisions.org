@@ -39,6 +39,8 @@ Nothing is written when the item was decided meanwhile (by a session, or in anot
 
 * Round
 
+The line above the item names its kind, with the icon of its type where icons are drawn (see [[file:Dashboard-and-Board.org][Dashboard and Board]]).
+
 A round lasts while the =*Zerar*= buffer lives: the header says how many items wait, how many were decided in it and how many are put off. Leaving the panel and coming back goes on with it. Opening a kind from the day panel starts a new round with only that kind. The panel is read again after each action, on =g= and when the window or the theme changes, never while you read.
 
 * Putting off

@@ -89,12 +89,16 @@ a turn running, else `idle'.  MODEL is \"MODEL · EFFORT\" and CONTEXT
                      :context (plist-get last :context))))
            (me/spec-agents--claude-buffers))))
 
+(defconst me/spec-agents--state-words
+  '((waiting . "espera") (finished . "terminou") (busy . "ocupado") (idle . "livre"))
+  "The word the panels show for each state of a session.")
+
 (defun me/spec-agents--choose (prompt &optional file)
   "Read an agent session with PROMPT and return its plist.
 When FILE is given, the sessions whose directory holds it come first.
 Signal a `user-error' when no session is open."
   (let* ((agents (or (me/spec-agents)
-                     (user-error "No Claude session is open (C-c k)")))
+                     (user-error "Nenhuma sessão do Claude aberta (C-c k)")))
          (agents (if file
                      (seq-sort-by (lambda (agent)
                                     (if (string-prefix-p (file-name-as-directory
@@ -105,7 +109,7 @@ Signal a `user-error' when no session is open."
                    agents))
          (alist (mapcar (lambda (agent)
                           (cons (format "%s  %s  %s" (plist-get agent :name)
-                                        (plist-get agent :state)
+                                        (alist-get (plist-get agent :state) me/spec-agents--state-words "livre")
                                         (abbreviate-file-name (plist-get agent :dir)))
                                 agent))
                         agents))
@@ -116,7 +120,7 @@ Signal a `user-error' when no session is open."
                         '(metadata (display-sort-function . identity))
                       (complete-with-action action alist string predicate)))
                   nil t)))
-    (or (cdr (assoc choice alist)) (user-error "No session chosen"))))
+    (or (cdr (assoc choice alist)) (user-error "Nenhuma sessão escolhida"))))
 
 (defun me/spec-agents-send (agent text)
   "Type TEXT into the input of AGENT, a plist from `me/spec-agents', and show it.
@@ -157,12 +161,12 @@ COMMENT\" into the session the user picks, those working in the file's
 directory first, and show it; nothing is submitted."
   (interactive
    (progn (unless (me/spec-agents--place)
-            (user-error "Not in a file or a diff hunk"))
-          (list (read-string "Comment for the agent: "))))
+            (user-error "Fora de um arquivo ou de um hunk de diff"))
+          (list (read-string "Comentário para o agente: "))))
   (let ((place (or (me/spec-agents--place)
-                   (user-error "Not in a file or a diff hunk"))))
+                   (user-error "Fora de um arquivo ou de um hunk de diff"))))
     (me/spec-agents-send
-     (me/spec-agents--choose "Comment to session: " (car place))
+     (me/spec-agents--choose "Comentar na sessão: " (car place))
      (format "Em %s:%s: %s" (car place) (cdr place)
              (replace-regexp-in-string "\n" " " comment)))))
 
@@ -336,14 +340,14 @@ The sessions are read from Claude Code's own store, newest first, shown
 with their date and title or first prompt."
   (interactive (list (project-prompt-project-dir)))
   (let* ((sessions (or (me/spec-agents--sessions dir)
-                       (user-error "No past Claude session in %s" (abbreviate-file-name dir))))
+                       (user-error "Nenhuma sessão antiga do Claude em %s" (abbreviate-file-name dir))))
          (alist (mapcar (lambda (session)
                           (cons (format "%s  %s" (format-time-string "%m-%d %H:%M" (nth 2 session))
                                         (truncate-string-to-width (nth 1 session) 100 nil nil "…"))
                                 (car session)))
                         sessions))
          (choice (completing-read
-                  "Resume session: "
+                  "Retomar sessão: "
                   (lambda (string predicate action)
                     (if (eq action 'metadata)
                         '(metadata (display-sort-function . identity))
@@ -395,23 +399,23 @@ Interactively, the session of the current buffer, else one you pick."
   (interactive
    (list (or (seq-find (lambda (agent) (eq (plist-get agent :buffer) (current-buffer)))
                        (me/spec-agents))
-             (me/spec-agents--choose "Last answer of session: "))))
+             (me/spec-agents--choose "Última resposta da sessão: "))))
   (let* ((file (or (me/spec-agents--session-file (plist-get agent :buffer))
-                   (user-error "No session file for %s" (plist-get agent :name))))
+                   (user-error "%s não tem arquivo de sessão" (plist-get agent :name))))
          (text (or (and (file-readable-p file) (me/spec-agents--reply file))
-                   (user-error "No answer yet in %s" (plist-get agent :name)))))
-    (me/spec--show (me/spec--render (format "Last answer: %s" (plist-get agent :name)) text file 1))))
+                   (user-error "%s ainda não respondeu" (plist-get agent :name)))))
+    (me/spec--show (me/spec--render (format "Última resposta: %s" (plist-get agent :name)) text file 1))))
 
 ;;; Headless runs
 
 (defconst me/spec-runs--steps
-  '((plan "planning" "run the round")
-    (verify "verifying" "plan the next round, or stop")
-    (apply "coding" "evidence check")
-    (evidence "evidence check" "code review, or fold when it fails")
-    (review "code review" "triage")
-    (triage "triage" "commit, or code the fixes")
-    (fold "fold" "code again"))
+  '((plan "planejando" "rodar a rodada")
+    (verify "verificando" "planejar a próxima rodada, ou parar")
+    (apply "codando" "checar a evidência")
+    (evidence "evidência" "revisão de código, ou fold se falhar")
+    (review "revisão" "triagem")
+    (triage "triagem" "commit, ou codar as correções")
+    (fold "fold" "codar de novo"))
   "The steps of a headless run: (KIND LABEL NEXT).
 LABEL says what the step does, NEXT what the supervisor or the autopilot
 runs after it.  `plan' and `verify' are supervisor sessions; the others
@@ -706,7 +710,7 @@ question; nothing is submitted."
   (interactive (list (or (me/spec--id-at-point) (read-string "OpenSpec ID: "))))
   (let ((item (me/spec--read-item id)))
     (me/spec-agents-send
-     (me/spec-agents--choose "Send to session: " (plist-get item :source))
+     (me/spec-agents--choose "Enviar para a sessão: " (plist-get item :source))
      (format "Sobre a %s de %s (%s:%d): " (plist-get item :id) (plist-get item :owner)
              (abbreviate-file-name (plist-get item :source)) (plist-get item :line)))))
 

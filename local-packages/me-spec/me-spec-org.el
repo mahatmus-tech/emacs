@@ -79,20 +79,20 @@ name is the date prefix followed by CHANGE."
   "Show item ID of CHANGE, or, without ID, a file of CHANGE chosen by the user.
 Signal a `user-error' when the change or the item does not exist."
   (let ((dir (or (me/spec-org--change-dir change)
-                 (user-error "No OpenSpec change %s" change))))
+                 (user-error "Não há change %s no OpenSpec" change))))
     (if id
         (let* ((owner (file-relative-name
                        dir (expand-file-name "changes" (me/spec--store))))
                (item (seq-find (lambda (item) (equal (plist-get item :id) id))
                                (me/spec--items (list :changes (list owner))))))
           (unless item
-            (user-error "No item %s in %s" id change))
+            (user-error "Não há item %s em %s" id change))
           (me/spec--show-item (plist-put (copy-sequence item) :owner change)))
       (let ((files (me/spec--artifact-files dir 'change)))
         (unless files
-          (user-error "No artifacts in %s" change))
+          (user-error "%s não tem artefatos" change))
         (let ((rel (me/spec--read-ordered
-                    (format "%s file: " change)
+                    (format "Arquivo de %s: " change)
                     (mapcar (lambda (file) (cons file file)) files))))
           (me/spec--show-file (format "%s/%s" change rel)
                               (expand-file-name rel dir)))))))
@@ -110,7 +110,7 @@ The changes of the current worktree and branch come first."
          (owners (seq-filter (lambda (entry) (eq (plist-get entry :kind) 'change))
                              (me/spec--artifact-owners scope))))
     (unless owners
-      (user-error "No active OpenSpec change"))
+      (user-error "Nenhuma change ativa no OpenSpec"))
     (me/spec--read-ordered prompt
                            (mapcar (lambda (entry)
                                      (cons (plist-get entry :name)
@@ -119,7 +119,7 @@ The changes of the current worktree and branch come first."
 
 (defun me/spec-org--complete (&optional _arg)
   "Return an `openspec:' link to a change read from the user."
-  (concat "openspec:" (me/spec-org--read-change "OpenSpec change: ")))
+  (concat "openspec:" (me/spec-org--read-change "Change do OpenSpec: ")))
 
 (org-link-set-parameters "openspec"
                          :follow #'me/spec-org--follow
@@ -139,10 +139,10 @@ The changes of the current worktree and branch come first."
   "Add an OpenSpec change to the OPENSPEC property of the task at point.
 Works on an Org heading and on an agenda line."
   (interactive)
-  (let ((change (me/spec-org--read-change "Link the task to change: ")))
+  (let ((change (me/spec-org--read-change "Ligar a task à change: ")))
     (me/spec-org--at-entry
       (org-entry-add-to-multivalued-property nil me/spec-org-property change))
-    (message "Linked to %s" change)))
+    (message "Ligada à %s" change)))
 
 ;;;###autoload
 (defun me/spec-org-open-change ()
@@ -153,7 +153,7 @@ heading and on an agenda line."
   (let ((changes (me/spec-org--at-entry
                    (org-entry-get-multivalued-property nil me/spec-org-property))))
     (unless changes
-      (user-error "This task has no %s property" me/spec-org-property))
+      (user-error "Esta task não tem a propriedade %s" me/spec-org-property))
     (me/spec-org--open
      (if (cdr changes)
          (me/spec--read-ordered "Change: "
@@ -292,10 +292,10 @@ property; the change names are in its help-echo.  Meant for
 The heading is \"KEYWORD CHANGE\" with the CREATED and OPENSPEC
 properties, appended to the file, which is then saved.  When a heading
 already names CHANGE, go there instead and add nothing."
-  (interactive (list (me/spec-org--read-change "Create a task for change: ")))
+  (interactive (list (me/spec-org--read-change "Criar task para a change: ")))
   (if-let* ((existing (cadr (assoc change (me/spec-org-linked)))))
       (progn (me/spec-org-goto (cdr existing))
-             (message "%s already has a task" change))
+             (message "%s já tem uma task" change))
     (let ((file (or me/spec-org-task-file org-default-notes-file)))
       (with-current-buffer (find-file-noselect file)
         (org-with-wide-buffer
@@ -306,7 +306,7 @@ already names CHANGE, go there instead and add nothing."
                          (format-time-string (org-time-stamp-format t t))
                          me/spec-org-property change)))
         (save-buffer))
-      (message "Task for %s added to %s" change (abbreviate-file-name file)))))
+      (message "Task de %s criada em %s" change (abbreviate-file-name file)))))
 
 ;;;###autoload
 (defun me/spec-org-propose ()
@@ -322,7 +322,7 @@ an agenda line."
                         (abbreviate-file-name (or (buffer-file-name (buffer-base-buffer))
                                                   (buffer-name)))
                         (line-number-at-pos))))
-         (agent (me/spec-agents--choose "Propose in session: ")))
+         (agent (me/spec-agents--choose "Propor na sessão: ")))
     (me/spec-agents-send
      agent
      (format "/openspec-propose %s (task Org: %s:%d; leia o heading e o arquivo da task antes)"

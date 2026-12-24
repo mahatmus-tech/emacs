@@ -230,7 +230,7 @@ the export only: the task file is not changed."
   (let ((source (me/org-file task-file))
         (page (me/board--task-page task-file)))
     (unless (file-exists-p source)
-      (user-error "TASK_FILE points to a missing file: %s" source))
+      (user-error "TASK_FILE aponta para um arquivo que não existe: %s" source))
     (make-directory (file-name-directory page) t)
     (with-temp-buffer
       (insert-file-contents source)
@@ -253,9 +253,9 @@ task file."
   (interactive)
   (let* ((marker (cond ((derived-mode-p 'org-agenda-mode)
                         (or (org-get-at-bol 'org-hd-marker)
-                            (user-error "No task on this line")))
+                            (user-error "Nenhuma task nesta linha")))
                        ((derived-mode-p 'org-mode) (point-marker))
-                       (t (user-error "Not in an Org or agenda buffer"))))
+                       (t (user-error "Não é um buffer Org nem de agenda"))))
          (task (org-with-point-at marker
                  (if-let* ((source (org-entry-get (point-min) "TASK_SOURCE"))
                            (found (org-id-find source t)))
@@ -265,7 +265,7 @@ task file."
          (page (org-with-point-at task
                  (me/board--export-task
                   (or (org-entry-get nil "TASK_FILE")
-                      (user-error "This heading has no task file"))
+                      (user-error "Este heading não tem arquivo de task"))
                   (org-entry-get nil "TASK_PROFILE" t)))))
     (browse-url (concat "file://" page))
     page))
@@ -273,14 +273,15 @@ task file."
 ;;; HTML board
 
 (defvar me/board-state-colors ;> lane colours of the HTML board, from the dashboard palette; a keyword not listed is grey
-  `(("TODO" . ,(cdr (assq 'ok me/dashboard-risk-colors)))
-    ("NEXT" . ,(cdr (assq 'risk me/dashboard-risk-colors)))
-    ("WAIT" . ,(cdr (assq 'late me/dashboard-risk-colors)))
-    ("DONE" . ,(cdr (assq 'done me/dashboard-risk-colors))))
+  `(("TODO" . "#8b93a7") ;. neutral: nothing about it asks for you
+    ("NEXT" . ,(alist-get 'plan me/panel-colors))
+    ("WAIT" . ,(alist-get 'wait me/panel-colors))
+    ("DONE" . ,(alist-get 'done me/panel-colors)))
   "Alist from TODO keyword to the colour of its lane in the HTML board.")
 
 (defconst me/board-html-style ;> scoped under .me-board so it coexists with the export theme; text colours inherit from the theme
-  ".me-board{--line:#8883;--soft:#8881;--late:#ef7a7a;width:calc(100vw - 3rem);position:relative;left:50%;transform:translateX(-50%);box-sizing:border-box}
+  (format
+   ".me-board{--line:#8883;--soft:#8881;--late:%s;width:calc(100vw - 3rem);position:relative;left:50%%;transform:translateX(-50%%);box-sizing:border-box}
 .me-board [hidden]{display:none!important}
 .me-board .mb-filter{display:flex;flex-wrap:wrap;gap:.5rem .9rem;align-items:center;margin:0 0 1rem;padding:.6rem .8rem;border:1px solid var(--line);border-radius:10px;background:var(--soft);font-size:.85em}
 .me-board .mb-filter label{white-space:nowrap;display:inline-flex;align-items:center;gap:.35rem}
@@ -289,7 +290,7 @@ task file."
 .me-board .mb-filter button{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:6px;padding:.1rem .55rem;cursor:pointer;margin-left:-.5rem}
 .me-board .mb-filter input[type=search]{min-width:16rem;flex:1}
 .me-board .mb-chip{border:1px solid var(--c);border-radius:999px;padding:.1rem .6rem;cursor:pointer;opacity:.45;font-weight:600;letter-spacing:.03em}
-.me-board .mb-chip:has(input:checked){opacity:1;background:color-mix(in srgb,var(--c) 18%,transparent)}
+.me-board .mb-chip:has(input:checked){opacity:1;background:color-mix(in srgb,var(--c) 18%%,transparent)}
 .me-board .mb-chip input{display:none}
 .me-board .mb-lanes{display:flex;gap:.75rem;align-items:flex-start}
 .me-board .mb-lane{flex:1 1 0;min-width:0;border:1px solid var(--line);border-top:3px solid var(--c);background:var(--soft);border-radius:10px;padding:.5rem}
@@ -308,7 +309,8 @@ task file."
 .me-board .mb-meta:empty{display:none}
 .me-board .mb-tag,.me-board .mb-mr,.me-board .mb-when{border:1px solid var(--line);border-radius:999px;padding:0 .45rem;white-space:nowrap}
 .me-board .mb-late{color:var(--late);border-color:var(--late);font-weight:600}
-@media(max-width:900px){.me-board .mb-lanes{flex-direction:column}.me-board .mb-lane,.me-board .mb-lane.mb-empty{flex:1 1 auto;width:100%}}"
+@media(max-width:900px){.me-board .mb-lanes{flex-direction:column}.me-board .mb-lane,.me-board .mb-lane.mb-empty{flex:1 1 auto;width:100%%}}"
+   (alist-get 'late me/panel-colors))
   "CSS of the board, scoped under the me-board class.")
 
 (defconst me/board-html-script ;> filters the cards in the page; no network, no library
@@ -436,7 +438,7 @@ board in the browser and return its path."
           (me/board--export-task task-file (plist-get card :profile)))))
     (with-temp-buffer
       (insert "#+TITLE: Quadro de tasks"
-              (if me/panel-scope (format " (scope: %s)" me/panel-scope) "") ;. the page says it is not the whole of the work
+              (if me/panel-scope (format " (escopo: %s)" me/panel-scope) "") ;. the page says it is not the whole of the work
               "\n#+HTML_THEME: " me/board-html-theme
               "\n#+OPTIONS: toc:nil num:nil\n\nGerado em "
               (format-time-string "%Y-%m-%d %H:%M") ".\n\n#+begin_export html\n"
@@ -457,15 +459,6 @@ board in the browser and return its path."
 Set `font-lock-face' too: font-lock refontifies a section buffer from it."
   (propertize text 'face face 'font-lock-face face))
 
-(defun me/board--state-face (state)
-  "Return the face of the keyword STATE: the one Org uses for it."
-  (let ((org-done-keywords
-         (seq-mapcat (lambda (sequence)
-                       (mapcar (lambda (keyword) (replace-regexp-in-string "(.*\\'" "" keyword))
-                               (cdr (member "|" sequence))))
-                     org-todo-keywords)))
-    (org-get-todo-face state)))
-
 (defvar me/board-state-icons ;> Nerd Font character of a lane, by its TODO keyword; a keyword not listed has none
   '(("INBOX" . ?\U000f0687) ;. nf-md-inbox
     ("TODO" . ?\U000f0130) ;. nf-md-checkbox_blank_circle_outline
@@ -484,18 +477,27 @@ Each has its value as tooltip.  Empty where icons cannot be drawn."
                          ((not (string-empty-p icon))))
                    (propertize icon 'help-echo value)
                  ""))
-             '((:mr . ?\U000f062d) ;. nf-md-source_merge
+             `((:mr . ,(alist-get 'merge-request me/panel-type-icons))
                (:url . ?\U000f0339) ;. nf-md-link_variant
                (:task-file . ?\U000f09ee)) ;. nf-md-file_document_outline
              ""))
 
-(defun me/board--line (card width)
-  "Return the buffer line of CARD for a window WIDTH columns wide.
+(defun me/board--column (cards width) ;> where the day starts: after the longest title, less when day, tags and icons need the room
+  "Return the column of the day for CARDS in a window WIDTH columns wide.
+It holds the longest title, and leaves room for the day, the longest tags
+and the icons."
+  (let ((longest 0) (tags 0))
+    (dolist (card cards)
+      (setq longest (max longest (string-width (me/board--title card)))
+            tags (max tags (string-width (string-join (me/board--local-tags card) " ")))))
+    (max 30 (min (+ longest 15) (- width 20 tags 8))))) ;. 15: indent, ID and gap; 20: the day; 8: the icons
+
+(defun me/board--line (card column)
+  "Return the buffer line of CARD, its day at COLUMN.
 Columns: the team's ID, the title, the day, the tags, then an icon for
 its merge request, its ticket and its task file (`me/board--marks').
 The property `me-board-card' of the line holds the card."
-  (let* ((day (me/board--when card))
-         (column (max 40 (- width 38))))
+  (let ((day (me/board--when card)))
     (propertize
      (concat "    "
              (me/board--face (format "%-9s" (or (plist-get card :ref) "·")) 'font-lock-constant-face)
@@ -532,9 +534,12 @@ One section per keyword; inside it, one section per project."
   (let* ((shown (seq-filter (lambda (card) (me/board--match-p card filters)) cards))
          (cancelled (seq-count (lambda (card) (equal (plist-get card :state) "CANCELED")) shown))
          (inbox (me/daily-inbox-count me/panel-scope)) ;. inbox.org has no cards, so the header says how many wait there
-         (sprint (me/board--sprint-range (or (plist-get filters :sprint) 0))))
+         (sprint (me/board--sprint-range (or (plist-get filters :sprint) 0)))
+         (column (me/board--column shown width))
+         (lanes (seq-filter (lambda (lane) (member (plist-get filters :state) (list nil (car lane))))
+                            (me/board--lanes shown))))
     (me/panel-header ;. stays in place while the board scrolls
-     (propertize "Board" 'face 'bold) "  " (format-time-string "%Y-%m-%d")
+     (propertize "Board" 'face 'bold) "   " (format-time-string "%Y-%m-%d")
      (and sprint (plist-get filters :sprint)
           (format "   sprint %s → %s" (car sprint) (cdr sprint)))
      (format "   %d tasks · abertas %d · fechadas %d" (length shown)
@@ -543,26 +548,27 @@ One section per keyword; inside it, one section per project."
      (and (> cancelled 0) (format " · canceladas %d" cancelled))
      (and (> inbox 0) (format " · %d no Inbox" inbox))
      "   "
-     (me/board--filters-text filters)
-     "   " (propertize "? teclas" 'face 'bold))
+     (me/board--filters-text filters))
     (magit-insert-section (board nil nil)
-      (dolist (lane (me/board--lanes shown))
-        (when (or (null (plist-get filters :state)) (equal (car lane) (plist-get filters :state)))
+      (dolist (lane (seq-filter #'cdr lanes))
           (unless (bobp) (insert "\n"))
           (magit-insert-section (lane (car lane) nil)
             (magit-insert-heading
               (concat (me/board--face (concat (me/panel-icon (cdr (assoc (car lane) me/board-state-icons)))
                                               (car lane))
-                                      (if (cdr lane) (me/board--state-face (car lane)) 'shadow))
+                                      'me/panel-section)
                       (me/board--face (format "  %d" (length (cdr lane))) 'shadow)))
             (dolist (group (seq-group-by (lambda (card) (plist-get card :project)) (cdr lane)))
               (magit-insert-section (project (concat (car lane) "|" (car group)) nil)
                 (magit-insert-heading
-                  (concat "  " (me/board--face (car group) 'me/dashboard-project)
+                  (concat "  " (me/board--face (car group) 'me/panel-name)
                           (me/board--face (format "  %d" (length (cdr group))) 'shadow)))
                 (dolist (card (cdr group))
                   (magit-insert-section (card (list (plist-get card :file) (plist-get card :pos)) nil)
-                    (insert (me/board--line card width))))))))))))
+                    (insert (me/board--line card column))))))))
+      (when-let* ((empty (mapcar #'car (seq-remove #'cdr lanes)))) ;. no section: `n' and `p' skip it
+        (unless (bobp) (insert "\n"))
+        (insert (me/board--face (concat "vazios: " (string-join empty " · ")) 'shadow) "\n")))))
 
 (defun me/board-refresh ()
   "Read the agenda files again and redraw the board.
@@ -682,7 +688,7 @@ answer leaves that side open."
 (defun me/board--card-at-point ()
   "Return the card of the current line, or signal an error."
   (or (get-text-property (line-beginning-position) 'me-board-card)
-      (user-error "No task on this line")))
+      (user-error "Nenhuma task nesta linha")))
 
 (defun me/board--tasks ()
   "Return the task of the card on this line, for the shared task keys.
@@ -706,7 +712,7 @@ The place is the agenda heading, never the task file."
   (let ((card (me/board--card-at-point)))
     (browse-url (concat "file://"
                         (me/board--export-task
-                         (or (plist-get card :task-file) (user-error "This task has no task file"))
+                         (or (plist-get card :task-file) (user-error "Esta task não tem arquivo"))
                          (plist-get card :profile))))))
 
 (defvar me/board-mode-map

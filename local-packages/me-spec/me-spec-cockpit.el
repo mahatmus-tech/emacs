@@ -414,11 +414,13 @@ merge request; nil when nothing is known."
            (unpushed (plist-get data :unpushed))
            (parts
             (if (not mr)
-                (list (me/spec-cockpit--face "no MR" 'warning))
+                (list (me/spec-cockpit--face "sem MR" 'warning))
               (list (me/spec-cockpit--face
                      (format "MR !%s %s" (plist-get mr :iid)
-                             (cond ((and (equal state "opened") (plist-get mr :draft)) "draft")
-                                   ((equal state "opened") "open")
+                             (cond ((and (equal state "opened") (plist-get mr :draft)) "rascunho")
+                                   ((equal state "opened") "aberto")
+                                   ((equal state "merged") "mergeado")
+                                   ((equal state "closed") "fechado")
                                    (t state)))
                      (pcase state ("merged" 'success) ("opened" 'font-lock-keyword-face) (_ 'shadow)))
                     (and pipeline (equal state "opened")
@@ -426,13 +428,13 @@ merge request; nil when nothing is known."
                                                 (pcase pipeline ("success" 'success) ("failed" 'error) (_ 'shadow))))
                     (and merge (equal state "opened")
                          (if (equal merge "mergeable")
-                             (me/spec-cockpit--face "ready to merge" 'success)
+                             (me/spec-cockpit--face "pronto para merge" 'success)
                            (me/spec-cockpit--face (string-replace "_" " " merge) 'warning)))
                     (and (plist-get mr :notes) (> (plist-get mr :notes) 0)
-                         (me/spec-cockpit--face (format "%d notes" (plist-get mr :notes)) 'shadow))))))
+                         (me/spec-cockpit--face (format "%d notas" (plist-get mr :notes)) 'shadow))))))
       (when (and unpushed (> unpushed 0))
         (setq parts (append parts (list (me/spec-cockpit--face
-                                         (format "%d commit%s not pushed" unpushed (if (= unpushed 1) "" "s"))
+                                         (format "%d commit%s sem push" unpushed (if (= unpushed 1) "" "s"))
                                          'warning)))))
       (string-join (delq nil parts) (me/spec-cockpit--face " · " 'shadow)))))
 
@@ -442,7 +444,7 @@ merge request; nil when nothing is known."
   (when-let* ((target)
               (text (me/spec-cockpit--mr-text (me/spec-cockpit--mr target))))
     (magit-insert-section (mr target)
-      (insert "      " (me/panel-icon ?\U000f062d 'shadow) ;. nf-md-source_merge
+      (insert "      " (me/panel-icon (alist-get 'merge-request me/panel-type-icons) 'shadow)
               (me/spec-cockpit--fit text 8) "\n"))))
 
 ;;; Buffer
@@ -466,6 +468,20 @@ The merge request keys read the branches of features and changes from it.")
 It is the plist `me/spec--scope' returns; every refresh uses it to put
 the current worktree's feature and changes first.")
 
+(defun me/spec-cockpit--status-text (status)
+  "Return STATUS of `me/spec-cockpit--status' in the words of the panel.
+Only for drawing: the code compares the raw STATUS.  A stop reason with
+no translation is shown as written."
+  (cond ((cdr (assoc status '(("running" . "rodando")
+                              ("no state" . "sem estado")
+                              ("stopped: goal-met" . "meta atingida")
+                              ("stopped: needs-user" . "precisa de você")
+                              ("stopped: built-interactively" . "feita em sessão")))))
+        ((string-match-p "\\`stopped: autopilot:.*:review-cap\\'" status) "limite de revisões")
+        ((string-prefix-p "stopped: " status) (concat "parada: " (substring status 9)))
+        ((string-prefix-p "phase " status) (concat "fase " (substring status 6)))
+        (t status)))
+
 (defun me/spec-cockpit--order (first all)
   "Return the names in ALL with those of FIRST that are in ALL put first.
 The order inside each group is kept."
@@ -475,24 +491,10 @@ The order inside each group is kept."
 ;;; Drawing
 
 ;; The look follows the dashboard and the board of me-dashboard: the title
-;; and the totals in the header line, section headings in the
-;; theme's function-name colour with their count, names in the keyword
-;; colour, IDs in the constant colour, and progress drawn as SVG bars that
-;; start at one column whatever the name's width.
-
-(defface me/spec-cockpit-heading
-  '((t :inherit font-lock-function-name-face :weight bold))
-  "Face of the section headings of the cockpit."
-  :group 'me-spec)
-
-(defface me/spec-cockpit-name
-  '((t :inherit font-lock-keyword-face :weight bold))
-  "Face of feature names and agent names in the cockpit."
-  :group 'me-spec)
-
-(defconst me/spec-cockpit-colors
-  '((done . "#6ac4a0") (ok . "#7cb8e8") (risk . "#f0b35a") (late . "#ef7a7a"))
-  "Bar colours by state: readable on light and dark themes.")
+;; and the totals in the header line, section headings and names in the
+;; faces of me-panel-look with their count, IDs in the constant colour, and
+;; progress drawn as SVG bars, in the colours of me-panel-look, that start
+;; at one column whatever the name's width.
 
 (defconst me/spec-cockpit-bar-column 62
   "Text column where every progress bar starts in a wide window.")
@@ -559,15 +561,15 @@ The whole TEXT stays in the tooltip and the echo area (`me/panel-fit')."
   (me/panel-fit text (- (me/spec-cockpit--width) indent 1)))
 
 (defvar me/spec-cockpit-icons ;> Nerd Font character of each section heading, by the start of its title
-  '(("Runs" . ?\U000f040d) ;. nf-md-play_circle_outline
-    ("Agents" . ?\U000f06a9) ;. nf-md-robot
-    ("Deliveries" . ?\U000f053e) ;. nf-md-truck_delivery
+  '(("Execuções" . ?\U000f040d) ;. nf-md-play_circle_outline
+    ("Agentes" . ?\U000f06a9) ;. nf-md-robot
+    ("Entregas" . ?\U000f053e) ;. nf-md-truck_delivery
     ("Features" . ?\U000f08c9) ;. nf-md-bullseye_arrow
-    ("Idle" . ?\U000f04b2) ;. nf-md-sleep
-    ("Finished" . ?\U000f012d) ;. nf-md-check_all
+    ("Paradas" . ?\U000f04b2) ;. nf-md-sleep
+    ("Concluídas" . ?\U000f012d) ;. nf-md-check_all
     ("Changes" . ?\U000f062c) ;. nf-md-source_branch
-    ("Waiting for you" . ?\U000f0b56) ;. nf-md-account_clock
-    ("Complete" . ?\U000f174d)) ;. nf-md-archive_check
+    ("Esperam você" . ?\U000f0b56) ;. nf-md-account_clock
+    ("Completas" . ?\U000f174d)) ;. nf-md-archive_check
   "Icon of each section heading: an alist of (TITLE-PREFIX . CHARACTER).")
 
 (defun me/spec-cockpit--heading (title count &optional note)
@@ -578,7 +580,7 @@ TITLE gets its icon of `me/spec-cockpit-icons' where one can be drawn."
              (concat (me/panel-icon (cdr (seq-find (lambda (pair) (string-prefix-p (car pair) title))
                                                    me/spec-cockpit-icons)))
                      title)
-             'me/spec-cockpit-heading)
+             'me/panel-section)
             (me/spec-cockpit--face (format "  %d" count) 'shadow)
             (if note (me/spec-cockpit--face (concat "  " note) 'shadow) ""))))
 
@@ -614,12 +616,12 @@ That is the one of an Org task row, or all those of a delivery."
                     (list section))))))
 
 (defun me/spec-cockpit--days (time)
-  "Return \"MM-DD · Nd left\" or \"MM-DD · Nd late\" for TIME, and its face."
+  "Return \"MM-DD · faltam Nd\" or \"MM-DD · Nd atrasado\" for TIME, and its face."
   (let ((days (- (time-to-days time) (time-to-days nil))))
     (cons (format "%s · %s" (format-time-string "%m-%d" time)
-                  (cond ((< days 0) (format "%dd late" (- days)))
-                        ((= days 0) "today")
-                        (t (format "%dd left" days))))
+                  (cond ((< days 0) (format "%dd atrasado" (- days)))
+                        ((= days 0) "hoje")
+                        (t (format "faltam %dd" days))))
           (cond ((< days 0) 'error) ((<= days 3) 'warning) (t 'shadow)))))
 
 ;;; Marks
@@ -796,6 +798,27 @@ or an open merge request."
       (seq-some #'me/spec-cockpit--report-open-p (plist-get feature :reports))
       (me/spec-cockpit--mr-pending-p (me/spec-cockpit--mr (plist-get feature :target)))))
 
+(defconst me/spec-cockpit--status-width 24
+  "Columns of the status in a feature line, the space after it included.")
+
+(defun me/spec-cockpit--status-column ()
+  "Return the column of the status of the feature lines.
+The bar column, or less where the status and the counts after it, 62
+columns, would not fit."
+  (max 30 (min (me/spec-cockpit--bar-column) (- (me/spec-cockpit--width) 62))))
+
+(defun me/spec-cockpit--counts (questions goals round)
+  "Return the counts of a feature line: QUESTIONS, open GOALS and ROUND.
+ROUND is the text of the state file.  A zero count is left out."
+  (let ((round (string-to-number (or round ""))))
+    (string-join
+     (delq nil (list (and (> questions 0)
+                          (format "%d pergunta%s" questions (if (= questions 1) "" "s")))
+                     (and (> goals 0)
+                          (format "%d objetivo%s" goals (if (= goals 1) "" "s")))
+                     (and (> round 0) (format "rodada %d" round))))
+     " · ")))
+
 (defun me/spec-cockpit--insert-feature (feature hide)
   "Insert the section of FEATURE, a plist from `me/spec-cockpit--feature-data'.
 The section starts collapsed when HIDE is non-nil.  In the focus view
@@ -809,33 +832,42 @@ not wait for the user."
          (round (plist-get feature :round))
          (live (plist-get feature :live)))
     (magit-insert-section (feature name hide)
-      (magit-insert-heading
-        (concat "  " (me/spec-cockpit--face name 'me/spec-cockpit-name)
-                (me/panel-align (me/spec-cockpit--bar-column))
-                (cond (live ;. the phase the round is in, and which change of it runs
-                       (me/spec-cockpit--face
-                        (concat "▶ " (plist-get live :phase)
-                                (if (plist-get live :index)
-                                    (format " %d/%d" (plist-get live :index) (plist-get live :count))
-                                  ""))
-                        'success))
-                      ((equal status "running")
-                       (me/spec-cockpit--face "▶ running" 'success))
-                      ((string-prefix-p "stopped" status)
-                       (me/spec-cockpit--face (concat "■ " status) 'warning))
-                      (t (me/spec-cockpit--face status 'shadow)))
-                (me/spec-cockpit--face
-                 (format "  round %s · goals %d · questions %d"
-                         (if (member round '(nil "")) "-" round)
-                         (length (plist-get goal :open))
-                         (length pending))
-                 'shadow)))
+      (let ((column (me/spec-cockpit--status-column))
+            (counts (me/spec-cockpit--counts (length pending) (length (plist-get goal :open)) round)))
+        (magit-insert-heading
+          (concat "  " (me/spec-cockpit--face (me/panel-fit name (- column 4)) 'me/panel-name)
+                  (me/panel-align column)
+                  (me/panel-fit
+                   (cond (live ;. the phase the round is in, and which change of it runs
+                          (me/spec-cockpit--face
+                           (concat "▶ " (plist-get live :phase)
+                                   (if (plist-get live :index)
+                                       (format " %d/%d" (plist-get live :index) (plist-get live :count))
+                                     ""))
+                           'success))
+                         ((equal status "running")
+                          (me/spec-cockpit--face (concat "▶ " (me/spec-cockpit--status-text status)) 'success))
+                         ((string-prefix-p "stopped" status)
+                          (me/spec-cockpit--face
+                           (concat "■ " (me/spec-cockpit--status-text status))
+                           (if (member status '("stopped: goal-met" "stopped: built-interactively"))
+                               'shadow ;. the work is over: nothing in the state asks for the user
+                             'warning)))
+                         (t (me/spec-cockpit--face (me/spec-cockpit--status-text status) 'shadow)))
+                   (- me/spec-cockpit--status-width 2))
+                  (if (string-empty-p counts)
+                      ""
+                    (let ((at (+ column me/spec-cockpit--status-width)))
+                      (concat (me/panel-align at)
+                              (me/spec-cockpit--face
+                               (me/panel-fit counts (- (me/spec-cockpit--width) at 1))
+                               'shadow)))))))
       (when-let* ((change (plist-get live :change))
                   (tasks (plist-get live :tasks)))
         (magit-insert-section (change change) ;. RET, a, d and w work on it as on any change
           (insert (me/spec-cockpit--row 6 (concat "▶ " change) 'success
                                         (plist-get tasks :done) (plist-get tasks :total)
-                                        (alist-get 'ok me/spec-cockpit-colors))
+                                        (alist-get 'plan me/panel-colors))
                   "\n")))
       (me/spec-cockpit--insert-mr (plist-get feature :target))
       (dolist (item (and (not me/spec-cockpit--focus) (plist-get goal :open)))
@@ -844,14 +876,15 @@ not wait for the user."
                   (me/spec-cockpit--fit (plist-get item :title) 12) "\n")))
       (dolist (item pending)
         (magit-insert-section (question item)
-          (insert "      " (me/spec-cockpit--id (plist-get item :id)) " "
-                  (me/spec-cockpit--fit (plist-get item :title) 20)
+          (insert "      " (me/panel-icon (alist-get 'question me/panel-type-icons) 'shadow)
+                  (me/spec-cockpit--id (plist-get item :id)) " "
+                  (me/spec-cockpit--fit (plist-get item :title) 22)
                   (if (plist-get item :review) ;. decided by the supervisor, not yet reviewed by the user
                       (concat "  "
                               (me/panel-badge
                                (if (> (plist-get item :reviews) 1) ;. a round block: y takes them one by one
-                                   (format "review %d" (plist-get item :reviews))
-                                 "review")
+                                   (format "revisar %d" (plist-get item :reviews))
+                                 "revisar")
                                'warning))
                     "")
                   "\n")))
@@ -862,7 +895,7 @@ not wait for the user."
       (when-let* ((deferred (and (not me/spec-cockpit--focus) (plist-get goal :deferred))))
         (magit-insert-section (deferred-list name t) ;. folded: candidates wait for a propose text, not for today
           (magit-insert-heading
-            (me/spec-cockpit--face (format "      deferred  %d" (length deferred)) 'shadow))
+            (me/spec-cockpit--face (format "      adiados  %d" (length deferred)) 'shadow))
           (dolist (item deferred)
             (magit-insert-section (deferred (list name (plist-get item :id) (plist-get item :title)))
               (insert "        " (me/spec-cockpit--face
@@ -893,13 +926,13 @@ the run did not stop."
                  'default)
                 (me/panel-align (me/spec-cockpit--bar-column))
                 (pcase result
-                  ("clean" (me/spec-cockpit--face "✓ clean" 'success))
+                  ("clean" (me/spec-cockpit--face "✓ limpo" 'success))
                   ("stop" (me/spec-cockpit--face (concat "■ " (plist-get report :reason)) 'warning))
-                  (_ (cond ((not report) (me/spec-cockpit--face "not run" 'shadow))
-                           ((plist-get entry :running) (me/spec-cockpit--face "◐ running" 'shadow))
-                           (t (me/spec-cockpit--face "■ no result" 'warning))))) ;. the run died before the autopilot closed its report
+                  (_ (cond ((not report) (me/spec-cockpit--face "não rodou" 'shadow))
+                           ((plist-get entry :running) (me/spec-cockpit--face "◐ rodando" 'shadow))
+                           (t (me/spec-cockpit--face "■ sem resultado" 'warning))))) ;. the run died before the autopilot closed its report
                 (me/spec-cockpit--face
-                 (format "  open %d · outside %d · decisions %d"
+                 (format "  abertos %d · fora %d · decisões %d"
                          (length open) (length outside) (length decisions))
                  'shadow)))
       (dolist (item (append (mapcar (lambda (text) (list "?" text 'warning)) open)
@@ -922,8 +955,9 @@ the focus view only the tasks that wait for the user are listed."
          (complete (and (> total 0) (= done total))))
     (magit-insert-section (change name hide)
       (magit-insert-heading
-        (let ((row (me/spec-cockpit--row 2 name (if complete 'shadow 'default) done total
-                                         (alist-get (if complete 'done 'ok) me/spec-cockpit-colors))))
+        (let ((row (me/spec-cockpit--row 2 (concat (me/panel-icon (alist-get 'change me/panel-type-icons)) name)
+                                         (if complete 'shadow 'default) done total
+                                         (alist-get (if complete 'done 'plan) me/panel-colors))))
           (if (member name me/spec-cockpit--marked) ;. marked with m, for x A
               (concat (me/spec-cockpit--face "*" 'warning) (substring row 1))
             row)))
@@ -934,7 +968,7 @@ the focus view only the tasks that wait for the user are listed."
           (magit-insert-section (task item)
             (insert "      " (me/spec-cockpit--id (plist-get item :id)) " "
                     (if (string-prefix-p "(user) " title) ;. waits for the user, not for an agent
-                        (concat (me/panel-badge "you" 'warning) " "
+                        (concat (me/panel-badge "você" 'warning) " "
                                 (substring title 7))
                       title)
                     "\n"))))
@@ -956,15 +990,15 @@ linked Org tasks with their dates."
          (days (and due (me/spec-cockpit--days due))))
     (magit-insert-section (delivery (plist-get delivery :change))
       (magit-insert-heading
-        (me/spec-cockpit--row 2 (plist-get delivery :change) 'default
+        (me/spec-cockpit--row 2 (concat (me/panel-icon (alist-get 'change me/panel-type-icons)) (plist-get delivery :change)) 'default
                               (car progress) (cdr progress)
                               (alist-get (cond ((and (> (cdr progress) 0) (= (car progress) (cdr progress))) 'done)
                                                ((eq (cdr days) 'error) 'late)
-                                               ((eq (cdr days) 'warning) 'risk)
-                                               (t 'ok))
-                                         me/spec-cockpit-colors)
+                                               ((eq (cdr days) 'warning) 'wait)
+                                               (t 'plan))
+                                         me/panel-colors)
                               (if days (me/spec-cockpit--face (car days) (cdr days))
-                                (me/spec-cockpit--face "no date" 'shadow))))
+                                (me/spec-cockpit--face "sem prazo" 'shadow))))
       (me/spec-cockpit--insert-mr target)
       (dolist (task (plist-get delivery :tasks))
         (magit-insert-section (orgtask (plist-get task :marker))
@@ -983,14 +1017,15 @@ linked Org tasks with their dates."
 
 (defun me/spec-cockpit--insert-agent (agent)
   "Insert the row of AGENT, a plist from `me/spec-agents'."
-  (let ((state (plist-get agent :state)))
+  (let* ((state (plist-get agent :state))
+         (word (format "%-8s" (alist-get (or state 'idle) me/spec-agents--state-words "livre"))))
     (magit-insert-section (agent (plist-get agent :buffer))
-      (insert "  "
+      (insert "  " (me/panel-icon (alist-get 'agent me/panel-type-icons))
               (pcase state
-                ('waiting (me/spec-cockpit--face "● waiting " 'warning))
-                ('finished (me/spec-cockpit--face "✓ finished" 'success))
-                ('busy (me/spec-cockpit--face "◐ busy    " 'font-lock-keyword-face))
-                (_ (me/spec-cockpit--face "○ idle    " 'shadow)))
+                ('waiting (me/spec-cockpit--face (concat "● " word) 'warning))
+                ('finished (me/spec-cockpit--face (concat "✓ " word) 'success))
+                ('busy (me/spec-cockpit--face (concat "◐ " word) 'font-lock-keyword-face))
+                (_ (me/spec-cockpit--face (concat "○ " word) 'shadow)))
               "  " (me/spec-cockpit--face
                     (me/panel-fit (plist-get agent :name) (- (me/spec-cockpit--bar-column) 16))
                     'bold)
@@ -998,10 +1033,10 @@ linked Org tasks with their dates."
               (if-let* ((context (plist-get agent :context))
                         (percent (/ (* 100 (car context)) (max 1 (cdr context)))))
                   (concat
-                   (me/spec-cockpit--bar ;. gauge of the context window: blue, orange from 75 %, red from 90 %
+                   (me/spec-cockpit--bar ;. gauge of the context window: blue, amber from 75 %, red from 90 %
                     (car context) (cdr context)
-                    (cdr (assq (cond ((>= percent 90) 'late) ((>= percent 75) 'risk) (t 'ok))
-                               me/spec-cockpit-colors))
+                    (cdr (assq (cond ((>= percent 90) 'late) ((>= percent 75) 'wait) (t 'plan))
+                               me/panel-colors))
                     60)
                    (me/panel-align (+ (me/spec-cockpit--bar-column) 7)) ;. the text starts at a column, whatever the width the gauge is drawn with
                    (me/spec-cockpit--face
@@ -1040,7 +1075,7 @@ sends the change back to coding, comes first with the loop still to run.
 The steps before KIND are checked and the ones after it are hollow."
   (let* ((label (lambda (step) (car (alist-get step me/spec-runs--steps))))
          (steps (cond ((memq kind '(plan verify))
-                       `((plan . ,(funcall label 'plan)) (round . "round")
+                       `((plan . ,(funcall label 'plan)) (round . "rodada")
                          (verify . ,(funcall label 'verify))))
                       ((assq kind me/spec-runs--steps)
                        (mapcar (lambda (step) (cons step (funcall label step)))
@@ -1081,7 +1116,8 @@ any change; r, k and h on the feature when the run has no change."
                                                   (concat "advisor " (plist-get run :advisor)))))
                              " · ")))
     (magit-insert-section ((eval (if change 'change 'feature)) (or change feature))
-      (insert "  " (me/spec-cockpit--face (format "◐ %-14s" (car step)) 'font-lock-keyword-face)
+      (insert "  " (me/panel-icon (alist-get 'run me/panel-type-icons) 'font-lock-keyword-face)
+              (me/spec-cockpit--face (format "◐ %-14s" (car step)) 'font-lock-keyword-face)
               (me/spec-cockpit--face
                (me/panel-fit (or change feature "?") (- (me/spec-cockpit--bar-column) 19))
                'bold)
@@ -1094,15 +1130,15 @@ any change; r, k and h on the feature when the run has no change."
               "\n"
               "      "
               (me/spec-cockpit--fit
-               (concat (me/spec-cockpit--face (concat "next " (cadr step)) 'shadow)
+               (concat (me/spec-cockpit--face (concat "depois: " (cadr step)) 'shadow)
                        (me/spec-cockpit--face " · " 'shadow)
                        (cond ((not (plist-get run :tool))
                               (me/spec-cockpit--face (if (eq (plist-get run :kind) 'evidence)
-                                                         "running the gate"
-                                                       "starting")
+                                                         "rodando o gate"
+                                                       "iniciando")
                                                      'shadow))
                              (t (me/spec-cockpit--face
-                                 (format "last %s %s ago" (plist-get run :tool)
+                                 (format "último %s há %s" (plist-get run :tool)
                                          (if time (me/spec-cockpit--ago time) "?"))
                                  (if (and time (> (float-time (time-since time))
                                                   (* 60 me/spec-cockpit-run-quiet)))
@@ -1110,7 +1146,7 @@ any change; r, k and h on the feature when the run has no change."
                        (if (and feature round) ;. a feature without a state file has no round to show
                            (me/spec-cockpit--face
                             (concat " · " (if change (concat feature " ") "")
-                                    (if (eq (plist-get run :kind) 'plan) "after round " "round ") ;. the state names the last round written
+                                    (if (eq (plist-get run :kind) 'plan) "depois da rodada " "rodada ") ;. the state names the last round written
                                     round
                                     (if (and change (plist-get live :index))
                                         (format " %d/%d" (plist-get live :index) (plist-get live :count))
@@ -1222,20 +1258,19 @@ SCOPE goes to the Complete section, folded."
     (let ((count (lambda (label n face) ;. a count that asks for you stands out
                    (propertize (format "%s %d" label n) 'face (and (> n 0) face))))) ;. [fix]: not `default', which `text-scale-adjust' remaps: the count would be bigger than the rest of the header
       (me/panel-header ;. stays in place while the buffer scrolls
-       (propertize "Cockpit" 'face 'bold) "  " (format-time-string "%Y-%m-%d %H:%M") "   "
-       (format "runs %d · agents %d · " (length runs) (length agents))
-       (funcall count "waiting"
+       (propertize "Cockpit" 'face 'bold) "   " (format-time-string "%Y-%m-%d %H:%M") "   "
+       (format "execuções %d · agentes %d · " (length runs) (length agents))
+       (funcall count "em espera"
                 (seq-count (lambda (agent) (eq (plist-get agent :state) 'waiting)) agents)
                 'warning)
-       (format " · deliveries %d · " (length deliveries))
-       (funcall count "late" late 'error)
-       (format " · questions %d · changes open %d · yours %d · complete %d"
+       (format " · entregas %d · " (length deliveries))
+       (funcall count "atrasadas" late 'error)
+       (format " · perguntas %d · changes abertas %d · suas %d · completas %d"
                all-questions (length open)
                (seq-count (lambda (change) (me/spec-cockpit--only-yours-p (cdr change))) changes) ;. the current worktree's too, as the day panel counts
                (length complete))
-       (and me/spec-cockpit--marked (format " · marked %d" (length me/spec-cockpit--marked)))
-       (and focus (concat "   " (propertize "focus: what waits for you" 'face 'warning)))
-       "   " (propertize "? keys" 'face 'bold)
+       (and me/spec-cockpit--marked (format " · marcadas %d" (length me/spec-cockpit--marked)))
+       (and focus (concat "   " (propertize "foco: o que espera por você" 'face 'warning)))
        "   " (propertize (abbreviate-file-name store) 'face 'shadow)))
     (when focus ;. the totals above count everything; the sections below keep what waits for the user
       (setq agents (seq-filter (lambda (agent) (memq (plist-get agent :state) '(waiting finished)))
@@ -1257,66 +1292,66 @@ SCOPE goes to the Complete section, folded."
     (magit-insert-section (cockpit)
       (when runs
         (magit-insert-section (runs nil nil)
-          (me/spec-cockpit--heading "Runs" (length runs) "supervisor and autopilot steps running now")
+          (me/spec-cockpit--heading "Execuções" (length runs) "passos do supervisor e do autopilot rodando agora")
           (dolist (run runs)
             (me/spec-cockpit--insert-run run all-features)))
         (insert "\n"))
       (when agents
         (magit-insert-section (agents nil nil)
-          (me/spec-cockpit--heading "Agents" (length agents))
+          (me/spec-cockpit--heading "Agentes" (length agents))
           (mapc #'me/spec-cockpit--insert-agent agents))
         (insert "\n"))
       (when (or deliveries (and all me/spec-cockpit--sprint-end))
         (magit-insert-section (deliveries nil nil)
           (me/spec-cockpit--heading
            (if me/spec-cockpit--sprint-end
-               (concat "Deliveries until " (format-time-string "%F" me/spec-cockpit--sprint-end))
-             "Deliveries")
+               (concat "Entregas até " (format-time-string "%F" me/spec-cockpit--sprint-end))
+             "Entregas")
            (length deliveries)
-           (and me/spec-cockpit--sprint-end "s: all"))
+           (and me/spec-cockpit--sprint-end "s: todas"))
           (dolist (delivery deliveries)
             (me/spec-cockpit--insert-delivery
              delivery (me/spec-cockpit--change-target (plist-get delivery :change) all-features)))
           (unless deliveries ;. an empty window keeps its heading, so s still shows how to leave it
-            (insert (me/spec-cockpit--face "    nothing due in this window\n" 'shadow))))
+            (insert (me/spec-cockpit--face "    nada vence nesta janela\n" 'shadow))))
+        (insert "\n"))
+      (when yours
+        (magit-insert-section (yours nil (not focus)) ;. folded like Complete: a long list of manual checks
+          (me/spec-cockpit--heading "Esperam você" (length yours) "só faltam as suas tasks")
+          (pcase-dolist (`(,name . ,tasks) yours)
+            (me/spec-cockpit--insert-change name tasks (not focus) (cdr (assoc name linked)))))
         (insert "\n"))
       (magit-insert-section (features nil nil)
         (me/spec-cockpit--heading "Features" (length features)
-                                  (and (> questions 0) (format "%d questions" questions)))
+                                  (and (> questions 0) (format "%d pergunta%s" questions (if (= questions 1) "" "s"))))
         (dolist (feature features)
           (me/spec-cockpit--insert-feature
            feature (not (or focus (member (plist-get feature :name) hot-features))))))
-      (when idle
-        (insert "\n")
-        (magit-insert-section (idle nil (not focus))
-          (me/spec-cockpit--heading "Idle" (length idle)
-                                    (let ((n (funcall count-questions idle)))
-                                      (concat "no supervisor state"
-                                              (if (> n 0) (format " · %d questions" n) ""))))
-          (dolist (feature idle)
-            (me/spec-cockpit--insert-feature feature t))))
-      (when finished
-        (insert "\n")
-        (magit-insert-section (finished nil t)
-          (me/spec-cockpit--heading "Finished" (length finished) "goal met")
-          (dolist (feature finished)
-            (me/spec-cockpit--insert-feature feature t))))
       (insert "\n")
       (magit-insert-section (changes nil nil)
         (me/spec-cockpit--heading "Changes" (length open))
         (pcase-dolist (`(,name . ,tasks) open)
           (me/spec-cockpit--insert-change name tasks (not (or focus (member name hot-changes)))
                                           (cdr (assoc name linked)))))
-      (when yours
+      (when idle
         (insert "\n")
-        (magit-insert-section (yours nil (not focus)) ;. folded like Complete: a long list of manual checks
-          (me/spec-cockpit--heading "Waiting for you" (length yours) "only your tasks left")
-          (pcase-dolist (`(,name . ,tasks) yours)
-            (me/spec-cockpit--insert-change name tasks (not focus) (cdr (assoc name linked))))))
+        (magit-insert-section (idle nil (not focus))
+          (me/spec-cockpit--heading "Paradas" (length idle)
+                                    (let ((n (funcall count-questions idle)))
+                                      (concat "sem estado do supervisor"
+                                              (if (> n 0) (format " · %d pergunta%s" n (if (= n 1) "" "s")) ""))))
+          (dolist (feature idle)
+            (me/spec-cockpit--insert-feature feature t))))
+      (when finished
+        (insert "\n")
+        (magit-insert-section (finished nil t)
+          (me/spec-cockpit--heading "Concluídas" (length finished) "meta atingida")
+          (dolist (feature finished)
+            (me/spec-cockpit--insert-feature feature t))))
       (when complete
         (insert "\n")
         (magit-insert-section (complete nil t)
-          (me/spec-cockpit--heading "Complete" (length complete) "ready to archive")
+          (me/spec-cockpit--heading "Completas" (length complete) "prontas para arquivar")
           (pcase-dolist (`(,name . ,tasks) complete)
             (me/spec-cockpit--insert-change name tasks t (cdr (assoc name linked))))))))
   (let ((magit-section-cache-visibility nil)) ;. [fix]: magit-section only records HIDE; the folds are drawn by a show pass from the root, which magit-mode runs after its own refresh
@@ -1380,7 +1415,7 @@ line number when the entry is gone.  Outside the cockpit buffer signal a
 `user-error' and leave the buffer alone."
   (interactive)
   (unless (derived-mode-p 'me/spec-cockpit-mode)
-    (user-error "Not in the OpenSpec cockpit"))
+    (user-error "Fora do cockpit do OpenSpec"))
   (when (called-interactively-p 'interactive) ;. g reads every merge request again, in the background
     (maphash (lambda (_target entry) (setcar entry 0)) me/spec-cockpit--mrs))
   (setq me/spec-cockpit--signature (me/spec-cockpit--signature))
@@ -1418,21 +1453,21 @@ whose tasks all moved to tasks.done.md) signal a `user-error'."
                            (expand-file-name "design.md" (me/spec-org--change-dir (plist-get value :change))))
                      value)))
          (unless (file-readable-p file)
-           (user-error "No file %s" file))
+           (user-error "Não há arquivo %s" file))
          (me/spec--show-file (file-name-nondirectory file) file)))
       ((or 'feature 'goal 'deferred 'deferred-list)
        (let* ((name (if (consp value) (car value) value))
               (file (expand-file-name (format "features/%s/goal.md" name)
                                       store)))
          (unless (file-readable-p file)
-           (user-error "No goal.md for %s" name))
+           (user-error "%s não tem goal.md" name))
          (me/spec--show-file (format "%s/goal.md" name) file)))
       ((or 'change 'delivery)
        (let ((file (expand-file-name "tasks.md"
                                      (or (me/spec-org--change-dir value)
                                          (expand-file-name value store)))))
          (unless (file-readable-p file)
-           (user-error "No tasks.md for %s" value))
+           (user-error "%s não tem tasks.md" value))
          (me/spec--show-file (format "%s/tasks.md" value) file)))
       (_ (user-error "Nada para abrir aqui")))))
 
@@ -1478,7 +1513,7 @@ it instead.  Elsewhere signal a `user-error'."
   (let* ((section (magit-current-section))
          (type (and section (oref section type))))
     (unless (memq type '(change delivery))
-      (user-error "Not on a change"))
+      (user-error "O ponto não está numa change"))
     (me/spec-org-create-task (oref section value))
     (when (derived-mode-p 'me/spec-cockpit-mode)
       (me/spec-cockpit-refresh))))
@@ -1499,9 +1534,9 @@ On a task, the text names that task alone.  The session is read with
          (change (and (memq (oref change-section type) '(change delivery))
                       (oref change-section value))))
     (unless change
-      (user-error "Not on a change or one of its tasks"))
+      (user-error "O ponto não está numa change nem numa task dela"))
     (me/spec-agents-send
-     (me/spec-agents--choose "Apply in session: ")
+     (me/spec-agents--choose "Aplicar na sessão: ")
      (if task
          (format "/openspec-apply-change %s (só a task %s: %s)" change
                  (plist-get task :id)
@@ -1517,7 +1552,7 @@ Saving the file redraws the cockpit.  Elsewhere signal a `user-error'."
   (let* ((section (magit-current-section))
          (type (and section (oref section type))))
     (unless (memq type '(question task))
-      (user-error "Not on a question or a task"))
+      (user-error "O ponto não está numa pergunta nem numa task"))
     (me/spec--visit-item (oref section value))))
 
 (defun me/spec-cockpit--notion-text (title file line change)
@@ -1544,15 +1579,15 @@ linked task signals a `user-error' that points to the t key."
             (let ((tasks (cdr (assoc (or change (me/spec-cockpit--change-at-point))
                                      (me/spec-org-linked)))))
               (cond ((null tasks)
-                     (user-error "No Org task for %s; t creates one" change))
+                     (user-error "%s não tem task Org; t cria uma" change))
                     ((cdr tasks)
-                     (cdr (assoc (completing-read "Send to Notion: " tasks nil t) tasks)))
+                     (cdr (assoc (completing-read "Enviar ao Notion: " tasks nil t) tasks)))
                     (t (cdar tasks))))))
          (place (org-with-point-at marker
                   (list (substring-no-properties (org-get-heading t t t t))
                         (buffer-file-name (buffer-base-buffer)) (line-number-at-pos)))))
     (me/spec-agents-send
-     (me/spec-agents--choose "Notion in session: " (nth 1 place))
+     (me/spec-agents--choose "Notion na sessão: " (nth 1 place))
      (apply #'me/spec-cockpit--notion-text (append place (list change))))))
 
 ;;;; Writes to the store
@@ -1582,7 +1617,7 @@ edits and was not saved.  Signal a `user-error' when ITEM is gone."
          (buffer (or (find-buffer-visiting file) ;. `find-file-noselect' asks a question about a file changed on disk
                      (if (file-exists-p file)
                          (find-file-noselect file)
-                       (me/spec-cockpit--refuse "%s is gone from %s" id file)))))
+                       (me/spec-cockpit--refuse "%s sumiu de %s" id file)))))
     (me/panel-task--fresh buffer)
     (with-current-buffer buffer
       (let ((dirty (buffer-modified-p))
@@ -1596,7 +1631,7 @@ edits and was not saved.  Signal a `user-error' when ITEM is gone."
                                            (eq (plist-get new :kind) (plist-get item :kind))))
                                     (save-excursion
                                       (funcall parse file (plist-get item :owner))))
-                          (me/spec-cockpit--refuse "%s is gone from %s" id file))))
+                          (me/spec-cockpit--refuse "%s sumiu de %s" id file))))
              (setq said (funcall function (plist-get now :start)
                                  (copy-marker (plist-get now :end)))))))
         (concat said (if dirty " (não salvo: o arquivo tinha edições suas)" ""))))))
@@ -1616,7 +1651,7 @@ for an answer rather than a review."
      (lambda (start end)
        (goto-char start)
        (unless (re-search-forward me/spec-cockpit--review-re end t)
-         (me/spec-cockpit--refuse "%s has no decision to accept; e to answer it" id))
+         (me/spec-cockpit--refuse "%s não tem decisão para aceitar; e responde" id))
        (replace-match (format-time-string "- Answer: accepted by the user (%F)") t t)
        (let ((decision
               (save-excursion
@@ -1625,9 +1660,9 @@ for an answer rather than a review."
                     (and (zerop (forward-line 2)) ;. question block: "- Decision: D14 ..." right below
                          (looking-at "^- Decision: \\(D[0-9]+\\)") (match-string-no-properties 1)))))
              (left (me/spec-cockpit--count-reviews (buffer-substring-no-properties (point) end))))
-         (concat (format "%s accepted" (or decision id))
+         (concat (format "%s aceita" (or decision id))
                  (and decision (format " (%s)" id))
-                 (if (> left 0) (format "; %d more to review" left) "")))))))
+                 (if (> left 0) (format "; mais %d para revisar" left) "")))))))
 
 (defun me/spec-cockpit--answer-item (item text)
   "Write TEXT as the user's answer to the question ITEM, in its file.
@@ -1676,7 +1711,7 @@ Then redraw and move to the next line."
   (interactive)
   (let ((section (magit-current-section)))
     (unless (and section (eq (oref section type) 'question))
-      (user-error "Not on a question"))
+      (user-error "O ponto não está numa pergunta"))
     (let ((msg (me/spec-cockpit--accept-item (oref section value))))
       (me/spec-cockpit-refresh)
       (message "%s" msg))))
@@ -1688,10 +1723,10 @@ asks for your approval and queues it; nothing is submitted."
   (interactive)
   (let ((section (magit-current-section)))
     (unless (and section (eq (oref section type) 'deferred))
-      (user-error "Not on a deferred item"))
+      (user-error "O ponto não está num item adiado"))
     (pcase-let ((`(,feature ,id ,title) (oref section value)))
       (me/spec-agents-send
-       (me/spec-agents--choose "Propose in session: ")
+       (me/spec-agents--choose "Propor na sessão: ")
        (format "/opsx-supervisor %s: redija o texto de /openspec-propose para o %s (%s)"
                feature id title)))))
 
@@ -1725,7 +1760,7 @@ On a task the change is its own.  The session is read with
 `me/spec-agents--choose'; nothing is submitted.  The marks go once typed."
   (interactive)
   (let ((changes (or me/spec-cockpit--marked (list (me/spec-cockpit--change-at-point)))))
-    (me/spec-agents-send (me/spec-agents--choose "Archive in session: ")
+    (me/spec-agents-send (me/spec-agents--choose "Arquivar na sessão: ")
                          (me/spec-cockpit--archive-text changes))
     (when me/spec-cockpit--marked
       (setq me/spec-cockpit--marked nil)
@@ -1757,7 +1792,7 @@ A merge request row, a feature or a change, or a line inside one."
                                :target))
           ((or 'change 'delivery)
            (me/spec-cockpit--change-target (oref section value) me/spec-cockpit--features)))
-        (user-error "No branch here: a feature's goal.md names one, x w makes one for a change"))))
+        (user-error "Sem branch aqui: o goal.md de uma feature nomeia um, x w cria um para uma change"))))
 
 (defun me/spec-cockpit-open-mr ()
   "Open in the browser the merge request of the entry at point."
@@ -1766,7 +1801,7 @@ A merge request row, a feature or a change, or a line inside one."
          (url (plist-get (plist-get (me/spec-cockpit--mr target) :mr) :url)))
     (if url
         (browse-url url)
-      (user-error "No merge request known for %s (g reads again)" (cdr target)))))
+      (user-error "Nenhum merge request conhecido para %s (g lê de novo)" (cdr target)))))
 
 (defun me/spec-cockpit--push-text (target data)
   "Return the push request for TARGET, a (DIR . BRANCH), with merge request DATA."
@@ -1784,7 +1819,7 @@ session is read with `me/spec-agents--choose', those in the worktree
 first; nothing is submitted."
   (interactive)
   (let ((target (me/spec-cockpit--target-at-point)))
-    (me/spec-agents-send (me/spec-agents--choose "Push in session: " (file-name-as-directory (car target)))
+    (me/spec-agents-send (me/spec-agents--choose "Push na sessão: " (file-name-as-directory (car target)))
                          (me/spec-cockpit--push-text target (me/spec-cockpit--mr target)))))
 
 (defun me/spec-cockpit--close-text (change places)
@@ -1815,13 +1850,13 @@ is submitted."
          (data (and target (me/spec-cockpit--mr target)))
          (mr (plist-get data :mr))
          (note (cond ((or (null target) (equal (plist-get mr :state) "merged")) "")
-                     (mr (format "MR !%s is %s, not merged.  " (plist-get mr :iid) (plist-get mr :state)))
-                     (data "No MR for this branch.  ")
-                     (t "MR not read yet.  "))))
-    (unless (y-or-n-p (format "%sClose %s: %d Org task%s DONE, then archive%s? "
+                     (mr (format "MR !%s está %s, sem merge.  " (plist-get mr :iid) (plist-get mr :state)))
+                     (data "Sem MR para este branch.  ")
+                     (t "MR ainda não lido.  "))))
+    (unless (y-or-n-p (format "%sFechar %s: %d task%s Org como DONE e arquivar%s? "
                               note change (length markers) (if (= (length markers) 1) "" "s")
-                              (if markers " and Notion" "")))
-      (user-error "Nothing closed"))
+                              (if markers " e atualizar o Notion" "")))
+      (user-error "Nada foi fechado"))
     (let ((places (mapcar (lambda (marker)
                             (org-with-point-at marker
                               (let ((place (list (substring-no-properties (org-get-heading t t t t))
@@ -1832,7 +1867,7 @@ is submitted."
                                 place)))
                           markers)))
       (me/spec-cockpit-refresh) ;. before the send, which shows the session's buffer
-      (me/spec-agents-send (me/spec-agents--choose "Close in session: ")
+      (me/spec-agents-send (me/spec-agents--choose "Fechar na sessão: ")
                            (me/spec-cockpit--close-text change places)))))
 
 ;;;; Supervisor
@@ -1842,26 +1877,26 @@ is submitted."
   (let ((section (magit-current-section)))
     (while (and section (not (eq (oref section type) 'feature)))
       (setq section (oref section parent)))
-    (if section (oref section value) (user-error "Not on a feature"))))
+    (if section (oref section value) (user-error "O ponto não está numa feature"))))
 
 (defun me/spec-cockpit-supervise (feature)
   "Type /opsx-supervisor FEATURE into a session you pick, not submitted.
 The supervisor's interactive step expects the feature's worktree, so pick
 a session opened there."
   (interactive (list (me/spec-cockpit--feature-at-point)))
-  (me/spec-agents-send (me/spec-agents--choose "Supervise in session: ")
+  (me/spec-agents-send (me/spec-agents--choose "Supervisionar na sessão: ")
                        (format "/opsx-supervisor %s" feature)))
 
 (defun me/spec-cockpit-stop-supervisor (feature)
   "Stop the supervisor unit of FEATURE after asking, then redraw."
   (interactive (list (me/spec-cockpit--feature-at-point)))
   (unless (member feature (me/spec-cockpit--running))
-    (user-error "The supervisor of %s is not running" feature))
-  (when (yes-or-no-p (format "Stop the supervisor of %s? " feature))
+    (user-error "O supervisor de %s não está rodando" feature))
+  (when (yes-or-no-p (format "Parar o supervisor de %s? " feature))
     (with-temp-buffer
       (unless (zerop (call-process "systemctl" nil t nil "--user" "stop"
                                    (concat "opsx-supervise-" feature)))
-        (user-error "Systemctl failed: %s" (string-trim (buffer-string)))))
+        (user-error "O systemctl falhou: %s" (string-trim (buffer-string)))))
     (when (derived-mode-p 'me/spec-cockpit-mode)
       (me/spec-cockpit-refresh))))
 
@@ -1870,7 +1905,7 @@ a session opened there."
   (interactive (list (me/spec-cockpit--feature-at-point)))
   (let ((file (expand-file-name (format "features/%s/handback.md" feature) (me/spec--store))))
     (unless (file-readable-p file)
-      (user-error "No handback.md for %s" feature))
+      (user-error "%s não tem handback.md" feature))
     (me/spec--show-file (format "%s/handback.md" feature) file)))
 
 ;;;; Resume
@@ -1881,11 +1916,11 @@ See `me/spec-agents-last-reply'."
   (interactive)
   (let ((section (magit-current-section)))
     (unless (and section (eq (oref section type) 'agent))
-      (user-error "Not on an agent session"))
+      (user-error "O ponto não está numa sessão de agente"))
     (me/spec-agents-last-reply
      (or (seq-find (lambda (agent) (eq (plist-get agent :buffer) (oref section value)))
                    (me/spec-agents))
-         (user-error "The session is gone")))))
+         (user-error "A sessão não existe mais")))))
 
 (defun me/spec-cockpit-resume ()
   "Resume a past Claude session of the directory at point, in claude-code-ide.
@@ -1917,11 +1952,11 @@ That is the merge base of DIR's HEAD and the HEAD of the first worktree
       (call-process "git" nil t nil "worktree" "list" "--porcelain")
       (goto-char (point-min))
       (unless (re-search-forward "^HEAD \\([0-9a-f]+\\)" nil t)
-        (user-error "No git worktree at %s" dir))
+        (user-error "Não há worktree git em %s" dir))
       (let ((main (match-string 1)))
         (erase-buffer)
         (unless (zerop (call-process "git" nil t nil "merge-base" "HEAD" main))
-          (user-error "No merge base in %s" dir))
+          (user-error "Sem merge base em %s" dir))
         (string-trim (buffer-string))))))
 
 (defun me/spec-cockpit-diff (change)
@@ -1930,7 +1965,7 @@ The worktree is the known project named CHANGE (`x w' makes and remembers
 it).  In the diff, `C-c m' on a hunk comments to a session."
   (interactive (list (me/spec-cockpit--change-at-point)))
   (let ((dir (or (me/spec-cockpit--worktree-dir change)
-                 (user-error "No worktree for %s; x w makes one" change))))
+                 (user-error "%s não tem worktree; x w cria um" change))))
     (let ((default-directory dir))
       (magit-diff-range (me/spec-cockpit--diff-base dir)))))
 
@@ -1945,7 +1980,7 @@ it).  In the diff, `C-c m' on a hunk comments to a session."
   (let* ((section (magit-current-section))
          (section (if (eq (oref section type) 'task) (oref section parent) section)))
     (or (and (memq (oref section type) '(change delivery)) (oref section value))
-        (user-error "Not on a change or one of its tasks"))))
+        (user-error "O ponto não está numa change nem numa task dela"))))
 
 (defun me/spec-cockpit--open-worktree (dir)
   "Open DIR in a tab named after it, with Magit and a Claude session.
@@ -1979,7 +2014,7 @@ existing worktree there is reused."
                      (list "worktree" "add" "-b" change dir))))
         (with-temp-buffer
           (unless (zerop (apply #'call-process "git" nil t nil args))
-            (user-error "Git worktree add failed: %s" (string-trim (buffer-string)))))))
+            (user-error "O git worktree add falhou: %s" (string-trim (buffer-string)))))))
     (me/spec-cockpit--open-worktree dir)))
 
 (defun me/spec-cockpit--on-p (&rest types)
@@ -2008,7 +2043,7 @@ existing worktree there is reused."
 (transient-define-prefix me/spec-cockpit-verbs ()
   "Comandos que só o cockpit tem; os que não valem aqui ficam apagados."
   [["Change"
-    ("a" "apply" me/spec-cockpit-apply :inapt-if-not me/spec-cockpit--change-p)
+    ("a" "aplicar" me/spec-cockpit-apply :inapt-if-not me/spec-cockpit--change-p)
     ("d" "diff da worktree" me/spec-cockpit-diff :inapt-if-not me/spec-cockpit--change-p)
     ("w" "worktree, aba e sessão" me/spec-cockpit-worktree :inapt-if-not me/spec-cockpit--change-p)
     ("t" "task no Org" me/spec-cockpit-create-task

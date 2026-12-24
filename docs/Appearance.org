@@ -50,6 +50,21 @@ Both weights match the terminal. Override any of them in =local.el=. Missing fon
 
 =nerd-icons= (scale 1.2) feeds the mode line, Dirvish, the completion popup (=nerd-icons-corfu=) and the minibuffer (=nerd-icons-completion=). The family is =Symbols Nerd Font Mono=; Emacs says in =*Messages*= when it is missing. A terminal session keeps plain text.
 
+* Colours of the panels
+
+Every panel draws its bars, blocks, dots and squares from one palette (~me/panel-colors~, in =local-packages/me-panel/me-panel-look.el=). A colour means one thing:
+
+| Colour | Means                                             |
+|--------+---------------------------------------------------|
+| blue   | planned or running: events, runs, on pace, =NEXT= |
+| amber  | waits for you or is at risk: =WAIT=, =INBOX=      |
+| red    | late                                              |
+| green  | done or closed, and the heatmap                   |
+
+What has none of these states is drawn in a tone of the theme, and the task to do now, free time and the selection take the text colour. The four can be told apart without red-green vision. Text never takes them: it keeps the theme faces, and every state is also said in words, by a number or by its lane.
+
+The same file has one icon per type of item (~me/panel-type-icons~) and the faces of a section heading (~me/panel-section~) and of a name (~me/panel-name~).
+
 * Mode line and tab bar
 
 - =doom-modeline= shows paths relative to the project root; minor modes are hidden. The =appt= countdown appears there ([[file:Calendar.org][Calendar]]), as do the name of the current workspace and the count of Claude sessions that wait or finished; a click on the count opens the cockpit ([[file:Claude-Code.org][Claude Code]]). Both need the selected window to be at least 60 columns wide.

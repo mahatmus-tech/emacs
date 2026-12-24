@@ -1,9 +1,10 @@
 EMACS    ?= emacs
 PKG      := me-panel
-# The package has two files: the shared keys and the actions on a task,
+# The package has three files: the palette, which loads alone, the shared
+# keys, and the actions on a task,
 # which load Org and so are apart.
-FILES    := me-panel.el me-panel-task.el
-TESTS    := me-panel-tests.el me-panel-task-tests.el
+FILES    := me-panel-look.el me-panel.el me-panel-task.el
+TESTS    := me-panel-look-tests.el me-panel-tests.el me-panel-task-tests.el
 # Extra -L flags for dependencies that are not on the default load path,
 # e.g. LOADPATH="-L ~/.emacs.d/straight/build/magit-section".
 LOADPATH ?=

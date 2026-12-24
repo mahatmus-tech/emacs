@@ -83,7 +83,7 @@
   "The header shows a percent sign as itself; the tabs name the defined panels."
   (with-temp-buffer
     (me/panel-header (propertize "Panel" 'face 'bold) nil "  50% done")
-    (should (equal (substring-no-properties header-line-format) " Panel  50%% done")) ;. `format-mode-line' is empty in batch
+    (should (equal (substring-no-properties header-line-format) " Panel   ? teclas  50%% done")) ;. `format-mode-line' is empty in batch
     (should (eq (get-text-property 1 'face header-line-format) 'bold)))
   (let ((me/panel-list '(("One" ignore "*one*") ("Gone" me-panel-tests-no-such-command "*gone*")
                          ("Two" always "*two*"))))
@@ -268,12 +268,12 @@
             (should (equal me/panel-scope "globex"))
             (should (= drawn 1))
             (me/panel-header "Panel")
-            (should (string-search "scope: globex" header-line-format))
+            (should (string-search "Panel   escopo: globex   ? teclas" header-line-format))
             (setq answer "")
             (me/panel-scope-set)
             (should-not me/panel-scope)
             (me/panel-header "Panel")
-            (should-not (string-search "scope:" header-line-format)))
+            (should-not (string-search "escopo:" header-line-format)))
         (kill-buffer)))))
 
 ;;; Open

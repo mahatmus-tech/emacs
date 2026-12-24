@@ -61,7 +61,7 @@ A title found inside one of SCOPE (\"Webhooks\") would prove no leak: left out."
     (setq me/panel-scope scope)
     (dolist (panel me/panel-list)
       (with-current-buffer (me/panel-scope-smoke--open panel)
-        (unless (string-search (concat "scope: " scope) (or header-line-format ""))
+        (unless (string-search (concat "escopo: " scope) (or header-line-format ""))
           (error "%s: the header names no scope" (car panel)))
         (when-let* ((leak (me/panel-scope-smoke--shown titles)))
           (error "%s: shows %S" (car panel) leak))))

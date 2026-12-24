@@ -188,8 +188,8 @@ backed by proj.org.  The history file is agenda/history.csv in the root."
                  (cells (cdr heatmap)))
             (should (equal (gethash (me/dashboard--day-number "2020-01-07") counts) 2))
             (should (equal (length cells) 10)) ;. Monday 2019-12-30 to Wednesday 2020-01-08
-            (should (equal (car cells) '(0 0 11 "2019-12-30: 1 closed")))
-            (should (equal (nth 8 cells) '(13 13 11 "2020-01-07: 2 closed")))
+            (should (equal (car cells) '(0 0 11 "2019-12-30: 1 fechada")))
+            (should (equal (nth 8 cells) '(13 13 11 "2020-01-07: 2 fechadas")))
             (should (equal (me/dashboard--sprint-counts counts '("2020-01-06" . "2020-01-19") 2)
                            '(1 2)))))
       (delete-directory dir t))))
@@ -298,9 +298,9 @@ Each file is an area named after it."
                            (me-dashboard-tests--summary (me/dashboard-data)))
                    '(("work" 2 6) ("mixed" 1 4) ("home" 0 1))))
     (should-not (plist-get (me/dashboard-data "nobody") :areas))
-    (should (string-search "scope: acme"
+    (should (string-search "escopo: acme"
                            (me/dashboard--html (me/dashboard-data "acme"))))
-    (should-not (string-search "scope:" (me/dashboard--html (me/dashboard-data))))
+    (should-not (string-search "escopo:" (me/dashboard--html (me/dashboard-data))))
     (should-not (string-search "paint" (me/dashboard--html (me/dashboard-data "acme"))))))
 
 (ert-deftest me-dashboard-scope-snapshot-keeps-every-project ()
@@ -318,12 +318,12 @@ Each file is an area named after it."
       (me/dashboard-mode)
       (setq me/panel-scope "acme")
       (me/dashboard-refresh)
-      (should (string-search "scope: acme" header-line-format))
+      (should (string-search "escopo: acme" header-line-format))
       (should (string-search "Chores" (buffer-string)))
       (should-not (string-search "House" (buffer-string)))
       (setq me/panel-scope "nobody")
       (me/dashboard-refresh)
-      (should (string-search "open milestones 0" header-line-format))
+      (should (string-search "marcos abertos 0" header-line-format))
       (should-not (string-search "Chores" (buffer-string))))))
 
 (ert-deftest me-dashboard-scope-closed-days ()
@@ -383,9 +383,9 @@ Each file is an area named after it."
                   (me/dashboard-mode)
                   (setq me/panel-scope scope)
                   (me/dashboard-refresh)
-                  (list (how-many "burn-up" (point-min) (point-max))
+                  (list (how-many "evolução" (point-min) (point-max))
                         (1- (length (split-string (me/dashboard--html (me/dashboard-data scope))
-                                                  "burn-up ")))))))
+                                                  "evolução ")))))))
       (should (equal (burn-ups nil) '(2 2)))
       (should (equal (burn-ups "pessoal") '(1 1)))))) ;. home only: mixed also has a company heading
 
@@ -416,10 +416,10 @@ Each file is an area named after it."
                     (me/dashboard-mode)
                     (let ((me/panel-scope scope))
                       (me/dashboard-refresh))
-                    (list (and (string-match "closed in sprint \\([0-9]+\\)" header-line-format)
+                    (list (and (string-match "fechadas na sprint \\([0-9]+\\)" header-line-format)
                                (match-string 1 header-line-format))
                           (progn (goto-char (point-min))
-                                 (and (re-search-forward "closed per sprint.* now \\([0-9]+\\)" nil t)
+                                 (and (re-search-forward "fechadas por sprint.* agora \\([0-9]+\\)" nil t)
                                       (match-string 1)))))))
         (should (equal (counts) '(3 4)))
         (with-current-buffer (find-file-noselect proj)
@@ -459,9 +459,242 @@ Each file is an area named after it."
       (should-not (string-search "Release" timeline))
       (dolist (text (list row html))
         (should (string-search "01-01" text))
-        (should (string-search "done" text))
-        (should (string-search "1 open" text))
-        (should-not (string-search "late" (downcase text)))))))
+        (should (string-search "concluído" text))
+        (should (string-search "1 aberta" text))
+        (should-not (string-search "atrasado" (downcase text)))))))
+
+;;; The rows
+
+(defun me-dashboard-tests--buffer-line (text)
+  "Return the line of the buffer that holds TEXT, folded or not."
+  (save-excursion
+    (goto-char (point-min))
+    (and (search-forward text nil t)
+         (buffer-substring-no-properties (line-beginning-position) (line-end-position)))))
+
+(defmacro me-dashboard-tests--with-buffer (org-text &rest body)
+  "Run BODY in a dashboard buffer drawn from ORG-TEXT, on 2020-01-15."
+  (declare (indent 1))
+  `(let ((org-todo-keywords '((sequence "TODO" "NEXT" "WAIT" "|" "DONE" "CANCELED"))))
+     (me-dashboard-tests--with-config ,org-text
+       (setq me/dashboard-today "2020-01-15"
+             me/org-sprint-start "2020-01-13")
+       (with-temp-buffer
+         (me/dashboard-mode)
+         (me/dashboard-refresh)
+         ,@body))))
+
+(ert-deftest me-dashboard-late-said-once ()
+  "A late milestone shows its date and one badge with the days."
+  (me-dashboard-tests--with-buffer
+      "* Front\n** TODO Ship :milestone:\nDEADLINE: <2020-01-08 Wed>\n*** TODO a\n"
+    (let ((row (me-dashboard-tests--buffer-line "Ship")))
+      (should (string-search "01-08" row))
+      (should (string-search "atrasado 7d" row))
+      (should-not (string-search "LATE" row))
+      (should-not (string-search "late" row)))))
+
+(ert-deftest me-dashboard-signals-without-zeros ()
+  "The signals are in the heading; a count of zero is left out."
+  (me-dashboard-tests--with-buffer "* Front\n** TODO a\n"
+    (let ((row (me-dashboard-tests--buffer-line "Work")))
+      (should row))
+    (goto-char (point-min))
+    (let ((heading (me-dashboard-tests--buffer-line "0/1")))
+      (should (string-search "nada fechado em 14 dias" heading))
+      (should (string-search "sem NEXT" heading))
+      (should-not (string-search "em espera" heading))
+      (should-not (string-search "sprint" heading)))
+    (should-not (string-search "no NEXT defined" (buffer-string)))))
+
+(ert-deftest me-dashboard-signals-count-the-sprint ()
+  "3 closed in the sprint and 4 before it within 14 days."
+  (me-dashboard-tests--with-buffer
+      (concat "* Front\n** NEXT n\n** WAIT w\n"
+              (mapconcat (lambda (day) (format "** DONE d%s\nCLOSED: [2020-01-%s 10:00]\n" day day))
+                         '("13" "13" "14" "05" "06" "07" "08") ""))
+    (let ((heading (me-dashboard-tests--buffer-line "7/9")))
+      (should (string-search "14d: 7" heading))
+      (should (string-search "sprint: 3" heading))
+      (should (string-search "em espera: 1" heading))
+      (should-not (string-search "sem NEXT" heading)))))
+
+(defconst me-dashboard-tests--finished-org
+  (concat
+   (mapconcat (lambda (n) (format "* Done front %d\n** DONE a\n" n)) '(1 2 3 4) "")
+   "* Open one\n"
+   (mapconcat (lambda (n) (format "** DONE Ended %d :milestone:\n*** DONE a\n" n)) '(1 2 3 4) "")
+   "** TODO b\n* Open two\n** TODO c\n* Open three\n** TODO d\n")
+  "Four finished fronts, four finished milestones and three open fronts.")
+
+(ert-deftest me-dashboard-finished-work-is-one-line ()
+  "Finished fronts and milestones are folded under one line that counts them."
+  (me-dashboard-tests--with-buffer me-dashboard-tests--finished-org
+    (let ((hidden (lambda (text)
+                    (goto-char (point-min))
+                    (search-forward text)
+                    (invisible-p (match-beginning 0)))))
+      (dolist (front '("Open one" "Open two" "Open three"))
+        (should-not (funcall hidden front)))
+      (should (funcall hidden "Ended 1"))
+      (should (funcall hidden "Done front 4"))
+      (should-not (funcall hidden "concluídos 8"))
+      (goto-char (point-min))
+      (search-forward "concluídos 8")
+      (magit-section-toggle (magit-current-section))
+      (should-not (funcall hidden "Ended 1"))
+      (should-not (funcall hidden "Done front 4"))
+      (me/dashboard-refresh)
+      (should-not (funcall hidden "Ended 1"))
+      ;; a finished row has the keys of any row
+      (goto-char (point-min))
+      (search-forward "Ended 2")
+      (should (equal (mapcar #'car (funcall me/panel-task-function)) '("Ended 2")))
+      (let ((inhibit-message t)) (save-excursion (me/panel-mark)))
+      (should (= (length me/panel--marks) 1))
+      (goto-char (point-min))
+      (search-forward "Ended 3")
+      (save-window-excursion
+        (me/dashboard-visit)
+        (should (equal (buffer-file-name) proj))
+        (should (looking-at-p "\\*\\* DONE Ended 3"))))))
+
+(ert-deftest me-dashboard-finished-front-with-open-milestone-stays ()
+  "A front with all tasks done and an unfinished milestone stays open."
+  (me-dashboard-tests--with-buffer
+      "* Front\n** TODO Pending :milestone:\n* Other\n** TODO x\n"
+    (should-not (string-search "concluídos" (buffer-string))))
+  (me-dashboard-tests--with-buffer
+      "* Front\n** DONE a\n** Empty :milestone:\n* Other\n** TODO x\n"
+    (should-not (string-search "concluídos" (buffer-string)))
+    (goto-char (point-min))
+    (search-forward "Empty")
+    (should-not (invisible-p (match-beginning 0)))))
+
+(ert-deftest me-dashboard-heading-has-the-burn-up ()
+  "The burn-up is in the heading of its project, not on a line of its own."
+  (me-dashboard-tests--with-config "* Front\n** TODO a\n"
+    (with-temp-file (me/org-file me/dashboard-history-file)
+      (insert "date,project,done,total,closed14\n"
+              "2020-01-01,Work,0,1,0\n2020-01-02,Work,0,1,0\n"))
+    (with-temp-buffer
+      (me/dashboard-mode)
+      (me/dashboard-refresh)
+      (should (string-search "evolução" (me-dashboard-tests--buffer-line "0/1"))))))
+
+(ert-deftest me-dashboard-headings-and-names-have-the-panel-faces ()
+  "An area has the face of every section heading, a project that of a name."
+  (me-dashboard-tests--with-buffer "* Front\n** TODO a\n"
+    (pcase-dolist (`(,line . ,face) '(("^Work" . me/panel-section) ("^  [^ ]" . me/panel-name)))
+      (goto-char (point-min))
+      (re-search-forward line)
+      (should (memq face (ensure-list (get-text-property (1- (point)) 'face)))))))
+
+(ert-deftest me-dashboard-timeline-before-projects-before-activity ()
+  (me-dashboard-tests--with-buffer
+      (concat "* Front\n** TODO Um :milestone:\nDEADLINE: <2020-02-01 Sat>\n"
+              "** TODO Dois :milestone:\nDEADLINE: <2020-03-01 Sun>\n"
+              "** DONE x\nCLOSED: [2020-01-14 Tue 10:00]\n")
+    (let ((positions (mapcar (lambda (text)
+                               (goto-char (point-min))
+                               (search-forward text)
+                               (point))
+                             '("Linha do tempo" "Work" "Atividade"))))
+      (should (equal positions (sort (copy-sequence positions) #'<))))))
+
+(ert-deftest me-dashboard-area-counts-said-once ()
+  "An area with one project has no counts; with three it adds them."
+  (me-dashboard-tests--with-buffer "* Front\n** TODO a\n** TODO b\n"
+    (should (= (how-many "0/2" (point-min) (point-max)) 2)) ;. the project and its front
+    (should-not (string-search "/" (me-dashboard-tests--buffer-line "Work")))
+    (cl-letf (((symbol-function 'me/org-agenda-category-children)
+               (lambda (_) '(("a" "Alfa" "a.org") ("b" "Beta" "b.org") ("c" "Gama" "c.org")))))
+      (dolist (name '("a.org" "b.org" "c.org"))
+        (with-temp-file (me/org-file name) (insert "* F\n** DONE x\n** TODO y\n")))
+      (delete-file (me/org-file "proj.org"))
+      (when-let* ((buffer (find-buffer-visiting (me/org-file "proj.org")))) (kill-buffer buffer))
+      (me/dashboard-refresh)
+      (should (string-search "3/6" (me-dashboard-tests--buffer-line "Work"))))))
+
+(ert-deftest me-dashboard-bars-follow-the-longest-title ()
+  "Bars start at the longest title, from column 48 to the width less 60."
+  (let ((title (make-string 55 ?t)))
+    (cl-letf (((symbol-function 'me/panel-columns) (lambda () 200)))
+      (me-dashboard-tests--with-buffer (format "* %s\n** TODO a\n" title)
+        (should (string-search title (buffer-string)))))
+    (cl-letf (((symbol-function 'me/panel-columns) (lambda () 100)))
+      (me-dashboard-tests--with-buffer (format "* %s\n** TODO a\n" title)
+        (should-not (string-search title (buffer-string)))))
+    (cl-letf (((symbol-function 'me/panel-columns) (lambda () 100)))
+      (should (= (me/dashboard--column nil) 48)))))
+
+(ert-deftest me-dashboard-timeline-old-deadline ()
+  "A deadline before the first day shown is at the left edge, marked as cut."
+  (let* ((me/dashboard-today "2020-05-01")
+         (ms (list (list :title "Old" :deadline "2020-02-22" :start "2020-01-01" :done 0 :total 1 :risk 'late)
+                   (list :title "New" :deadline "2020-05-20" :start "2020-04-01" :done 0 :total 1 :risk 'ok)))
+         (svg (me/dashboard--html-svg (me/dashboard--timeline-svg ms 800 "2020-05-01"))))
+    (let* ((title-x (progn (string-match "x=\"\\([0-9.]+\\)\"[^>]*>Old<\\|<text[^>]*x=\"\\([0-9.]+\\)\"[^>]*> *Old" svg)
+                           (string-to-number (or (match-string 1 svg) (match-string 2 svg)))))
+           (edge (+ title-x 10))
+           (diamond (progn (string-match "d=\"M \\([0-9.]+\\)" svg)
+                           (string-to-number (match-string 1 svg)))))
+      (should (< (abs (- diamond edge)) 0.5))
+      (should (string-match-p "stroke-width=\"2\"" svg)))))
+
+(ert-deftest me-dashboard-colours-are-the-shared-ones ()
+  (pcase-dolist (`(,risk . ,name) '((ok . plan) (nil . plan) (risk . wait) (late . late) (done . done)))
+    (should (equal (me/dashboard--risk-color risk) (alist-get name me/panel-colors)))))
+
+;;; The words
+
+(defun me-dashboard-tests--page-text (html)
+  "Return what a reader of HTML sees: no style, script, tag or attribute."
+  (replace-regexp-in-string
+   "<[^>]*>" " "
+   (replace-regexp-in-string "<\\(style\\|script\\)>\\(.\\|\n\\)*?</\\1>" " " html)))
+
+(defconst me-dashboard-tests--english
+  '("late" "at risk" "done" "open" "closed" "waiting" "no next" "no deadline"
+    "loose" "timeline" "activity" "burn-up" "today" "active" "next:" "tasks"
+    "milestones" "areas" "keys" "other" "general")
+  "Words of the dashboard before it was in Portuguese.")
+
+(ert-deftest me-dashboard-speaks-portuguese ()
+  "No label of the buffer, its timeline or the page is in English."
+  (let ((me/org-agenda-crosscutting-tags '("shared")))
+    (me-dashboard-tests--with-buffer
+        (concat "* Frente\n** NEXT Seguir\n** WAIT Espera :shared:\n"
+                "** DONE x\nCLOSED: [2020-01-14 Tue 10:00]\n"
+                "** TODO Vencido :milestone:\nDEADLINE: <2020-01-08 Wed>\n*** TODO a\n"
+                "** TODO Apertado :milestone:\nDEADLINE: <2020-01-16 Thu>\n*** TODO b\n*** TODO c\n*** TODO d\n"
+                "** DONE Entregue :milestone:\nDEADLINE: <2020-01-01 Wed>\n*** TODO e\n"
+                "** TODO Vago :milestone:\n*** TODO f\n"
+                "* TODO Solta\n")
+      (with-temp-file (me/org-file me/dashboard-history-file)
+        (insert "date,project,done,total,closed14\n"
+                "2020-01-01,Work,0,1,0\n2020-01-02,Work,0,1,0\n"))
+      (me/dashboard-refresh)
+      (let* ((data (me/dashboard-data))
+             (page (me/dashboard--html data))
+             (milestones (plist-get (car (plist-get (car (plist-get data :areas)) :projects)) :milestones))
+             (chart (me-dashboard-tests--page-text
+                     (me/dashboard--html-svg (me/dashboard--timeline-svg milestones 800 "2020-01-15")))))
+        (dolist (text (list (concat (buffer-string) " " header-line-format)
+                            (me-dashboard-tests--page-text page)
+                            chart))
+          (dolist (word me-dashboard-tests--english)
+            (let* ((case-fold-search t)
+                   (found (string-match-p (concat "\\b" (regexp-quote word) "\\(?:\\b\\|$\\)") text)))
+              (should-not (and found (list word (substring text (max 0 (- found 30))
+                                                           (min (length text) (+ found 30))))))))
+          (should (string-search "atrasado" text)))
+        (should (string-search "Tarefas soltas" (buffer-string)))
+        (should (string-search "em risco" (buffer-string)))
+        (should (string-search "sem prazo" (buffer-string)))
+        (should (string-search "Tarefas soltas" page))
+        (should (string-search "<summary>tarefas ativas (" page))
+        (should (string-search "<small>marcos abertos</small>" page))))))
 
 ;;; The task keys
 
@@ -504,6 +737,15 @@ Each file is an area named after it."
 (defun me-dashboard-tests--text (file)
   "Return the text of FILE on disk."
   (with-temp-buffer (insert-file-contents file) (buffer-string)))
+
+(ert-deftest me-dashboard-milestone-has-the-icon-of-its-type ()
+  "With icons a milestone row shows the flag, without them the diamond."
+  (cl-letf (((symbol-function 'me/panel-icon)
+             (lambda (char &optional _face) (if char (concat (string char) " ") ""))))
+    (me-dashboard-tests--with-buffer "* Um :milestone:\nDEADLINE: <2020-02-01 Sat>\n"
+      (should (string-search (concat (string (alist-get 'milestone me/panel-type-icons)) " Um") (buffer-string)))))
+  (me-dashboard-tests--with-buffer "* Um :milestone:\nDEADLINE: <2020-02-01 Sat>\n"
+    (should (string-search "◆ Um" (buffer-string)))))
 
 (provide 'me-dashboard-tests)
 ;;; me-dashboard-tests.el ends here

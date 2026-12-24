@@ -389,5 +389,18 @@
             (me-day-decide-tests--has "Nada espera decisão" "1 decididos"))
         (kill-buffer session)))))
 
+;;; Icons
+
+(ert-deftest me-day-decide-panel-shows-the-icon-of-the-type ()
+  "With icons, the line of the kind starts with the icon of the type."
+  (me-day-decide-tests--panel '(("inbox.org" . "* TODO Um\n"))
+    (me-day-decide-tests--write "features/fa/decisions.md" "# D\n\n## Q1. Which?\n\n- Answer: pending\n")
+    (cl-letf (((symbol-function 'me/panel-icon)
+               (lambda (char &optional _face) (if char (concat (string char) " ") ""))))
+      (me/decide)
+      (me-day-decide-tests--has (concat (string (alist-get 'question me/panel-type-icons)) " Pergunta · ")))
+    (with-current-buffer "*Zerar*" (me/decide--draw))
+    (should (string-prefix-p "Pergunta · " (nth 1 (split-string (me-day-decide-tests--text) "\n"))))))
+
 (provide 'me-day-decide-tests)
 ;;; me-day-decide-tests.el ends here

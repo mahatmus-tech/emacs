@@ -354,7 +354,7 @@ with :count, whose target is (decide . KIND)."
               (pcase-let ((`(,one ,many ,detail) counted)
                           (count (seq-count (lambda (other) (eq (plist-get other :kind) kind)) items)))
                 (push (list :title (format "%d %s" count (if (= count 1) one many))
-                            :detail detail :level 'notice :count count
+                            :detail detail :level (if (eq kind 'late) 'late 'notice) :count count
                             :target (cons 'decide kind))
                       rows)))
           (push (list :title (plist-get item :title) :detail (plist-get item :detail)
@@ -414,7 +414,7 @@ Those with neither a deadline nor a done task are left out."
               (list :title (plist-get m :title)
                     :done (plist-get m :done) :total (plist-get m :total)
                     :detail (me/day--milestone-detail m)
-                    :alert (and (memq (plist-get m :risk) '(late risk)) t)
+                    :level (car (memq (plist-get m :risk) '(late risk)))
                     :target (plist-get m :marker)))
             (seq-sort-by key #'string< open))))
 
@@ -629,7 +629,7 @@ non-nil, as when called as a command, in any case."
     (setq me/day--selected nil))
   (let* (;; the header before the size: on the first drawing it takes a line off the window
          (_ (me/panel-header (propertize "Dia" 'face 'bold) "   "
-                             (me/day--date-text (plist-get data :date)) "   ? teclas"))
+                             (me/day--date-text (plist-get data :date))))
          (size (me/day--size))
          (drawing (me/day-draw (append (list :selected me/day--selected) data)
                                (car size) (cdr size) (me/day-colors)))

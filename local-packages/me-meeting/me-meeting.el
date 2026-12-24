@@ -43,7 +43,7 @@
 
 (declare-function me/org-file "custom" (relative))
 (declare-function me/panel-mode "me-panel" (&optional arg))
-(declare-function me/panel-header "me-panel" (&rest parts))
+(declare-function me/panel-header "me-panel" (name &rest parts))
 (declare-function me/panel-show-marks "me-panel" ())
 (declare-function me/panel-scope-p "me-panel" (scope))
 (declare-function me/panel-scope-of-heading "me-panel" (&optional fallback))
@@ -360,10 +360,8 @@ count."
   "The first day, as a time, of the period this daily buffer shows.")
 
 (defun me/daily--header ()
-  "Name the active scope in the header line of the daily buffer."
+  "Name the daily and, when active, the scope in the header line."
   (me/panel-header (propertize "Daily" 'face 'bold))
-  (unless me/panel-scope ;. without a scope the buffer looks as before; the call above still notes the width, so a resize does not read the files again
-    (setq header-line-format nil))
   (me/panel-show-marks)) ;. the end of every drawing
 
 (defun me/daily--redraw ()

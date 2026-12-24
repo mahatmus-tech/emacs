@@ -38,6 +38,7 @@
 ;;; Code:
 
 (require 'magit-section)
+(require 'me-panel-look) ;. the palette, the icons and the faces, which load alone for the day drawing
 (require 'image) ;. [fix]: not loaded in an Emacs without a window system, where `image-compute-scaling-factor' was void
 (require 'imenu)
 (require 'eldoc)
@@ -423,21 +424,27 @@ A panel that fails to draw says so and does not stop the next one."
           (me/panel--redraw buffer)
         (error (message "%s: %s" (car panel) (error-message-string error)))))))
 
-(defun me/panel-header (&rest parts)
-  "Show the strings PARTS, joined, in the header line of the current buffer.
-A nil part is left out and a percent sign shows as itself."
+(defun me/panel-header (name &rest parts)
+  "Show NAME and the strings PARTS, joined, in the header line of the buffer.
+The active scope and the key of the menu follow NAME, so a narrow window
+does not cut them.  A nil part is left out and a percent sign shows as
+itself."
   (setq me/panel--drawn (cons (me/panel-columns) (me/panel-scale))) ;. every panel sets its header while it draws: the moment to note what the drawing was made for
-  (when me/panel-scope
-    (setq parts (append parts (list "   " (propertize (concat "scope: " me/panel-scope)
-                                                      'face 'warning)))))
   (setq header-line-format
-        (replace-regexp-in-string "%" "%%" (apply #'concat " " (delq nil parts)) t t)))
+        (replace-regexp-in-string
+         "%" "%%"
+         (apply #'concat " " name
+                (and me/panel-scope
+                     (concat "   " (propertize (concat "escopo: " me/panel-scope) 'face 'warning)))
+                "   " (propertize "? teclas" 'face 'bold)
+                (delq nil parts))
+         t t)))
 
 (defun me/panel-scope-set ()
   "Pick the scope every panel shows and draw the open panels again.
 An empty answer shows every scope."
   (interactive)
-  (let ((scope (completing-read "Scope (empty = all): " (me/panel-scopes)
+  (let ((scope (completing-read "Escopo (vazio = todos): " (me/panel-scopes)
                                 nil t nil nil ""))) ;. [fix]: without the "" default Vertico preselects the first scope, and RET on nothing picks it
     (setq me/panel-scope (if (equal scope "") nil scope))
     (me/panel-redraw-all)))

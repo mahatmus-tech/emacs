@@ -31,25 +31,25 @@ When Claude or the supervisor cites =D27=, =Q14= or a task such as =3.2=, put po
 
 * The cockpit (=C-c O=)
 
-~me/spec-cockpit~ opens =*OpenSpec Cockpit*=, a read-only overview of the store, drawn like the dashboard ([[file:Dashboard-and-Board.org][Dashboard and Board]]). The header line has the date, the totals and the store (=waiting= and =late= coloured when not zero). Sections have a heading and a count; IDs in the constant face; SVG progress bars at a fixed column.
+~me/spec-cockpit~ opens =*OpenSpec Cockpit*=, a read-only overview of the store, drawn like the dashboard ([[file:Dashboard-and-Board.org][Dashboard and Board]]). The panel is in Portuguese; only what it shows is translated, never what it compares, writes to the store or types into a session. The header line has the date, the totals and the store (=em espera= and =atrasadas= coloured when not zero). Sections have a heading and a count; IDs in the constant face; SVG progress bars at a fixed column.
 
 ** Sections, top to bottom
 
 | Section            | Content                                                                                            |
 |--------------------+----------------------------------------------------------------------------------------------------|
-| Runs               | The headless steps going on now (supervisor and autopilot): what the step does (=planning=, =coding=, =evidence check=, =code review=, =triage=, =fold=, =verifying=), its change or feature, model/effort/advisor of the last answer, time in the step, next step, last tool call (orange after 10 minutes without one), the round, and a pipeline line such as =✓ coding ─ ◐ evidence check ─ ○ code review ─ ○ triage=. Hidden while nothing runs; read every 10 s |
-| Agents             | Every =claude-code-ide= session of this Emacs: name, state (=● waiting= and =✓ finished= from the tab marks, =◐ busy=, =○ idle=), context used, model and effort, directory; those that need you first |
-| Deliveries         | Each change with open linked Org tasks: progress bar and nearest due date as =MM-DD · Nd left= (orange 3 days before, red when late), nearest first; expanded, its tasks |
-| Features           | One line per feature: supervisor status (=▶ plan=, =▶ run 1/2=, =▶ verify=, =■ stopped: <reason>=), then =round · goals · questions=. Expanded: goal items, questions waiting for you (=review= when the supervisor decided and you have not reviewed), deferred candidates, and one =autopilot= line per change of the last round with its result (=✓ clean=, =■ <reason>=, =■ no result=), open questions (=?=), findings outside the diff (=↗=) and decisions taken without you (=◇=) |
-| Changes            | One line per active change with a bar and =done/total=; expanded, its open tasks, those for you marked =you=. The feature and changes of the current worktree and branch come first, expanded; the rest collapsed |
-| Waiting for you    | (folded) changes whose open tasks are all =(user)=                                                  |
-| Complete           | (folded) complete changes, ready to archive                                                         |
-| Finished           | (folded) features whose supervisor stopped with =goal-met= and leave nothing for you                 |
-| Idle               | (folded) features without a =state= file; its heading counts their questions                        |
+| Execuções          | The headless steps going on now (supervisor and autopilot): what the step does (=planejando=, =codando=, =evidência=, =revisão=, =triagem=, =fold=, =verificando=), its change or feature, model/effort/advisor of the last answer, time in the step, next step, last tool call (orange after 10 minutes without one), the round, and a pipeline line such as =✓ codando ─ ◐ evidência ─ ○ revisão ─ ○ triagem=. Hidden while nothing runs; read every 10 s |
+| Agentes            | Every =claude-code-ide= session of this Emacs: name, state (=● espera= and =✓ terminou= from the tab marks, =◐ ocupado=, =○ livre=), context used, model and effort, directory; those that need you first |
+| Entregas           | Each change with open linked Org tasks: progress bar and nearest due date as =MM-DD · faltam Nd= (orange 3 days before, red with =Nd atrasado= when late), nearest first; expanded, its tasks |
+| Esperam você       | (folded) changes whose open tasks are all =(user)=                                                  |
+| Features           | One aligned line per feature: name, supervisor status (=▶ plan=, =▶ run 1/2=, =■ precisa de você=, =■ parada: <reason>= for a reason without a translation), then =N perguntas · N objetivos · rodada N=, zeros left out. Expanded: goal items, questions waiting for you (=revisar= when the supervisor decided and you have not reviewed), deferred candidates (=adiados=), and one =autopilot= line per change of the last round with its result (=✓ limpo=, =■ <reason>=, =■ sem resultado=), open questions (=?=), findings outside the diff (=↗=) and decisions taken without you (=◇=). The features of the current worktree start unfolded |
+| Changes            | One line per active change with a bar and =done/total=; expanded, its open tasks, those for you marked =você=. The changes of the current worktree and branch come first, expanded; the rest collapsed |
+| Paradas            | (folded) features without a =state= file; its heading counts their questions                        |
+| Concluídas         | (folded) features whose supervisor stopped with =goal-met= and leave nothing for you                 |
+| Completas          | (folded) complete changes, ready to archive                                                         |
 
-The header's =questions= and =yours= are what waits for you, and the [[file:Day-Panel.org][day panel]] says the same two numbers (~me/spec-cockpit-waiting~, active scope). =yours= counts every change whose open tasks are all =(user)=, those of the current worktree too, which stay under Changes and are left out of Waiting for you.
+The header's =perguntas= and =suas= are what waits for you, and the [[file:Day-Panel.org][day panel]] says the same two numbers (~me/spec-cockpit-waiting~, active scope). =suas= counts every change whose open tasks are all =(user)=, those of the current worktree too, which stay under Changes and are left out of Esperam você.
 
-A merge request line follows a feature (whose =goal.md= names a worktree and a branch) and a delivery (whose change belongs to such a feature or has the worktree =x w= made): =MR !5235 open · pipeline success · ready to merge · 10 notes=, or =no MR=, plus =N commits not pushed=. It is read in the background with =glab= every 5 minutes (~me/spec-cockpit-mr-interval~; =g= reads at once), only for GitLab remotes. A goal-met feature with commits to push, no merge request or an open one stays under Features.
+A merge request line follows a feature (whose =goal.md= names a worktree and a branch) and a delivery (whose change belongs to such a feature or has the worktree =x w= made): =MR !5235 aberto · pipeline success · pronto para merge · 10 notas=, or =sem MR=, plus =N commits sem push=. It is read in the background with =glab= every 5 minutes (~me/spec-cockpit-mr-interval~; =g= reads at once), only for GitLab remotes. A goal-met feature with commits to push, no merge request or an open one stays under Features.
 
 ** Keys
 
@@ -58,7 +58,7 @@ The cockpit has the [[file:Dashboard-and-Board.org::*Panel keys][keys of every p
 - =RET= shows the entry rendered (question or task like =C-c s=; feature, goal item or deferred line: its =goal.md=; change: its =tasks.md=); on an agent it goes to the session, on an autopilot line or finding to the report, on a decision to the =design.md=. =o= does the same in another window and =SPC= without leaving the cockpit.
 - =g= reads the store and the merge requests again.
 - On an =org= row or a delivery, the [[file:Keybindings.org::*Task keys in the panels][task keys]] change the Org task: =d= sets the deadline, so the delivery enters the sprint window.
-- =y= on a question marked =review= accepts the supervisor's decision: the =- Answer:= line becomes =accepted by the user (YYYY-MM-DD)=. =u= takes it back.
+- =y= on a question marked =revisar= accepts the supervisor's decision: the =- Answer:= line becomes =accepted by the user (YYYY-MM-DD)=. =u= takes it back.
 - =e= on a question or task opens =decisions.md= after =- Answer:= to write your answer (a task: its line in =tasks.md=); saving redraws.
 - =m= marks a change for the archive and =U= unmarks all.
 
@@ -66,7 +66,7 @@ Filters (=c= removes both):
 
 | Key    | Does                                                                                                       |
 |--------+------------------------------------------------------------------------------------------------------------|
-| =/ F=  | Focus view: only what waits for you, unfolded (agents waiting or finished, deliveries late or due within 3 days, features with a question or an autopilot report with something unfixed or a merge request to push, changes with a =you= task). =/ F= again shows all |
+| =/ F=  | Focus view: only what waits for you, unfolded (agents waiting or finished, deliveries late or due within 3 days, features with a question or an autopilot report with something unfixed or a merge request to push, changes with a =você= task). =/ F= again shows all |
 | =/ s=  | Deliveries limited to a sprint window, 14 days by default (~me/spec-cockpit-sprint-days~; =C-u 7 / s= for another length); =/ s= again shows all. A delivery without a date stays out |
 
 Commands (=x=):

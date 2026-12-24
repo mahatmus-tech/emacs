@@ -34,10 +34,10 @@
             (:title "3 perguntas" :detail "OpenSpec · esperam sua resposta" :level notice :count 3 :target nil)
             (:title "relatorios" :detail "agente terminou" :level notice :target nil)
             (:title "Acesso ao painel do fornecedor" :detail "WAIT · compras" :level quiet :target nil))
-    :milestones ((:title "Checkout novo" :done 13 :total 21 :detail "6 dias · em risco" :alert t :target nil)
-                 (:title "Relatórios 2.0" :done 8 :total 10 :detail "12 dias · no ritmo" :alert nil :target nil)
-                 (:title "Migração de clientes" :done 3 :total 16 :detail "25 dias · no ritmo" :alert nil :target nil)
-                 (:title "Portal de parceiros" :done 0 :total 9 :detail "sem prazo" :alert nil :target nil))
+    :milestones ((:title "Checkout novo" :done 13 :total 21 :detail "6 dias · em risco" :level risk :target nil)
+                 (:title "Relatórios 2.0" :done 8 :total 10 :detail "12 dias · no ritmo" :target nil)
+                 (:title "Migração de clientes" :done 3 :total 16 :detail "25 dias · no ritmo" :target nil)
+                 (:title "Portal de parceiros" :done 0 :total 9 :detail "sem prazo" :target nil))
     :sprint (:day 4 :closed 17)
     :heat (0 4 3 0 2 0 0 3 0 0 0 1 0 0 0 1 0 2 1 0 0 2 0 4 0 3 0 0
            1 0 0 0 2 0 0 2 1 0 5 0 0 0 3 0 0 0 4 0 2 0 0 1 0 3 0 0

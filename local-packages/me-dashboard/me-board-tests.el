@@ -124,19 +124,20 @@ Bind `root'.  The second sprint starts today, so yesterday is the previous one.
     (should buffer-read-only)
     (let ((text (buffer-string)))
       (should (string-match-p ;. the totals and the filters are in the header line
-               "\\` Board  [0-9-]+   sprint [0-9-]+ → [0-9-]+   3 tasks · abertas 2 · fechadas 1   Filtros: sprint=atual   "
+               "\\` Board   \\? teclas   [0-9-]+   sprint [0-9-]+ → [0-9-]+   3 tasks · abertas 2 · fechadas 1   Filtros: sprint=atual\\'"
                header-line-format))
       (should (string-prefix-p "TODO  1\n" text)) ;. the first keyword, with no blank line above it
       (should (string-match-p "^NEXT  1\n  work  1\n    ID-7     Em andamento [0-9][0-9]-[0-9][0-9] · em 3d renovacao$" text))
       (should (string-match-p "^TODO  1\n  work  1\n    ·        Sem data *$" text))
-      (should (string-match-p "^WAIT  0$" text))
+      (should (string-suffix-p "\n\nvazios: WAIT · CANCELED\n" text)) ;. the empty states are one line at the end
+      (should-not (string-match-p "^WAIT " text))
       (should-not (string-match-p "Arquivada ontem" text)))
     (me/board-sprint-previous)
-    (should (string-match-p "   Filtros: sprint=anterior   " header-line-format))
+    (should (string-match-p "   Filtros: sprint=anterior\\'" header-line-format))
     (should (string-match-p "^DONE  1\n  work  1\n    ·        Arquivada ontem" (buffer-string)))
     (should-error (me/board-sprint-previous) :type 'user-error)
     (me/board-sprint-next)
-    (should (string-match-p "   Filtros: sprint=atual   " header-line-format))
+    (should (string-match-p "   Filtros: sprint=atual\\'" header-line-format))
     (should-error (me/board-sprint-next) :type 'user-error)
     (let ((labels (mapcar #'car (me/board--sprint-choices (me/board-cards)))))
       (should (equal (length labels) 3))
@@ -145,12 +146,12 @@ Bind `root'.  The second sprint starts today, so yesterday is the previous one.
       (should (equal (nth 2 labels) "todas"))
       (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) (nth 1 labels))))
         (me/board-filter-sprint))
-      (should (string-match-p "   Filtros: sprint=anterior   " header-line-format))
+      (should (string-match-p "   Filtros: sprint=anterior\\'" header-line-format))
       (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) "")))
         (me/board-filter-sprint))
-      (should (string-match-p "   Filtros: nenhum   " header-line-format)))
+      (should (string-match-p "   Filtros: nenhum\\'" header-line-format)))
     (me/board-filter-clear)
-    (should (string-match-p "   Filtros: nenhum   " header-line-format))
+    (should (string-match-p "   Filtros: nenhum\\'" header-line-format))
     (should (string-match-p "^DONE  2$" (buffer-string)))
     (goto-char (point-min))
     (search-forward "Em andamento")
@@ -164,7 +165,7 @@ Bind `root'.  The second sprint starts today, so yesterday is the previous one.
            (task (expand-file-name "tasks/roam/t-um.html" me/board-directory)))
       (should (equal page (expand-file-name "board.html" me/board-directory)))
       (should (equal me-board-tests--opened (list (concat "file://" page))))
-      (should (string-match-p "class=\"mb-lane\" data-state=\"NEXT\" style=\"--c:#f0b35a\"><h3>NEXT <span class=\"mb-count\">1</span>" html))
+      (should (string-match-p "class=\"mb-lane\" data-state=\"NEXT\" style=\"--c:#3f8fe0\"><h3>NEXT <span class=\"mb-count\">1</span>" html))
       (should (string-match-p "data-sprint=\"0\" data-tags=\"pay renovacao\" data-date=\"[0-9-]+\"" html))
       (should (string-match-p "<a href=\"https://example.org/7\">ID-7</a>" html))
       (should (string-match-p "<a href=\"tasks/roam/t-um.html\">Em andamento</a>" html))
@@ -299,14 +300,14 @@ Bind `root'.  The second sprint starts today, so yesterday is the previous one.
       (should (equal (me-board-tests--titles (me/board-cards)) '("Do desafio")))
       (should (equal (me/board--sprints (me/board-cards)) '(0)))
       (let ((html (with-temp-buffer (insert-file-contents (me/board-export)) (buffer-string))))
-        (should (string-match-p "scope: globex" html))
+        (should (string-match-p "escopo: globex" html))
         (should (string-match-p "Do desafio" html))
         (should-not (string-match-p "Em andamento\\|Sem data\\|Fechada hoje\\|Arquivada ontem" html)))
       (me/board)
       (set-buffer "*Board*")
       (me/board-filter-clear)
       (should (equal me/panel-scope "globex"))
-      (should (string-match-p "scope: globex" header-line-format))
+      (should (string-match-p "escopo: globex" header-line-format))
       (should (string-match-p "Do desafio" (buffer-string)))
       (should-not (string-match-p "Sem data" (buffer-string))))))
 
@@ -433,6 +434,82 @@ Bind `root'.  The second sprint starts today, so yesterday is the previous one.
       (should (string-match-p "Em andamento.*\n.*SCHEDULED: <2026-12-30" text))
       (should-not (string-match-p "Sem data\nSCHEDULED" text)))
     (should-not (me-board-tests--marked-lines))))
+
+;;; Empty states and the title column
+
+(defun me-board-tests--board (&rest filters)
+  "Draw the board with FILTERS in `*Board*' and return its text."
+  (setq me/board--filters filters)
+  (me/board-refresh)
+  (buffer-string))
+
+(ert-deftest me-board-headings-and-names-have-the-panel-faces ()
+  "A state has the face of every section heading, a project that of a name."
+  (me-board-tests--with-board
+    (me-board-tests--board)
+    (goto-char (point-min))
+    (should (eq (get-text-property (point) 'face) 'me/panel-section))
+    (forward-line 1)
+    (should (eq (get-text-property (+ (point) 2) 'face) 'me/panel-name))))
+
+(ert-deftest me-board-empty-states-are-one-line ()
+  "Under a filter on one state only it is named; with none empty there is no line."
+  (me-board-tests--with-board
+    (should (string-search "vazios: WAIT · CANCELED" (me-board-tests--board :sprint 0)))
+    (let ((text (me-board-tests--board :state "WAIT")))
+      (should (equal text "vazios: WAIT\n")))
+    (let ((text (me-board-tests--board :state "NEXT")))
+      (should-not (string-search "vazios" text))
+      (should (string-prefix-p "NEXT  1\n" text)))
+    (with-current-buffer (find-file-noselect (expand-file-name "agenda/work.org" root))
+      (goto-char (point-max))
+      (insert "** WAIT Espera\n** CANCELED Largada\nCLOSED: " (format-time-string "[%Y-%m-%d 09:00]") "\n")
+      (let ((inhibit-message t)) (save-buffer)))
+    (should-not (string-search "vazios" (me-board-tests--board)))))
+
+(ert-deftest me-board-moves-skip-the-empty-states ()
+  "`n' and `p' stop at sections, never at the line of empty states."
+  (me-board-tests--with-board
+    (me-board-tests--board :sprint 0)
+    (goto-char (point-min))
+    (dotimes (_ 20)
+      (ignore-errors (me/panel--move 1))
+      (should-not (looking-at-p "vazios")))
+    (dotimes (_ 3)
+      (ignore-errors (me/panel--move -1))
+      (should-not (looking-at-p "vazios")))))
+
+(ert-deftest me-board-title-uses-the-width ()
+  "A long title is whole in a wide window and cut in a narrow one."
+  (me-board-tests--with-board
+    (let ((title (make-string 90 ?t)))
+      (with-current-buffer (find-file-noselect (expand-file-name "agenda/work.org" root))
+        (goto-char (point-max))
+        (insert "** TODO " title " :renovacao:\nDEADLINE: <2020-01-01 Wed>\n")
+        (let ((inhibit-message t)) (save-buffer)))
+      (cl-letf (((symbol-function 'me/panel-columns) (lambda () 200)))
+        (should (string-search title (me-board-tests--board))))
+      (cl-letf (((symbol-function 'me/panel-columns) (lambda () 80)))
+        (let ((text (me-board-tests--board)))
+          (should-not (string-search title text))
+          (should (string-match "ttt… +\\(01-01\\)" text))))
+      ;; the day starts before the window ends
+      (cl-letf (((symbol-function 'me/panel-columns) (lambda () 80)))
+        (me-board-tests--board)
+        (goto-char (point-min))
+        (search-forward "ttt…")
+        (pcase (get-text-property (point) 'display)
+          (`(space :align-to (,column . width)) (should (< (+ column 20) 80)))
+          (other (ert-fail (list 'no-align other))))))))
+
+(ert-deftest me-board-page-colours ()
+  "NEXT is blue, WAIT amber, DONE green, TODO neutral and no lane is red."
+  (should (equal (mapcar #'me/board--color '("TODO" "NEXT" "WAIT" "DONE"))
+                 (list "#8b93a7" (alist-get 'plan me/panel-colors)
+                       (alist-get 'wait me/panel-colors) (alist-get 'done me/panel-colors))))
+  (should-not (member (alist-get 'late me/panel-colors)
+                      (mapcar #'me/board--color '("INBOX" "TODO" "NEXT" "WAIT" "DONE" "CANCELED"))))
+  (should (string-search (format "--late:%s" (alist-get 'late me/panel-colors)) me/board-html-style)))
 
 (provide 'me-board-tests)
 ;;; me-board-tests.el ends here

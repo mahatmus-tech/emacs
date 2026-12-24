@@ -171,6 +171,14 @@ open inbox tasks (`inbox') and waiting tasks (`wait').  Each is a plist
     (finished . "Agente terminou") (late . "Atrasado") (inbox . "Inbox") (wait . "Em WAIT"))
   "The name of each kind of item, in the order of the queue.")
 
+(defun me/decide--icon (kind)
+  "Return the icon of the type of an item of KIND, or \"\"."
+  (me/panel-icon (alist-get (pcase kind
+                              ((or 'agent 'finished) 'agent)
+                              ((or 'late 'wait) 'task)
+                              (_ kind))
+                            me/panel-type-icons)))
+
 (defvar-local me/decide--item nil "The item shown, or nil.")
 (defvar-local me/decide--queue nil "The items of the round, as last read.")
 (defvar-local me/decide--all nil "Every item of the queue, as last read.")
@@ -301,8 +309,7 @@ one decided that is back as it was, by an undo, is shown again."
              (seq-count (lambda (each) (and (not (me/decide--session-p each))
                                             (member (plist-get each :key) hidden)))
                         me/decide--all))
-     (and me/decide--kind (format " · só %s" (alist-get me/decide--kind me/decide--kinds)))
-     "   ? teclas")
+     (and me/decide--kind (format " · só %s" (alist-get me/decide--kind me/decide--kinds))))
     (me/panel--count-marks)
     (erase-buffer)
     (if (not item)
@@ -312,7 +319,8 @@ one decided that is back as it was, by an undo, is shown again."
       (let* ((task (me/decide--task item))
              (marked (and task (seq-find (lambda (mark) (me/panel--same-task-p mark task))
                                          me/panel--marks))))
-        (insert (propertize (format "%s · %s · %d de %d\n"
+        (insert (propertize (format "%s%s · %s · %d de %d\n"
+                                    (me/decide--icon (plist-get item :kind))
                                     (alist-get (plist-get item :kind) me/decide--kinds)
                                     (plist-get item :detail)
                                     (1+ (or (seq-position me/decide--queue item) 0))
