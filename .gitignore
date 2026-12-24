@@ -54,6 +54,7 @@
 # AI-tooling config, versioned separately elsewhere
 /.claude/
 /openspec/
+/.openspec-store/
 
 # stray local backups — not part of the config
 /emacs.d.zip
