@@ -643,6 +643,16 @@
       (should-not (seq-some (lambda (name) (string-search ";" name)) offered)))
     (should (equal (me-day-decide-tests--next root) '("Um; dois, tres")))))
 
+(ert-deftest me-day-decide-picking-asks-without-the-regexp ()
+  "Emacs 31 puts the separator, a regexp, before the prompt by default."
+  (me-day-decide-tests--panel '(("inbox.org" . "") ("loja.org" . "* TODO A1\n"))
+    (me/day-close)
+    (let (format)
+      (cl-letf (((symbol-function 'completing-read-multiple)
+                 (lambda (&rest _) (setq format (symbol-value 'crm-prompt)) nil)))
+        (me-day-decide-tests--keys "e"))
+      (should (equal "%p" format)))))
+
 (ert-deftest me-day-decide-page-empty-answer-writes-nothing ()
   (me-day-decide-tests--panel '(("inbox.org" . "") ("loja.org" . "* TODO A1\n"))
     (me/day-close)

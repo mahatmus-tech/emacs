@@ -957,6 +957,18 @@ unfinished milestone under them, and each other finished milestone as
     (cons (cons (nreverse open) (seq-remove #'me/dashboard--milestone-done-p (cdr layout)))
           (cons (nreverse closed) (nreverse milestones)))))
 
+(defun me/dashboard--burn-up (series used) ;> the burn-up at the end of a project heading, never cut by the edge of the window
+  "Return the image SERIES for a heading that has USED characters already.
+Without room for both, its label is left out, and then the image too."
+  (let ((room (- (me/panel-columns) used 2 10)) ;. two spaces, and an image of 100 px: about 10 characters at any text scale
+        (label "evolução "))
+    (if (< room 0)
+        ""
+      (concat "  "
+              (and (>= room (length label))
+                   (propertize label 'face 'shadow 'font-lock-face 'shadow))
+              (me/panel-image series)))))
+
 (defun me/dashboard--insert-project (project) ;> project section: heading with signals and burn-up, next action, open work, then the finished one folded
   "Insert the section of PROJECT."
   (let* ((label (plist-get project :label))
@@ -968,17 +980,18 @@ unfinished milestone under them, and each other finished milestone as
                  (me/dashboard--split (me/dashboard--front-layout project))))
       (magit-insert-section (project key nil)
         (magit-insert-heading
-          (concat
-           (me/dashboard--head-line
-            2 (me/dashboard--shown label) 'me/panel-name (plist-get project :done) (plist-get project :total)
-            (me/dashboard--risk-color nil)
-            (me/dashboard--signals (plist-get project :closed14) (plist-get project :closed-sprint)
-                                   (plist-get project :wait) (me/dashboard--change (list project))))
-           (and (not next) (plist-get project :area) ;. files outside the areas (inbox) are not projects
-                (propertize "  sem NEXT" 'face 'warning 'font-lock-face 'warning))
-           (and series
-                (concat "  " (propertize "evolução " 'face 'shadow 'font-lock-face 'shadow)
-                        (me/panel-image series)))))
+          (let ((heading
+                 (concat
+                  (me/dashboard--head-line
+                   2 (me/dashboard--shown label) 'me/panel-name (plist-get project :done) (plist-get project :total)
+                   (me/dashboard--risk-color nil)
+                   (me/dashboard--signals (plist-get project :closed14) (plist-get project :closed-sprint)
+                                          (plist-get project :wait) (me/dashboard--change (list project))))
+                  (and (not next) (plist-get project :area) ;. files outside the areas (inbox) are not projects
+                       (propertize "  sem NEXT" 'face 'warning 'font-lock-face 'warning)))))
+            (concat heading
+                    (and series ;. the bar counts as one character and takes 12
+                         (me/dashboard--burn-up series (+ (string-width heading) 11))))))
         (when next
           (magit-insert-section (next (me/dashboard--target (format "next|%s" label) (plist-get next :marker)) nil)
             (insert (me/dashboard--task-row
@@ -1018,16 +1031,18 @@ Without a filter return DATA itself."
   (let ((totals (me/dashboard--totals (me/dashboard--projects data)))
         (sprint (plist-get data :sprint)))
     (me/panel-header
-     (propertize "Dashboard" 'face 'bold) "   " (plist-get data :today)
-     (and sprint (format "   sprint %s → %s" (car sprint) (cdr sprint)))
-     (format "   marcos abertos %d · " (plist-get totals :open))
+     (propertize "Dashboard" 'face 'bold)
+     (and me/dashboard--areas ;. a filter is on: the numbers after it are of these areas only
+          (concat "   " (propertize (concat "áreas: " (mapconcat #'me/dashboard--shown me/dashboard--areas ", "))
+                                    'face 'warning)))
+     "   " ;. what asks for you comes first and the dates last: a narrow window cuts the end
      (propertize (format "em risco ou atrasados %d" (plist-get totals :risk)) ;. the count that asks for you stands out
                  'face (and (> (plist-get totals :risk) 0) 'warning)) ;. [fix]: not `default', which `text-scale-adjust' remaps: the count would be bigger than the rest of the header
-     (format " · fechadas na sprint %d · em espera %d · sem NEXT %d"
-             (plist-get totals :sprint) (plist-get totals :wait) (plist-get totals :no-next))
-     (and me/dashboard--areas ;. a filter is on: the numbers above are of these areas only
-          (concat "   " (propertize (concat "áreas: " (mapconcat #'me/dashboard--shown me/dashboard--areas ", "))
-                                    'face 'warning))))))
+     (format " · marcos abertos %d · sem NEXT %d · em espera %d · fechadas na sprint %d"
+             (plist-get totals :open) (plist-get totals :no-next)
+             (plist-get totals :wait) (plist-get totals :sprint))
+     (and sprint (format "   sprint %s → %s" (car sprint) (cdr sprint)))
+     "   " (plist-get data :today))))
 
 (defun me/dashboard--insert-timeline (data) ;> timeline image plus the undated milestones listed underneath
   "Insert the timeline section of DATA."

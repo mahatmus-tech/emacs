@@ -2385,6 +2385,19 @@ Signal a `user-error' when a parent key names no entry."
     (append (nreverse result)
             (list (cons (me/org-file "agenda/someday.org") '(:maxlevel . 1))))))
 
+(defvar calendar-day-name-array) ;. let-bound in me/org-agenda-format-date: undeclared, the let would be lexical
+(defvar calendar-month-name-array)
+(declare-function org-agenda-format-date-aligned "org-agenda")
+
+(defun me/org-agenda-format-date (date) ;> the date lines of the agenda in Portuguese, whatever the locale; the calendar itself stays as it is
+  "Format DATE, a list (MONTH DAY YEAR), as Org does, with Portuguese names."
+  (let ((calendar-day-name-array
+         ["Domingo" "Segunda" "Terça" "Quarta" "Quinta" "Sexta" "Sábado"])
+        (calendar-month-name-array
+         ["janeiro" "fevereiro" "março" "abril" "maio" "junho" "julho"
+          "agosto" "setembro" "outubro" "novembro" "dezembro"]))
+    (org-agenda-format-date-aligned date)))
+
 (defun me/org-agenda-view-entries () ;> one "Tasks de <Label>" agenda view per category flagged with has-agenda-view
   "Build `org-agenda-custom-commands' entries for dedicated category views.
 An area's view spans its own file and its children's files."

@@ -11,7 +11,7 @@ Five read-only buffers present the work: the *day panel* ([[file:Day-Panel.org][
 
 ** What it shows
 
-- *Header line*: =marcos abertos=, =em risco ou atrasados=, =fechadas na sprint=, =em espera=, =sem NEXT=.
+- *Header line*: =em risco ou atrasados=, =marcos abertos=, =sem NEXT=, =em espera=, =fechadas na sprint=, then the sprint and today. A narrow window cuts the end, so what asks for you comes first.
 - *Linha do tempo* of the milestones. A deadline older than the first day shown is drawn at the left edge with the cut mark.
 - *Areas*: area → project → front → milestone, each with a progress bar. An area with one project shows only its name; with several, their done and total together.
 - The *project heading* has the bar, done/total, the signals (closed in 14 days, closed in the sprint, =saldo: +3=, the change of the open count since the base day of the balance, waiting; a count of zero is left out, and =nada fechado em 14 dias= stands for no recent close), =sem NEXT= when there is no next action, and the burn-up once there are two days of history.

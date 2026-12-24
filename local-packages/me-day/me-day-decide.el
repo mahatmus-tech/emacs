@@ -11,6 +11,7 @@
 
 (require 'cl-lib)
 (require 'crm)
+(defvar crm-prompt) ;. new in Emacs 31
 (require 'seq)
 (require 'me-day)
 
@@ -726,7 +727,8 @@ The suggestions come first.  No name has a \";\", which separates them."
   "Ask for tasks of PAGE and set them to NEXT."
   (let* ((choices (or (me/decide--choices page)
                       (user-error "Nenhuma task para escolher")))
-         (names (let ((crm-separator "[ ]*;[ ]*"))
+         (names (let ((crm-separator "[ ]*;[ ]*")
+                      (crm-prompt "%p")) ;. the prompt names the separator already; Emacs 31 would put the regexp before it
                   (completing-read-multiple
                    "Para NEXT (separe com ;): "
                    (lambda (string predicate action) ;. keep the suggestions first

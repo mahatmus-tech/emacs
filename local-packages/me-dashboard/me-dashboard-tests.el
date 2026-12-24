@@ -582,6 +582,26 @@ Each file is an area named after it."
       (me/dashboard-refresh)
       (should (string-search "evolução" (me-dashboard-tests--buffer-line "0/1"))))))
 
+;; `me/dashboard--burn-up' is measured on its own: a batch buffer has no window.
+(ert-deftest me-dashboard-burn-up-stays-inside-the-window ()
+  "The label goes when it does not fit, then the image."
+  (cl-letf (((symbol-function 'me/panel-columns) (lambda () 91))
+            ((symbol-function 'me/panel-image) (lambda (&rest _) "#")))
+    (should (equal "  evolução #" (me/dashboard--burn-up nil 70)))
+    (should (equal "  #" (me/dashboard--burn-up nil 71)))
+    (should (equal "  #" (me/dashboard--burn-up nil 79)))
+    (should (equal "" (me/dashboard--burn-up nil 80)))))
+
+(ert-deftest me-dashboard-header-starts-with-the-risk ()
+  "A narrow window cuts the dates, not the count that asks for you."
+  (me-dashboard-tests--with-buffer "* Front\n** TODO a\n"
+    (should (string-match-p
+             "\\` Dashboard   \\? teclas   em risco ou atrasados 0 · marcos abertos 0 · sem NEXT 1 · .*2020-01-15\\'"
+             header-line-format))
+    (setq me/dashboard--areas '("Work"))
+    (me/dashboard-refresh)
+    (should (string-search "áreas: Work   em risco" header-line-format))))
+
 (ert-deftest me-dashboard-headings-and-names-have-the-panel-faces ()
   "An area has the face of every section heading, a project that of a name."
   (me-dashboard-tests--with-buffer "* Front\n** TODO a\n"

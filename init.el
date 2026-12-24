@@ -715,6 +715,7 @@
   (org-tags-exclude-from-inheritance '("milestone")) ;. a task under a milestone is not itself a milestone
   ;; Agenda display
   (org-agenda-span 'day)
+  (org-agenda-format-date #'me/org-agenda-format-date) ;. the day names in Portuguese, as in the panels
   (org-agenda-start-on-weekday nil)
   (org-deadline-warning-days 3)
   (org-agenda-skip-scheduled-if-done t)
@@ -753,6 +754,7 @@
    (append
     '(("d" "Hoje"
        ((agenda "" ((org-agenda-span 'day)
+                    (org-agenda-overriding-header "Hoje")
                     (org-agenda-sorting-strategy '(priority-down category-keep time-up))))
         (todo "NEXT"
               ((org-agenda-overriding-header "Próximas (NEXT)")
@@ -761,6 +763,7 @@
               ((org-agenda-overriding-header "Inbox a revisar")))))
       ("u" "Próximos 7 dias"
        ((agenda "" ((org-agenda-span 7)
+                    (org-agenda-overriding-header "Próximos 7 dias")
                     (org-agenda-start-on-weekday nil)
                     (org-agenda-sorting-strategy '(priority-down time-up category-keep)))))))
     (me/org-agenda-view-entries)
