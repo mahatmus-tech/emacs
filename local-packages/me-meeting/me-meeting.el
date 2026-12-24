@@ -36,6 +36,7 @@
 
 (require 'org)
 (require 'org-id)
+(require 'seq)
 (require 'subr-x)
 (require 'me-task)
 
@@ -242,6 +243,26 @@ count; read a temporary buffer otherwise."
         (let ((org-inhibit-startup t))
           (delay-mode-hooks (org-mode)))
         (org-map-entries function)))))
+
+(defun me/daily-inbox-count (scope) ;> the board and the day panel both say it: the inbox has no TASK_PROFILE
+  "Return how many open tasks of SCOPE the inbox file holds.
+Every state that is not a done one counts, so the captures still to be
+processed do too, which the dashboard model leaves out."
+  (let* ((inbox (me/org-file "agenda/inbox.org"))
+         (file (seq-find (lambda (f) (file-equal-p f inbox)) (org-agenda-files)))
+         (me/panel-scope scope)
+         (count 0))
+    (when file
+      (let ((profile (me/daily--file-profile file)))
+        (me/daily--map-file
+         file
+         (lambda ()
+           (let ((state (org-get-todo-state)))
+             (when (and state
+                        (not (member state org-done-keywords))
+                        (me/panel-scope-p (me/panel-scope-of-heading profile)))
+               (cl-incf count)))))))
+    count))
 
 (defun me/daily--collect (start)
   "Return the daily items since the time START, as a plist.

@@ -132,8 +132,26 @@ Before Emacs 31 `svg-print' puts a space before each text, dropped here."
                     "Precisa de você" "agente espera você" "Entregas" "Checkout novo"
                     "6 dias · em risco" "13/21" "Sprint" "dia 4 de 14" "tarefas fechadas"))
       (should (string-match-p (regexp-quote text) xml))))
-  (should (string-match-p "mais 2 para hoje · 63 no Inbox"
+  (should (string-match-p "[+]2 hoje · 63 no Inbox"
                           (me-day-draw-tests--xml (me-day-draw-tests--with :more-today 2)))))
+
+(ert-deftest me-day-draw-needs-total-sums-the-counts ()
+  (let ((xml (me-day-draw-tests--xml
+              (me-day-draw-tests--with
+               :needs '((:title "36 perguntas" :detail "OpenSpec" :level notice :count 36)
+                        (:title "40 changes" :detail "OpenSpec" :level notice :count 40))))))
+    (should (string-match-p ">76<" xml))))
+
+(ert-deftest me-day-draw-says-sem-next ()
+  (should-not (string-match-p "sem NEXT" (me-day-draw-tests--xml me/day-sample)))
+  (should (string-match-p "63 no Inbox · sem NEXT"
+                          (me-day-draw-tests--xml (me-day-draw-tests--with :no-next t))))
+  (dolist (size '((2536 . 1340) (1268 . 1340))) ;. the notice comes last, so it is the first to be cut
+    (should (string-match-p
+             "12 hoje · 164 no Inbox · sem NEXT"
+             (me-day-draw-tests--xml
+              (me-day-draw-tests--with :more-today 12 :inbox 164 :no-next t)
+              (car size) (cdr size))))))
 
 (ert-deftest me-day-draw-areas-inside-and-apart ()
   (dolist (size me-day-draw-tests--sizes)

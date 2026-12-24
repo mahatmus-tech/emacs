@@ -142,16 +142,13 @@ With SCOPE, count only the descendants of that scope."
 
 (defun me/dashboard--scan-file (file &optional scope) ;> one pass over FILE: counts, fronts, milestones, next action, active tasks
   "Return a plist describing the org FILE for the dashboard.
-Keys: :done :total :closed14 :closed-sprint :wait :next :fronts :milestones
-:tasks.  With SCOPE, only the headings of that scope are counted and
-listed, and :mixed says whether the file holds more than one scope."
+Keys: :done :total :wait :next :fronts :milestones :tasks.  With SCOPE,
+only the headings of that scope are counted and listed, and :mixed says
+whether the file holds more than one scope."
   (with-current-buffer (or (find-buffer-visiting file) ;. else a file changed on disk asks a question
                            (find-file-noselect file))
     (org-with-wide-buffer
-     (let* ((today (me/dashboard--today))
-            (since (me/dashboard--day-string (- (me/dashboard--day-number today) 13)))
-            (sprint (me/dashboard--sprint-range))
-            (done 0) (total 0) (closed14 0) (closed-sprint 0) (wait 0)
+     (let ((done 0) (total 0) (wait 0)
             next fronts front loose milestones tasks seen mixed)
        (org-map-entries
         (lambda ()
@@ -177,11 +174,6 @@ listed, and :mixed says whether the file holds more than one scope."
                        (unless loose (setq loose (list me/dashboard--loose-label 0 0 nil)))
                        (cl-incf (nth 2 loose))
                        (when donep (cl-incf (nth 1 loose)))))
-                (when (and donep (not (equal state "CANCELED"))) ;. dropped is not done: it adds nothing to the pace or the sprint
-                  (when-let* ((closed (me/org-milestone--date "CLOSED")))
-                    (unless (string< closed since) (cl-incf closed14))
-                    (when (and sprint (not (string< closed (car sprint))) (not (string< (cdr sprint) closed)))
-                      (cl-incf closed-sprint))))
                 (when (equal state "WAIT") (cl-incf wait))
                 (when (and (equal state "NEXT") (null next))
                   (setq next (list :title title :marker (point-marker))))
@@ -197,13 +189,14 @@ listed, and :mixed says whether the file holds more than one scope."
                 (unless (and scope (= mtotal 0)) ;. no task of the scope under it: not a milestone of that company
                   (push (list :title title :file file :path path
                               :front (and (> level 1) (car path)) ;. nil when the milestone is itself a front
+                              :closed (and (member state org-done-keywords) t) ;. marked done: finished, whatever is under it
                               :deadline (me/org-milestone--date "DEADLINE")
                               :start (or (me/org-milestone--date "START") earliest
                                          (me/org-milestone--date "CREATED"))
                               :done mdone :total mtotal :marker (point-marker))
                         milestones))))))
         nil)
-       (list :done done :total total :closed14 closed14 :closed-sprint closed-sprint
+       (list :done done :total total
              :wait wait :next next :mixed mixed
              :fronts (seq-filter (lambda (f) (> (nth 2 f) 0))
                                  (append (nreverse fronts) (and loose (list loose))))
@@ -223,14 +216,20 @@ CLOSED14 is the project's count of tasks closed in the last 14 days."
 
 (defun me/dashboard--closed-days (file &optional scope) ;> the day each task of FILE and of its archive was closed: what the activity heatmap counts
   "Return the day, \"YYYY-MM-DD\", each task of FILE and its archive was closed.
-The files are read from disk, the archive too (FILE_archive), so a task
-archived after it was closed still counts.  A cancelled task does not.
+The archive (FILE_archive) is read too, so a task archived after it was
+closed still counts.  A file that a buffer visits is read from the buffer,
+whole, so an unsaved edit counts.  A cancelled task does not.
 With SCOPE, only the headings of that scope count."
   (let (days profile)
     (dolist (source (list file (concat file "_archive")))
       (when (file-exists-p source)
         (with-temp-buffer
-          (insert-file-contents source)
+          (if-let* ((buffer (find-buffer-visiting source)))
+              (insert (with-current-buffer buffer
+                        (org-with-wide-buffer
+                         (buffer-substring-no-properties (point-min) (point-max)))))
+            (insert-file-contents source))
+          (goto-char (point-min))
           (if (not scope) ;. a text search: parsing Org is only worth it to tell the scopes apart
               (while (re-search-forward
                       "^[ \t]*CLOSED: \\[\\([0-9]\\{4\\}-[0-9][0-9]-[0-9][0-9]\\)" nil t)
@@ -252,18 +251,31 @@ With SCOPE, only the headings of that scope count."
                  (push closed days))))))))
     days))
 
+(defun me/dashboard--closed-since (days first &optional last) ;> DAYS from FIRST on, up to LAST
+  "Return how many of the date strings DAYS are FIRST or later.
+With LAST, those after it do not count."
+  (seq-count (lambda (day) (not (or (string< day first) (and last (string< last day)))))
+             days))
+
 (defun me/dashboard--project (label file &optional scope &rest props) ;> scan FILE and wrap it as a project plist labelled LABEL; nil when the file is missing
   "Return a project plist labelled LABEL for FILE.
 Return nil when FILE is missing or has nothing to show, under SCOPE
 nothing of that scope.  PROPS are extra keys merged into the plist."
   (when (file-exists-p file)
     (let* ((scan (me/dashboard--scan-file file scope))
-           (closed14 (plist-get scan :closed14))
+           (days (me/dashboard--closed-days file scope)) ;. the one source of every closed count
+           (closed14 (me/dashboard--closed-since
+                      days (me/dashboard--day-string
+                            (- (me/dashboard--day-number (me/dashboard--today)) 13))))
+           (sprint (me/dashboard--sprint-range))
            (milestones (mapcar (lambda (m)
                                  (append m (list :project label :risk (me/dashboard--risk m closed14))))
                                (plist-get scan :milestones))))
       (when (or (> (plist-get scan :total) 0) milestones)
-        (append (list :label label :file file :closed-days (me/dashboard--closed-days file scope))
+        (append (list :label label :file file :closed-days days :closed14 closed14
+                      :closed-sprint (if sprint
+                                         (me/dashboard--closed-since days (car sprint) (cdr sprint))
+                                       0))
                 props (plist-put (copy-sequence scan) :milestones milestones))))))
 
 (defvar me/dashboard--rows-cache nil
@@ -643,13 +655,21 @@ no front claims."
         (push (list front ms self) rows)))
     (cons (nreverse rows) (seq-remove (lambda (m) (memq m placed)) milestones))))
 
-(defun me/dashboard--deadline-text (m) ;> "10-16 · 3d left", "10-10 · 2d late" or "no deadline"
-  "Return the deadline and days left of the milestone plist M."
+(defun me/dashboard--deadline-text (m) ;> "10-16 · 3d left", "10-10 · 2d late", "10-10" once finished, or "no deadline"
+  "Return the deadline and days left of the milestone plist M.
+A finished milestone has no days left or late."
   (if-let* ((deadline (plist-get m :deadline)))
-      (let ((left (me/dashboard--days-left deadline)))
-        (format "%s · %s" (substring deadline 5)
-                (if (< left 0) (format "%dd late" (- left)) (format "%dd left" left))))
+      (if (eq (plist-get m :risk) 'done)
+          (substring deadline 5)
+        (let ((left (me/dashboard--days-left deadline)))
+          (format "%s · %s" (substring deadline 5)
+                  (if (< left 0) (format "%dd late" (- left)) (format "%dd left" left)))))
     "no deadline"))
+
+(defun me/dashboard--open-text (m) ;> " · 2 open" under a finished milestone: one marked done may hide them
+  "Return how many tasks are still open under the milestone plist M, or \"\"."
+  (let ((open (- (plist-get m :total) (plist-get m :done))))
+    (if (> open 0) (format " · %d open" open) "")))
 
 (defun me/dashboard--days-left (deadline) ;> whole days from today to DEADLINE, negative when past
   "Return the days between today and the \"YYYY-MM-DD\" DEADLINE."
@@ -716,7 +736,10 @@ It holds LABEL in FACE, a bar for DONE/TOTAL in COLOR, then STATS."
   (let* ((risk (plist-get m :risk))
          (face (me/dashboard--risk-face risk))
          (tail (concat (propertize (concat (me/dashboard--deadline-text m)
-                                           (pcase risk ((or 'risk 'late) " · ") ('done " · done") (_ "")))
+                                           (pcase risk
+                                             ((or 'risk 'late) " · ")
+                                             ('done (concat " · done" (me/dashboard--open-text m)))
+                                             (_ "")))
                                    'face face)
                        (pcase risk ;. the two states that ask for you are badges
                          ('risk (me/panel-badge "AT RISK" face))
@@ -974,9 +997,10 @@ the next panel (`me/panel-mode')."
       (me/dashboard--record data) ;. a snapshot per day: opening the dashboard is the trigger, `g' is not
       (me/dashboard-refresh data))))
 
-(defun me/org-milestone-finished-p (milestone) ;> true when it has TODO descendants and every one is done
+(defun me/org-milestone-finished-p (milestone) ;> true when marked done, or with TODO descendants all done
   "Return non-nil when the milestone plist MILESTONE is finished."
-  (me/dashboard--finished-p (plist-get milestone :done) (plist-get milestone :total)))
+  (or (plist-get milestone :closed)
+      (me/dashboard--finished-p (plist-get milestone :done) (plist-get milestone :total))))
 
 (defun me/org-agenda-group-key (item) ;> org-super-agenda :auto-map key: "Area / Project / outline path" of the agenda ITEM
   "Return the group header for agenda ITEM.
@@ -1132,7 +1156,8 @@ boxes.forEach(function(b){b.addEventListener('change',upd)});upd()})})();"
             (pcase risk
               ('risk " <span class=\"md-badge md-risk\">at risk</span>")
               ('late " <span class=\"md-badge md-late\">late</span>")
-              ('done " <span class=\"md-badge md-done\">done</span>")
+              ('done (concat " <span class=\"md-badge md-done\">done</span>"
+                             (me/dashboard--open-text m)))
               (_ "")))))
 
 (defun me/dashboard--html-milestone (m) ;> milestone row with deadline, days left and risk badge

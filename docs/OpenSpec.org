@@ -47,6 +47,8 @@ When Claude or the supervisor cites =D27=, =Q14= or a task such as =3.2=, put po
 | Finished           | (folded) features whose supervisor stopped with =goal-met= and leave nothing for you                 |
 | Idle               | (folded) features without a =state= file; its heading counts their questions                        |
 
+The header's =questions= and =yours= are what waits for you, and the [[file:Day-Panel.org][day panel]] says the same two numbers (~me/spec-cockpit-waiting~, active scope). =yours= counts every change whose open tasks are all =(user)=, those of the current worktree too, which stay under Changes and are left out of Waiting for you.
+
 A merge request line follows a feature (whose =goal.md= names a worktree and a branch) and a delivery (whose change belongs to such a feature or has the worktree =w= made): =MR !5235 open · pipeline success · ready to merge · 10 notes=, or =no MR=, plus =N commits not pushed=. It is read in the background with =glab= every 5 minutes (~me/spec-cockpit-mr-interval~; =g= reads at once), only for GitLab remotes. A goal-met feature with commits to push, no merge request or an open one stays under Features.
 
 ** Keys

@@ -917,5 +917,35 @@ fb has the state phase=stop with reason cap.  Each change has one open task."
                 (should (string-search "deliveries 0 · " header-line-format))
                 (should-not (string-search "payments-refund" (buffer-string)))))))))))
 
+;;; What waits for the user
+
+(ert-deftest me-spec-cockpit-waiting-is-what-the-header-says ()
+  "The function and the header give one number, a current change included."
+  (me-spec-cockpit-tests--with-store store
+    (me-spec-cockpit-tests--populate store)
+    (dolist (change '("payments-check" "dotfiles-check"))
+      (me-spec-cockpit-tests--write store (format "changes/%s/tasks.md" change)
+                                    "## 1. T\n\n- [x] 1.1 Done\n- [ ] 1.2 (user) Look at it\n"))
+    (let ((me/panel-scope-change-patterns '(("\\`payments-" . "acme"))))
+      (cl-letf (((symbol-function 'me/spec-agents) #'ignore)
+                ((symbol-function 'me/spec-runs) #'ignore)
+                ((symbol-function 'me/spec-org-deliveries) #'ignore)
+                ((symbol-function 'me/spec-org-linked) #'ignore)
+                ((symbol-function 'me/spec-cockpit--worktree-dir) #'ignore))
+        (cl-flet ((header (&optional hot)
+                    (with-temp-buffer
+                      (me/spec-cockpit-mode)
+                      (setq me/spec-cockpit--scope (and hot (list :matched t :changes hot)))
+                      (me/spec-cockpit-refresh)
+                      (should (string-match "questions \\([0-9]+\\) .* yours \\([0-9]+\\) " header-line-format))
+                      (list :questions (string-to-number (match-string 1 header-line-format))
+                            :changes (string-to-number (match-string 2 header-line-format))))))
+          (should (equal (me/spec-cockpit-waiting) '(:questions 1 :changes 2)))
+          (should (equal (header) '(:questions 1 :changes 2)))
+          (should (equal (header '("payments-check")) '(:questions 1 :changes 2)))
+          (let ((me/panel-scope "acme"))
+            (should (equal (me/spec-cockpit-waiting) '(:questions 0 :changes 1)))
+            (should (equal (header) '(:questions 0 :changes 1)))))))))
+
 (provide 'me-spec-cockpit-tests)
 ;;; me-spec-cockpit-tests.el ends here

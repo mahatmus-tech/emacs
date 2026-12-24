@@ -314,10 +314,10 @@ Each file is an area named after it."
           (should (equal (me/dashboard--closed-days file "acme") '("2020-01-07")))
           (let* ((me/dashboard-today "2020-01-08")
                  (me/org-sprint-start "2020-01-06")
-                 (scan (me/dashboard--scan-file file)))
-            (should (equal 1 (plist-get scan :closed14)))
-            (should (equal 1 (plist-get scan :closed-sprint)))
-            (should (equal 2 (plist-get scan :done))))) ;. progress still counts it: a milestone must be able to end
+                 (project (me/dashboard--project "Work" file)))
+            (should (equal 1 (plist-get project :closed14)))
+            (should (equal 1 (plist-get project :closed-sprint)))
+            (should (equal 2 (plist-get project :done))))) ;. progress still counts it: a milestone must be able to end
       (when-let* ((buffer (find-buffer-visiting file))) (kill-buffer buffer))
       (delete-directory dir t))))
 
@@ -338,6 +338,80 @@ Each file is an area named after it."
                                                   "burn-up ")))))))
       (should (equal (burn-ups nil) '(2 2)))
       (should (equal (burn-ups "pessoal") '(1 1)))))) ;. home only: mixed also has a company heading
+
+;;; Closed counts
+
+(ert-deftest me-dashboard-closed-counts-have-one-source ()
+  "The header, Activity and the 14 days count the archive and unsaved edits."
+  (let ((org-todo-keywords '((sequence "TODO" "|" "DONE" "CANCELED"))))
+    (me-dashboard-tests--with-config
+        (concat "#+PROPERTY: TASK_PROFILE acme\n"
+                "* DONE a\nCLOSED: [2020-01-07 Tue 10:00]\n"
+                "* CANCELED b\nCLOSED: [2020-01-07 Tue 10:00]\n"
+                "* TODO c\n"
+                "* DONE theirs\nCLOSED: [2020-01-07 Tue 10:00]\n"
+                ":PROPERTIES:\n:TASK_PROFILE: globex\n:END:\n")
+      (setq me/dashboard-today "2020-01-08"
+            me/org-sprint-start "2020-01-06")
+      (with-temp-file (concat proj "_archive")
+        (insert "* DONE old\nCLOSED: [2020-01-06 Mon 09:00]\n"
+                "* CANCELED dropped\nCLOSED: [2020-01-06 Mon 09:00]\n"
+                "* DONE before\nCLOSED: [2019-12-30 Mon 09:00]\n"))
+      (cl-flet ((counts (&optional scope)
+                  (let ((project (car (plist-get (car (plist-get (me/dashboard-data scope) :areas))
+                                                 :projects))))
+                    (list (plist-get project :closed-sprint) (plist-get project :closed14))))
+                (shown (scope) ;. the header total and the current sprint of Activity
+                  (with-temp-buffer
+                    (me/dashboard-mode)
+                    (let ((me/panel-scope scope))
+                      (me/dashboard-refresh))
+                    (list (and (string-match "closed in sprint \\([0-9]+\\)" header-line-format)
+                               (match-string 1 header-line-format))
+                          (progn (goto-char (point-min))
+                                 (and (re-search-forward "closed per sprint.* now \\([0-9]+\\)" nil t)
+                                      (match-string 1)))))))
+        (should (equal (counts) '(3 4)))
+        (with-current-buffer (find-file-noselect proj)
+          (goto-char (point-min))
+          (search-forward "* TODO c")
+          (replace-match "* DONE c\nCLOSED: [2020-01-08 Wed 09:00]" t t))
+        (should (equal (counts) '(4 5)))
+        (should (equal (shown nil) '("4" "4")))
+        (should (equal (counts "acme") '(3 4)))
+        (should (equal (shown "acme") '("3" "3")))))))
+
+;;; Finished milestones
+
+(ert-deftest me-dashboard-milestone-marked-done-is-finished ()
+  "A DONE milestone is finished with open tasks; its row says how many."
+  (me-dashboard-tests--with-config
+      (concat "* Front\n"
+              "** DONE Release :milestone:\nDEADLINE: <2020-01-01 Wed>\n"
+              "*** DONE a\n*** DONE b\n*** DONE c\n*** DONE d\n*** DONE e\n*** TODO f\n"
+              "** Pending :milestone:\nDEADLINE: <2020-01-01 Wed>\n"
+              "*** DONE g\n*** DONE h\n*** DONE i\n*** DONE j\n*** DONE k\n*** TODO l\n")
+    (setq me/dashboard-today "2020-01-08")
+    (let* ((data (me/dashboard-data))
+           (project (car (plist-get (car (plist-get data :areas)) :projects)))
+           (milestones (plist-get project :milestones))
+           (release (car milestones))
+           (totals (me/dashboard--totals (list project)))
+           (row (with-temp-buffer
+                  (me/dashboard-mode)
+                  (me/dashboard--milestone-line release 4)))
+           (html (me/dashboard--html-deadline release))
+           (timeline (me/dashboard--html-svg
+                      (me/dashboard--timeline-svg milestones 800 "2020-01-08"))))
+      (should (equal (mapcar (lambda (m) (plist-get m :risk)) milestones) '(done late)))
+      (should (equal (list (plist-get totals :open) (plist-get totals :risk)) '(1 1)))
+      (should (string-search "Pending" timeline))
+      (should-not (string-search "Release" timeline))
+      (dolist (text (list row html))
+        (should (string-search "01-01" text))
+        (should (string-search "done" text))
+        (should (string-search "1 open" text))
+        (should-not (string-search "late" (downcase text)))))))
 
 (provide 'me-dashboard-tests)
 ;;; me-dashboard-tests.el ends here

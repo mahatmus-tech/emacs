@@ -13,7 +13,7 @@ Five read-only buffers present the work: the *day panel* ([[file:Day-Panel.org][
 
 - *Header line*: open milestones, milestones at risk or late, tasks closed in the sprint, tasks waiting, projects with no next action.
 - *Timeline* of milestones.
-- *Activity*: a heatmap of tasks closed per day over the last 16 weeks (a column per week, Monday on top, greener with more tasks, the days of the current sprint outlined, today outlined stronger; the tooltip names the day and its count), and the tasks closed in each of the last six sprints. Days come from the =CLOSED= lines of the agenda files and their =_archive= siblings, so archived tasks count; cancelled ones do not.
+- *Activity*: a heatmap of tasks closed per day over the last 16 weeks (a column per week, Monday on top, greener with more tasks, the days of the current sprint outlined, today outlined stronger; the tooltip names the day and its count), and the tasks closed in each of the last six sprints. Days come from the =CLOSED= lines of the agenda files and their =_archive= siblings, so archived tasks count; cancelled ones do not. The same days give every closed count (header, project rows, sprint, last 14 days, pace, day panel); a file open in a buffer is read from the buffer, so a task closed and not saved yet counts.
 - *Sections* area → project → front → milestone, each with a progress bar and the project's next action. A burn-up sparkline appears next to a project once there are two days of history.
 
 ** Keys
@@ -33,6 +33,7 @@ Five read-only buffers present the work: the *day panel* ([[file:Day-Panel.org][
 
 - A project's /pace/ is the tasks it closed in the last 14 days divided by 14. A =CANCELED= task adds nothing to the pace or the sprint count, but counts as done in the progress of its project and milestone.
 - A dated milestone is *at risk* when its remaining tasks exceed pace × days left (at least one day), and *late* when the deadline is past.
+- A milestone is /finished/ when its own heading is in a done state, also with open tasks under it, or when it has tasks and all are done. Its row shows the deadline with no days left or late, =done= and, when there are any, how many tasks are still =open=. It leaves the timeline and the open and late counts; its open tasks stay on the board.
 - A milestone bar on the timeline runs from its =START= property, else the earliest =CLOSED= among its tasks, else =CREATED=, to the =DEADLINE=.
 - ~me/org-sprint-start~ (a Monday, ="YYYY-MM-DD"=, in =local.el=) anchors 14-day sprints that roll forward by themselves. Unset, the sprint band and counts are omitted.
 - Every build appends one row per project to =agenda/dashboard-history.csv= (~me/dashboard-history-file~, nil disables): =date,project,done,total,closed14=, at most one row per project per day. An idle timer calls ~me/dashboard-snapshot~ after 10 idle minutes, so a day with the dashboard closed leaves no hole.
@@ -49,6 +50,8 @@ Five read-only buffers present the work: the *day panel* ([[file:Day-Panel.org][
 - A card belongs to the [[*Panel keys][scope]] of its heading (=TASK_PROFILE=). The board, its sprint and tag lists and its HTML page hold only the cards of the active scope; the page's title names it.
 - The day of an open task is its deadline (or schedule) and how far it is; late is in the error face. The day of a closed task is its closing day.
 - The board starts on the current sprint: open tasks and the tasks closed in it.
+- The board holds only work files, so the tasks of =agenda/inbox.org= are not cards. The header line says =N no Inbox= (open tasks of the scope, captures still in =INBOX= included, the same number as the day panel).
+- A =CANCELED= card is not counted in =fechadas=: when one is shown, the header says =canceladas N= apart.
 
 | Key        | Does                                                                                        |
 |------------+---------------------------------------------------------------------------------------------|

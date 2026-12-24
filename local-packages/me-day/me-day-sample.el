@@ -32,6 +32,7 @@
     :more-today 0
     :inbox 63
     :needs ((:title "checkout-v2" :detail "agente espera você" :level alert :target nil)
+            (:title "3 perguntas" :detail "OpenSpec · esperam sua resposta" :level notice :count 3 :target nil)
             (:title "relatorios" :detail "agente terminou" :level notice :target nil)
             (:title "Acesso ao painel do fornecedor" :detail "WAIT · compras" :level quiet :target nil))
     :milestones ((:title "Checkout novo" :done 13 :total 21 :detail "6 dias · em risco" :alert t :target nil)

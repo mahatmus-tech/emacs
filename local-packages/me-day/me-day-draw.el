@@ -28,7 +28,10 @@
 ;;   :queue      up to 5 (:title :project :reason :target :key)
 ;;   :more-today tasks for today that are not in the queue
 ;;   :inbox      open tasks in the inbox file
-;;   :needs      (:title :detail :level :target), level alert, notice or quiet
+;;   :no-next    non-nil when no project of an area has a NEXT task
+;;   :needs      (:title :detail :level :target), level alert, notice or quiet,
+;;               and :count when the row stands for several things; its target
+;;               may also be a command
 ;;   :milestones (:title :done :total :detail :alert :target)
 ;;   :sprint     (:day N :closed N) or nil
 ;;   :heat       84 numbers from a Monday, nil for a day after today
@@ -489,8 +492,9 @@ height of a row."
 LAYOUT is from `me/day--layout' and COLORS from `me/day-colors'."
   (let* ((more (or (plist-get data :more-today) 0))
          (inbox (or (plist-get data :inbox) 0))
-         (right (string-join (delq nil (list (and (> more 0) (format "mais %d para hoje" more))
-                                             (and (> inbox 0) (format "%d no Inbox" inbox))))
+         (right (string-join (delq nil (list (and (> more 0) (format "+%d hoje" more))
+                                             (and (> inbox 0) (format "%d no Inbox" inbox))
+                                             (and (plist-get data :no-next) "sem NEXT")))
                              " · "))
          (muted (plist-get colors :muted)))
     (pcase-let* ((`(,x ,y ,width) (me/day--tile svg layout colors 0 "Fila sugerida" right))
@@ -523,7 +527,10 @@ LAYOUT is from `me/day--layout' and COLORS from `me/day-colors'."
   (let ((needs (plist-get data :needs))
         (muted (plist-get colors :muted)))
     (pcase-let* ((`(,x ,y ,width) (me/day--tile svg layout colors 1 "Precisa de você"
-                                                (and needs (number-to-string (length needs)))))
+                                                (and needs ;. a row may count for many
+                                                     (number-to-string
+                                                      (cl-loop for need in needs
+                                                               sum (or (plist-get need :count) 1))))))
                  (`(,shown . ,step) (me/day--tile-rows needs layout 110)))
       (unless needs
         (me/day--write svg x (+ y 150) "Nada espera você" 36 muted))

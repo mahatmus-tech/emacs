@@ -216,5 +216,16 @@ the root, the template is in place and the TODO keywords are the real ones."
               (should view-mode)))
         (when (get-buffer "*Daily*") (kill-buffer "*Daily*"))))))
 
+;;; Inbox count
+
+(ert-deftest me-meeting-inbox-count-is-of-the-open-tasks-of-the-scope ()
+  "Captures still to be processed count; done states and plain headings do not."
+  (me-meeting-tests--with-root
+      '(("inbox.org" . "#+PROPERTY: TASK_PROFILE acme\n#+TODO: INBOX TODO | DONE\n\n* INBOX Um\n* TODO Dois\n:PROPERTIES:\n:TASK_PROFILE: globex\n:END:\n* DONE Três\n* Sem estado\n"))
+    (should (= 2 (me/daily-inbox-count nil)))
+    (should (= 1 (me/daily-inbox-count "acme")))
+    (setq org-agenda-files nil)
+    (should (= 0 (me/daily-inbox-count nil)))))
+
 (provide 'me-meeting-tests)
 ;;; me-meeting-tests.el ends here

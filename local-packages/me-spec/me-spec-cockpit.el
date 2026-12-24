@@ -664,6 +664,51 @@ Without an active scope return ITEMS and call nothing."
 
 ;;; Sections
 
+(defun me/spec-cockpit--goal-target (info) ;> where the merge request of a feature comes from
+  "Return the (WORKTREE . BRANCH) of INFO, a result of `me/spec--goal', or nil."
+  (and (plist-get info :worktree) (plist-get info :branch)
+       (cons (plist-get info :worktree) (plist-get info :branch))))
+
+(defun me/spec-cockpit--feature-names (store)
+  "Return the names of the features of STORE, not the ones starting with _."
+  (seq-remove (lambda (name) (string-prefix-p "_" name))
+              (me/spec--subdirs (expand-file-name "features" store))))
+
+(defun me/spec-cockpit--change-names (store)
+  "Return the names of the changes of STORE, the archive left out."
+  (seq-remove (lambda (name) (equal name "archive"))
+              (me/spec--subdirs (expand-file-name "changes" store))))
+
+(defun me/spec-cockpit-waiting () ;> what the header counts, for the day panel: no report, git or process is read
+  "Return (:questions N :changes N), what of the store waits for the user.
+The questions are those the features of the active `me/panel-scope' ask;
+the changes are those of that scope whose open tasks are all of the user."
+  (let* ((store (me/spec--store))
+         (features (mapcar (lambda (name)
+                             (let* ((dir (expand-file-name (concat "features/" name) store))
+                                    (info (me/spec--goal (expand-file-name "goal.md" dir))))
+                               (list :name name :dir dir
+                                     :target (me/spec-cockpit--goal-target info)
+                                     :changes (plist-get info :changes))))
+                           (me/spec-cockpit--feature-names store)))
+         (linked (and me/panel-scope (me/spec-org-linked))) ;. only a scope asks for it
+         (shown (me/spec-cockpit--in-scope
+                 (lambda (feature) (me/spec-cockpit--feature-scope feature linked features))
+                 features))
+         (changes (me/spec-cockpit--in-scope
+                   (lambda (name) (me/spec-cockpit--change-scope name linked features))
+                   (me/spec-cockpit--change-names store))))
+    (list :questions (seq-reduce (lambda (sum feature)
+                                   (+ sum (length (me/spec-cockpit--pending
+                                                   (plist-get feature :dir)
+                                                   (plist-get feature :name)))))
+                                 shown 0)
+          :changes (seq-count (lambda (name)
+                                (me/spec-cockpit--only-yours-p
+                                 (me/spec-cockpit--tasks
+                                  (expand-file-name (concat "changes/" name) store) name)))
+                              changes))))
+
 (defun me/spec-cockpit--feature-data (name dir running)
   "Return the plist of feature NAME read from DIR.
 RUNNING is the list of the features whose supervisor unit is active.
@@ -678,8 +723,7 @@ comes from, and :changes the changes goal.md lists."
                                         (format "rounds/%s.md" (cdr (assoc "round" state))) dir))))
          (live (and running-p (me/spec-cockpit--live state reports))))
     (list :name name
-          :target (and (plist-get info :worktree) (plist-get info :branch) ;. where its merge request comes from
-                       (cons (plist-get info :worktree) (plist-get info :branch)))
+          :target (me/spec-cockpit--goal-target info)
           :changes (plist-get info :changes)
           :goal (me/spec-cockpit--goal dir)
           :pending (me/spec-cockpit--pending dir name)
@@ -699,6 +743,12 @@ comes from, and :changes the changes goal.md lists."
 (defun me/spec-cockpit--user-task-p (item)
   "Return non-nil when the open task ITEM waits for the user, not for an agent."
   (string-match-p "\\`\\(?:\\[ \\] \\)?(user) " (plist-get item :title)))
+
+(defun me/spec-cockpit--only-yours-p (tasks) ;> the agents are done: every open task waits for the user
+  "Return non-nil when TASKS has open tasks and all of them wait for the user.
+TASKS is a plist of `me/spec-cockpit--tasks'."
+  (when-let* ((open (plist-get tasks :open)))
+    (seq-every-p #'me/spec-cockpit--user-task-p open)))
 
 (defun me/spec-cockpit--report-open-p (entry)
   "Return non-nil when the autopilot stopped or left something unfixed in ENTRY.
@@ -1060,26 +1110,20 @@ SCOPE goes to the Complete section, folded."
                              (me/spec-cockpit--feature-data
                               name (expand-file-name name features-dir) running))
                            (me/spec-cockpit--order
-                            hot-features
-                            (seq-remove (lambda (name) (string-prefix-p "_" name))
-                                        (me/spec--subdirs features-dir)))))
+                            hot-features (me/spec-cockpit--feature-names store))))
          (changes (mapcar (lambda (name)
                             (cons name (me/spec-cockpit--tasks
                                         (expand-file-name name changes-dir) name)))
                           (me/spec-cockpit--order
-                           hot-changes
-                           (seq-remove (lambda (name) (equal name "archive"))
-                                       (me/spec--subdirs changes-dir)))))
+                           hot-changes (me/spec-cockpit--change-names store))))
          (complete-p (lambda (change)
                        (let ((tasks (cdr change)))
                          (and (not (member (car change) hot-changes))
                               (> (plist-get tasks :total) 0)
                               (= (plist-get tasks :done) (plist-get tasks :total))))))
-         (yours-p (lambda (change) ;. the agents are done: every open task waits for the user
-                    (let ((tasks (plist-get (cdr change) :open)))
-                      (and tasks
-                           (not (member (car change) hot-changes))
-                           (seq-every-p #'me/spec-cockpit--user-task-p tasks)))))
+         (yours-p (lambda (change) ;. a change of the current worktree stays among the open ones
+                    (and (not (member (car change) hot-changes))
+                         (me/spec-cockpit--only-yours-p (cdr change)))))
          (focus me/spec-cockpit--focus)
          (linked (me/spec-org-linked))
          (known features) ;. every feature, shown or not: the scope of an item is read from them
@@ -1151,7 +1195,9 @@ SCOPE goes to the Complete section, folded."
        (format " · deliveries %d · " (length deliveries))
        (funcall count "late" late 'error)
        (format " · questions %d · changes open %d · yours %d · complete %d"
-               all-questions (length open) (length yours) (length complete))
+               all-questions (length open)
+               (seq-count (lambda (change) (me/spec-cockpit--only-yours-p (cdr change))) changes) ;. the current worktree's too, as the day panel counts
+               (length complete))
        (and me/spec-cockpit--marked (format " · marked %d" (length me/spec-cockpit--marked)))
        (and focus (concat "   " (propertize "focus: what waits for you" 'face 'warning)))
        "   " (propertize "? keys" 'face 'bold)

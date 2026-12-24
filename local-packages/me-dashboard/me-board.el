@@ -530,14 +530,19 @@ The property `me-board-card' of the line holds the card."
   "Insert the board of the CARDS that pass FILTERS, for WIDTH columns.
 One section per keyword; inside it, one section per project."
   (let* ((shown (seq-filter (lambda (card) (me/board--match-p card filters)) cards))
+         (cancelled (seq-count (lambda (card) (equal (plist-get card :state) "CANCELED")) shown))
+         (inbox (me/daily-inbox-count me/panel-scope)) ;. inbox.org has no cards, so the header says how many wait there
          (sprint (me/board--sprint-range (or (plist-get filters :sprint) 0))))
     (me/panel-header ;. stays in place while the board scrolls
      (propertize "Board" 'face 'bold) "  " (format-time-string "%Y-%m-%d")
      (and sprint (plist-get filters :sprint)
           (format "   sprint %s → %s" (car sprint) (cdr sprint)))
-     (format "   %d tasks · abertas %d · fechadas %d   " (length shown)
+     (format "   %d tasks · abertas %d · fechadas %d" (length shown)
              (seq-count (lambda (card) (not (plist-get card :done))) shown)
-             (seq-count (lambda (card) (plist-get card :done)) shown))
+             (- (seq-count (lambda (card) (plist-get card :done)) shown) cancelled)) ;. dropped is not closed
+     (and (> cancelled 0) (format " · canceladas %d" cancelled))
+     (and (> inbox 0) (format " · %d no Inbox" inbox))
+     "   "
      (me/board--filters-text filters)
      "   " (propertize "? teclas" 'face 'bold))
     (magit-insert-section (board nil nil)

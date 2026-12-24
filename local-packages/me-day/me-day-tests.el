@@ -13,6 +13,8 @@
 (require 'me-day)
 (require 'me-spec-agents) ;. loaded before it is stubbed, else the require of me-day would undo the stub
 
+(require 'me-spec-cockpit) ;. loaded before it is stubbed
+
 (defmacro me-day-tests--with (files &rest body)
   "Run BODY with a temporary Org root holding FILES, an alist (NAME . TEXT).
 Every file whose name does not end in _archive is an agenda file.  Today
@@ -41,6 +43,7 @@ is 2026-12-24 and it is 10:42.  The variable `root' is the directory."
              ;; no agent session or run of the machine counts
              (cl-letf (((symbol-function 'me/spec-agents) #'ignore)
                        ((symbol-function 'me/spec-runs) #'ignore)
+                       ((symbol-function 'me/spec-cockpit-waiting) #'ignore)
                        ((symbol-function 'me/org-file)
                         (lambda (rel) (expand-file-name rel root)))
                        ((symbol-function 'me/org-agenda--categories)
@@ -848,6 +851,64 @@ MINIBUFFER."
 (ert-deftest me-day-areas-carry-the-whole-title ()
   (should (equal '(((rect . ((1 . 2) . (4 . 6))) me-day-0 (help-echo "Título inteiro" pointer hand)))
                  (me/day--map '((1 2 3 4 nil "Título inteiro"))))))
+
+;;; OpenSpec rows and the next action
+
+(ert-deftest me-day-needs-openspec-between-waiting-and-finished ()
+  (me-day-tests--with '(("loja.org" . "* WAIT Resposta do fornecedor\n"))
+    (let ((buffer (current-buffer))
+          (me/spec-store root))
+      (me-day-tests--with-agents
+          (list (list :buffer buffer :dir "/tmp/checkout-v2/" :state 'waiting)
+                (list :buffer buffer :dir "/tmp/relatorios" :state 'finished))
+          nil
+        (cl-flet ((rows (questions changes)
+                    (cl-letf (((symbol-function 'me/spec-cockpit-waiting)
+                               (lambda () (list :questions questions :changes changes))))
+                      (mapcar (lambda (need)
+                                (list (plist-get need :title) (plist-get need :count)
+                                      (plist-get need :target)))
+                              (plist-get (me/day-data) :needs)))))
+          (should (equal `(("checkout-v2" nil ,buffer)
+                           ("36 perguntas" 36 me/spec-cockpit)
+                           ("40 changes" 40 me/spec-cockpit)
+                           ("relatorios" nil ,buffer))
+                         (seq-take (rows 36 40) 4)))
+          (should (equal "Resposta do fornecedor" (car (nth 4 (rows 36 40)))))
+          (should (equal '("checkout-v2" "1 pergunta" "1 change" "relatorios" "Resposta do fornecedor")
+                         (mapcar #'car (rows 1 1))))
+          (should (equal '("checkout-v2" "relatorios" "Resposta do fornecedor")
+                         (mapcar #'car (rows 0 0)))))))))
+
+(ert-deftest me-day-needs-without-openspec-has-no-row-and-no-error ()
+  (me-day-tests--with '(("loja.org" . "* TODO Um\n"))
+    (cl-letf (((symbol-function 'me/spec-cockpit-waiting)
+               (lambda () (error "The store is broken"))))
+      (dolist (store (list nil (expand-file-name "none" root) root))
+        (let ((me/spec-store store)
+              (debug-on-error nil) ;. ERT before 31 binds it, and `with-demoted-errors' would let the error through
+              (inhibit-message t)
+              (me/day--model nil))
+          (should-not (plist-get (me/day-data) :needs)))))))
+
+(ert-deftest me-day-openspec-row-opens-the-cockpit ()
+  (let (opened)
+    (cl-letf (((symbol-function 'me/spec-cockpit)
+               (lambda () (interactive) (setq opened t))))
+      (me/day--open 'me/spec-cockpit)
+      (should opened))))
+
+(ert-deftest me-day-says-when-no-project-has-a-next ()
+  (me-day-tests--with '(("loja.org" . "* TODO Um\n") ("site.org" . "* TODO Dois\n"))
+    (let ((data (me/day-data)))
+      (should (plist-get data :no-next))
+      (should (string-search "sem NEXT" (me/day--text data)))))
+  (me-day-tests--with '(("loja.org" . "* NEXT Um\n") ("site.org" . "* TODO Dois\n"))
+    (let ((data (me/day-data)))
+      (should-not (plist-get data :no-next))
+      (should-not (string-search "sem NEXT" (me/day--text data)))))
+  (me-day-tests--with '()
+    (should-not (plist-get (me/day-data) :no-next))))
 
 (provide 'me-day-tests)
 ;;; me-day-tests.el ends here

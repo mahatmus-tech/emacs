@@ -267,5 +267,28 @@ Bind `root'.  The second sprint starts today, so yesterday is the previous one.
       (should (string-match-p "Do desafio" (buffer-string)))
       (should-not (string-match-p "Sem data" (buffer-string))))))
 
+;;; Header counts
+
+(ert-deftest me-board-header-counts-inbox-and-cancelled-apart ()
+  "The inbox has no cards, so the header says it; a cancelled card is not closed."
+  (me-board-tests--with-root
+    (let ((inbox (expand-file-name "agenda/inbox.org" root))
+          (header (lambda ()
+                    (me/board)
+                    (with-current-buffer "*Board*" header-line-format))))
+      (let ((text (funcall header)))
+        (should (string-search "abertas 2 · fechadas 1   Filtros" text))
+        (should-not (string-search "Inbox" text))
+        (should-not (string-search "canceladas" text)))
+      (with-temp-file inbox
+        (insert "#+TODO: INBOX TODO | DONE\n\n* INBOX Um\n* TODO Dois\n* DONE Três\n"))
+      (with-current-buffer (find-file-noselect (expand-file-name "agenda/work.org" root))
+        (goto-char (point-max))
+        (insert "** CANCELED Largada\nCLOSED: " (format-time-string "[%Y-%m-%d 09:00]") "\n")
+        (let ((inhibit-message t)) (save-buffer)))
+      (setq org-agenda-files (append org-agenda-files (list inbox)))
+      (let ((text (funcall header)))
+        (should (string-search "4 tasks · abertas 2 · fechadas 1 · canceladas 1 · 2 no Inbox   " text))))))
+
 (provide 'me-board-tests)
 ;;; me-board-tests.el ends here

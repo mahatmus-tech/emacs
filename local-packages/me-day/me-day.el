@@ -170,28 +170,6 @@ marker when the file is visited, else nil."
                            closed))))))))))
     (seq-sort-by (lambda (c) (plist-get c :minute)) #'< (nreverse closed))))
 
-(declare-function me/org-file "custom" (relative))
-
-(defun me/day--inbox (scope)
-  "Return how many open tasks of SCOPE the inbox file holds.
-Every state that is not a done one counts, so the captures still to be
-processed do too, which the dashboard model leaves out."
-  (let* ((inbox (me/org-file "agenda/inbox.org"))
-         (file (seq-find (lambda (f) (file-equal-p f inbox)) (org-agenda-files)))
-         (me/panel-scope scope)
-         (count 0))
-    (when file
-      (let ((profile (me/daily--file-profile file)))
-        (me/daily--map-file
-         file
-         (lambda ()
-           (let ((state (org-get-todo-state)))
-             (when (and state
-                        (not (member state org-done-keywords))
-                        (me/panel-scope-p (me/panel-scope-of-heading profile)))
-               (cl-incf count)))))))
-    count))
-
 ;;; Hidden tasks
 
 (defvar me/day-hidden-file (expand-file-name "var/me-day-hidden.eld" user-emacs-directory) ;> the tasks the user put off until tomorrow
@@ -342,15 +320,37 @@ last 14 days.  MORE-TODAY counts the tasks due that did not fit."
 
 (declare-function me/spec-agents "me-spec-agents" ())
 (declare-function me/spec-runs "me-spec-agents" ())
+(declare-function me/spec-cockpit-waiting "me-spec-cockpit" ())
+(defvar me/spec-store)
 
 (defun me/day--path-in-scope-p (dir)
   "Return non-nil when the directory DIR is of the active scope."
   (me/panel-scope-p (or (me/panel-scope-of-path dir) me/panel-scope-default)))
 
+(defun me/day--openspec-needs () ;> one row per kind of thing the cockpit holds for the user, never one per item
+  "Return the rows of what waits in the OpenSpec store, or nil.
+They are of the active `me/panel-scope'.  Without a store there is none;
+an error reading it is only logged, so the panel always opens."
+  (when-let* (((require 'me-spec-cockpit nil t))
+              ((bound-and-true-p me/spec-store))
+              ((file-directory-p me/spec-store))
+              (waiting (with-demoted-errors "Day panel, OpenSpec: %S"
+                         (me/spec-cockpit-waiting))))
+    (cl-loop for (key one many detail) in
+             '((:questions "pergunta" "perguntas" "OpenSpec · esperam sua resposta")
+               (:changes "change" "changes" "OpenSpec · só faltam tarefas suas"))
+             for count = (plist-get waiting key)
+             when (> count 0)
+             collect (list :title (format "%d %s" count (if (= count 1) one many))
+                           :detail detail :level 'notice :count count
+                           :target 'me/spec-cockpit))))
+
 (defun me/day--needs (projects scope)
   "Return what waits for the user, from the agent sessions and PROJECTS.
 Each is (:title :detail :level :target): the sessions of SCOPE that wait
-for an answer, those that finished, then the waiting tasks."
+for an answer, the OpenSpec questions and changes, the sessions that
+finished, then the waiting tasks.  A row that stands for several things
+also has :count."
   (let* ((me/panel-scope scope)
          (agents (and (require 'me-spec-agents nil t) (me/spec-agents)))
          (rows (lambda (state level detail)
@@ -362,6 +362,7 @@ for an answer, those that finished, then the waiting tasks."
                                         :detail detail :level level
                                         :target (plist-get agent :buffer))))))
     (append (funcall rows 'waiting 'alert "agente espera você")
+            (me/day--openspec-needs)
             (funcall rows 'finished 'notice "agente terminou")
             (cl-loop for project in projects
                      nconc (cl-loop for task in (plist-get project :tasks)
@@ -469,7 +470,7 @@ The count is over PROJECTS.  Nil too while the first sprint is to come."
     (let* ((data (me/dashboard-data scope)) ;. first: it visits the files, so the markers read after it live
            (model (list :events (me/day--events scope)
                         :closed (me/day--closed scope)
-                        :inbox (me/day--inbox scope)
+                        :inbox (me/daily-inbox-count scope)
                         :data data)))
       ;; the signature after the read, which visits files
       (setq me/day--model (cons (me/day--signature scope) model))))
@@ -491,6 +492,8 @@ Its keys are listed in the commentary of me-day-draw.el."
           :queue (car queue)
           :more-today (cdr queue)
           :inbox (plist-get model :inbox)
+          :no-next (let ((own (seq-filter (lambda (p) (plist-get p :area)) projects))) ;. files outside the areas are not projects
+                     (and own (not (seq-some (lambda (p) (plist-get p :next)) own))))
           :needs (me/day--needs projects scope)
           :milestones (me/day--milestones projects)
           :sprint (me/day--sprint data projects)
@@ -535,8 +538,9 @@ Its keys are listed in the commentary of me-day-draw.el."
                          (funcall row (format "%d." (1+ i)) (plist-get q :title)
                                   (plist-get q :project) (plist-get q :reason)))
                        (plist-get data :queue)))
-     (format "\nMais para hoje: %d  Inbox: %d\n"
-             (plist-get data :more-today) (plist-get data :inbox))
+     (format "\nMais para hoje: %d  Inbox: %d%s\n"
+             (plist-get data :more-today) (plist-get data :inbox)
+             (if (plist-get data :no-next) "  sem NEXT" ""))
      (me/day--section
       "Precisa de você"
       (mapcar (lambda (n) (funcall row (plist-get n :title) (plist-get n :detail)))
@@ -642,7 +646,8 @@ watches the width."
 (declare-function org-fold-show-context "org-fold" (&optional key))
 
 (defun me/day--open (target)
-  "Show TARGET, a marker or a buffer, in another window."
+  "Show TARGET, a marker or a buffer, in another window.
+A command is called instead, to show what it shows."
   (cond ((and (markerp target) (marker-buffer target))
          (pop-to-buffer (marker-buffer target))
          (widen)
@@ -650,6 +655,7 @@ watches the width."
          (org-fold-show-context 'agenda)
          (recenter))
         ((buffer-live-p target) (pop-to-buffer target))
+        ((and (symbolp target) (commandp target)) (call-interactively target))
         (t (message "Nada para abrir aqui"))))
 
 (defun me/day-open-current ()
