@@ -1,8 +1,8 @@
 EMACS    ?= emacs
 PKG      := me-day
 # me-day-draw.el is the pure drawing; it loads without Org or a panel.
-FILES    := me-day-draw.el me-day.el
-TESTS    := me-day-draw-tests.el me-day-tests.el
+FILES    := me-day-draw.el me-day.el me-day-decide.el
+TESTS    := me-day-draw-tests.el me-day-tests.el me-day-decide-tests.el
 # The panel reads what the dashboard, the daily and the cockpit read, and
 # shares its tabs, keys and header line through me-panel.
 DEPS     := -L . -L ../me-dashboard -L ../me-meeting -L ../me-task -L ../me-spec -L ../me-panel

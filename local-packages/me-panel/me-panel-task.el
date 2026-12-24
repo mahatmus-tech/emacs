@@ -28,6 +28,7 @@
 (require 'seq)
 (require 'subr-x)
 (require 'me-panel)
+(require 'cl-lib)
 
 ;;; The task at point
 
@@ -113,6 +114,31 @@ heading is archived, comes from the calendar or is no longer there."
   (me/panel-redraw-all)
   (user-error "A task mudou de lugar; repita a tecla"))
 
+;;; The marked tasks
+
+(defun me/panel-task-toggle-mark ()
+  "Mark the task at point, or unmark it; refuse one that cannot be changed."
+  (pcase-let* ((task (me/panel-task--choose))
+               (`(,title . ,place) task)
+               (marked (seq-find (lambda (mark) (me/panel--same-task-p mark task))
+                                 me/panel--marks)))
+    (if marked
+        (setq me/panel--marks (delq marked me/panel--marks))
+      (me/panel-task--resolve title place)
+      (setq me/panel--marks (append me/panel--marks (list task))))))
+
+(defun me/panel-task--marked ()
+  "Return the marked tasks as (TITLE . MARKER), each one checked, or nil.
+A mark that cannot be changed signals a `user-error' that names it, so
+nothing is asked nor written."
+  (mapcar (lambda (mark)
+            (condition-case error
+                (let ((marker (me/panel-task--resolve (car mark) (cdr mark))))
+                  (set-marker-insertion-type marker t) ;. what another task of the batch writes before the heading goes before the marker too
+                  (cons (car mark) marker))
+              (user-error (user-error "%s: %s" (car mark) (cadr error)))))
+          me/panel--marks))
+
 ;;; The note
 
 ;; Org asks for a note in a window of its own, in a later command.  These
@@ -136,12 +162,17 @@ heading is archived, comes from the calendar or is no longer there."
   (remove-hook 'post-command-hook 'org-add-log-note)
   (setq org-log-setup nil))
 
+(defvar me/panel-task--note nil
+  "The note typed during the current action, kept for its other tasks.")
+
 (defun me/panel-task--store-note ()
   "Ask in one line for the note Org wants, if any, and store it now."
   (when org-log-setup
     (me/panel-task--drop-note)
     (let ((text (if (memq org-log-note-how '(time state)) "" ;. only the log line
-                  (read-string (me/panel-task--note-prompt)))))
+                  (or me/panel-task--note
+                      (setq me/panel-task--note
+                            (read-string (me/panel-task--note-prompt)))))))
       (setq org-log-note-window-configuration (current-window-configuration))
       (move-marker org-log-note-return-to (point))
       (with-current-buffer (generate-new-buffer " *me-panel-note*") ;. Org kills it
@@ -189,26 +220,53 @@ them, SAVED the ones it saved and CLOCK the clock it found running.")
         (let ((inhibit-message t))
           (save-buffer))))))
 
-(defun me/panel-task--act (title marker function &optional buffers forget)
+(defun me/panel-task--each (markers function)
+  "Call FUNCTION on each task at MARKERS; return (WORDS . CHANGED).
+WORDS are what the last call returned and CHANGED how many calls wrote
+something.  With several tasks an error names the one it happened at."
+  (let ((changed 0) said)
+    (dolist (marker markers (cons said changed))
+      (let ((name (and (cdr markers) ;. only a batch names it; one task may be a line of any file
+                       (org-with-point-at marker
+                         (me/panel-task--shown (org-get-heading t t t t) marker))))
+            (tick (buffer-chars-modified-tick (marker-buffer marker))))
+        (condition-case error
+            (org-with-point-at marker
+              (setq said (funcall function))
+              (me/panel-task--store-note))
+          (error (if (cdr markers)
+                     (user-error "%s: %s" name (error-message-string error))
+                   (signal (car error) (cdr error)))))
+        (unless (= tick (buffer-chars-modified-tick (marker-buffer marker)))
+          (cl-incf changed))))))
+
+(defun me/panel-task--act (title marker function &optional buffers forget extra)
   "Call FUNCTION on the task TITLE at MARKER, save, draw and say what was done.
 FUNCTION returns the words for what it did.  BUFFERS are the other
 buffers it may change.  An error or \\`C-g' leaves every buffer as it
 was; a buffer that had unsaved edits is changed but not saved.  The
-action is kept for `me/panel-undo' unless FORGET is non-nil."
-  (let* ((buffers (delete-dups (cons (marker-buffer marker) (copy-sequence buffers))))
+action is kept for `me/panel-undo' unless FORGET is non-nil.
+
+MARKER may be a list, the marked tasks: FUNCTION is called at each one,
+TITLE is not used, the marks go when all succeeded and the message says
+how many changed, EXTRA more for those moved along with another."
+  (let* ((batch (listp marker))
+         (markers (if batch marker (list marker)))
+         (panel (current-buffer))
+         (me/panel-task--note nil)
+         (buffers (delete-dups (append (mapcar #'marker-buffer markers)
+                                       (copy-sequence buffers))))
          (dirty (seq-filter #'buffer-modified-p buffers))
          (clean (seq-difference buffers dirty))
          (ticks (mapcar #'buffer-chars-modified-tick buffers))
          (clock (me/panel-task--clock buffers))
          (group (mapcan #'prepare-change-group buffers))
-         said done)
+         result done)
     (unwind-protect
         (progn
           (activate-change-group group)
           (let ((org-loop-over-headlines-in-active-region nil))
-            (org-with-point-at marker
-              (setq said (funcall function))
-              (me/panel-task--store-note)))
+            (setq result (me/panel-task--each markers function)))
           (setq done t))
       (unless done
         (me/panel-task--drop-note)
@@ -216,6 +274,11 @@ action is kept for `me/panel-undo' unless FORGET is non-nil."
         (when clock (me/panel-task--restore-clock clock))))
     (accept-change-group group)
     (me/panel-task--save clean)
+    (when batch
+      (let ((n (+ (cdr result) (or extra 0))))
+        (setq title (format "%d task%s" n (if (= n 1) "" "s"))))
+      (with-current-buffer panel
+        (setq me/panel--marks nil)))
     (unless (or forget
                 (equal ticks (mapcar #'buffer-chars-modified-tick buffers))) ;. nothing changed
       (setq me/panel-task--last
@@ -224,7 +287,11 @@ action is kept for `me/panel-undo' unless FORGET is non-nil."
                           buffers)
                   clean clock)))
     (me/panel-redraw-all)
-    (message "%s: %s%s" title said
+    (when batch ;. after the redraw: the rows drawn before point to places that are gone
+      (with-current-buffer panel
+        (when me/panel-marks-function
+          (funcall me/panel-marks-function))))
+    (message "%s: %s%s" title (car result)
              (if dirty " (não salvo: o arquivo tinha edições suas)" ""))))
 
 (defun me/panel-task--untouched-p (ticks group)
@@ -263,88 +330,178 @@ GROUP is its change group, which needs the undo history still there."
 
 ;;; The commands
 
-(defun me/panel-task--run (function)
-  "Choose and check the task at point, then call FUNCTION on it and save."
-  (pcase-let* ((`(,title . ,place) (me/panel-task--choose))
-               (marker (me/panel-task--resolve title place)))
-    (me/panel-task--act (me/panel-task--shown title marker) marker function)))
+;; With marks a command acts on all of them: it asks its value once and
+;; then gives it to each task.  Without, it asks as Org does.
+
+(defun me/panel-task--run (one several)
+  "Act on the marked tasks, or on the task at point, and save.
+ONE is called on the task at point.  With marks, SEVERAL is called once
+with their (TITLE . MARKER) list, to ask the value, and returns the
+function for each task."
+  (if me/panel--marks
+      (let ((tasks (me/panel-task--marked)))
+        (me/panel-task--act nil (mapcar #'cdr tasks) (funcall several tasks)))
+    (pcase-let* ((`(,title . ,place) (me/panel-task--choose))
+                 (marker (me/panel-task--resolve title place)))
+      (me/panel-task--act (me/panel-task--shown title marker) marker one))))
 
 (defun me/panel-task--shown (title marker)
   "Return TITLE, of the heading at MARKER, without its keyword and ID."
   (org-with-point-at marker
     (me/panel-task--title title (org-entry-get nil "TASK_REF"))))
 
+(defun me/panel-task--state-said ()
+  "Return the words for the state of the task at point."
+  (format "estado %s" (or (org-get-todo-state) "nenhum")))
+
+(defun me/panel-task--common-states (tasks)
+  "Return the states every one of TASKS, (TITLE . MARKER), can have."
+  (seq-reduce (lambda (states task)
+                (let ((own (buffer-local-value 'org-todo-keywords-1
+                                               (marker-buffer (cdr task)))))
+                  (seq-filter (lambda (state) (member state own)) states)))
+              (cdr tasks)
+              (buffer-local-value 'org-todo-keywords-1 (marker-buffer (cdar tasks)))))
+
 ;;;###autoload
 (defun me/panel-task-state ()
-  "Change the state of the Org task at point."
+  "Change the state of the marked tasks, or of the Org task at point."
   (interactive)
   (me/panel-task--run
    (lambda ()
      (call-interactively #'org-todo)
-     (format "estado %s" (or (org-get-todo-state) "nenhum")))))
+     (me/panel-task--state-said))
+   (lambda (tasks)
+     (let ((state (completing-read "Estado: "
+                                   (or (me/panel-task--common-states tasks)
+                                       (user-error "As tasks marcadas não têm um estado em comum"))
+                                   nil t)))
+       (lambda ()
+         (unless (equal state (org-get-todo-state))
+           (org-todo state))
+         (format "estado %s" state))))))
 
-(defun me/panel-task--date (command name property)
-  "Call COMMAND, which sets the date NAME kept in PROPERTY, on the task at point."
-  (me/panel-task--run
-   (lambda ()
-     (call-interactively command) ;. it reads the prefix argument: \\`C-u' removes the date
-     (if-let* ((stamp (org-entry-get nil property)))
-         (format "%s %s" name stamp)
-       (format "sem %s" name)))))
+(defun me/panel-task--date (command name property prompt)
+  "Call COMMAND, which sets the date NAME kept in PROPERTY.
+PROMPT asks the date of several tasks."
+  (let ((said (lambda ()
+                (if-let* ((stamp (org-entry-get nil property)))
+                    (format "%s %s" name stamp)
+                  (format "sem %s" name)))))
+    (me/panel-task--run
+     (lambda ()
+       (call-interactively command) ;. it reads the prefix argument: \\`C-u' removes the date
+       (funcall said))
+     (lambda (_)
+       (let* ((remove current-prefix-arg)
+              (date (unless remove (org-read-date nil nil nil prompt))))
+         (lambda ()
+           (funcall command remove date)
+           (funcall said)))))))
 
 ;;;###autoload
 (defun me/panel-task-schedule ()
-  "Schedule the Org task at point; with \\`C-u', remove the date."
+  "Schedule the marked tasks or the one at point; with \\`C-u', remove the date."
   (interactive)
-  (me/panel-task--date #'org-schedule "agendamento" "SCHEDULED"))
+  (me/panel-task--date #'org-schedule "agendamento" "SCHEDULED" "Agendar: "))
 
 ;;;###autoload
 (defun me/panel-task-deadline ()
-  "Set the deadline of the Org task at point; with \\`C-u', remove it."
+  "Set the deadline of the marked tasks or of the one at point.
+With \\`C-u', remove it."
   (interactive)
-  (me/panel-task--date #'org-deadline "prazo" "DEADLINE"))
+  (me/panel-task--date #'org-deadline "prazo" "DEADLINE" "Prazo: "))
 
 ;;;###autoload
 (defun me/panel-task-priority ()
-  "Change the priority of the Org task at point."
+  "Change the priority of the marked tasks or of the Org task at point."
   (interactive)
-  (me/panel-task--run
-   (lambda ()
-     (call-interactively #'org-priority)
-     (if-let* ((priority (org-entry-get nil "PRIORITY")))
-         (format "prioridade %s" priority)
-       "prioridade mudada"))))
+  (let ((said (lambda ()
+                (if-let* ((priority (org-entry-get nil "PRIORITY")))
+                    (format "prioridade %s" priority)
+                  "prioridade mudada"))))
+    (me/panel-task--run
+     (lambda ()
+       (call-interactively #'org-priority)
+       (funcall said))
+     (lambda (_)
+       (let ((char (read-char-exclusive
+                    (format "Prioridade %c-%c, espaço remove: "
+                            org-priority-highest org-priority-lowest))))
+         (lambda ()
+           (org-priority (if (eq char ?\s) 'remove (upcase char)))
+           (funcall said)))))))
 
 ;;;###autoload
 (defun me/panel-task-note ()
-  "Add a note to the Org task at point."
+  "Add a note to the marked tasks or to the Org task at point."
   (interactive)
-  (me/panel-task--run
-   (lambda ()
-     (org-add-note)
-     "nota registrada")))
+  (let ((note (lambda ()
+                (org-add-note)
+                "nota registrada")))
+    (me/panel-task--run note (lambda (_) note))))
 
-;;;###autoload
-(defun me/panel-task-refile ()
-  "Refile the Org task at point to one of the refile targets."
-  (interactive)
-  (pcase-let* ((`(,title . ,place) (me/panel-task--choose))
-               (marker (me/panel-task--resolve title place))
-               (shown (me/panel-task--shown title marker))
-               ;; asked first, so the change group holds the target's buffer too
-               (rfloc (org-with-point-at marker
-                        (let ((org-refile-allow-creating-parent-nodes nil)) ;. a new parent would be written outside the group
-                          (org-refile-get-location "Refile"))))
-               (file (or (nth 1 rfloc) (user-error "Não é um destino")))
-               (target (or (find-buffer-visiting file) (find-file-noselect file))))
+(defun me/panel-task--destination (marker)
+  "Ask where to refile the task at MARKER; return (RFLOC . BUFFER)."
+  (let* ((rfloc (org-with-point-at marker
+                  (let ((org-refile-allow-creating-parent-nodes nil)) ;. a new parent would be written outside the group
+                    (org-refile-get-location "Refile"))))
+         (file (or (nth 1 rfloc) (user-error "Não é um destino")))
+         (target (or (find-buffer-visiting file) (find-file-noselect file))))
     (unless (verify-visited-file-modtime target) ;. the position in RFLOC is of the old text
       (me/panel-task--fresh target)
       (user-error "O destino mudou no disco; repita a tecla"))
-    (me/panel-task--act shown marker
+    (cons rfloc target)))
+
+(defun me/panel-task--refile (rfloc)
+  "Move the task at point to RFLOC and return the words for it."
+  (org-refile nil nil rfloc)
+  (format "movida para %s" (car rfloc)))
+
+(defun me/panel-task--below-p (marker markers)
+  "Non-nil when the heading at MARKER is below the one of another of MARKERS."
+  (seq-some (lambda (other)
+              (and (eq (marker-buffer other) (marker-buffer marker))
+                   (< other marker)
+                   (org-with-point-at other
+                     (< marker (save-excursion (org-end-of-subtree t t))))))
+            markers))
+
+(defun me/panel-task--refile-marked ()
+  "Move the marked tasks to one target, keeping their order.
+A task below another marked one moves with it."
+  (let* ((all (mapcar #'cdr (me/panel-task--marked)))
+         (files (delete-dups (mapcar #'marker-buffer all)))
+         (markers (seq-sort-by (lambda (marker)
+                                 (+ (* (seq-position files (marker-buffer marker)) (expt 2 40))
+                                    (marker-position marker)))
+                               #'<
+                               (seq-remove (lambda (marker) (me/panel-task--below-p marker all)) all)))
+         (destination (me/panel-task--destination (car markers)))
+         (rfloc (car destination))
+         (target (with-current-buffer (cdr destination) ;. each move shifts the target
+                   (and (nth 3 rfloc) (copy-marker (nth 3 rfloc) t)))))
+    (me/panel-task--act nil (if org-reverse-note-order (nreverse markers) markers)
                         (lambda ()
-                          (org-refile nil nil rfloc)
-                          (format "movida para %s" (car rfloc)))
-                        (list target))))
+                          (me/panel-task--refile
+                           (list (nth 0 rfloc) (nth 1 rfloc) (nth 2 rfloc)
+                                 (and target (marker-position target)))))
+                        (list (cdr destination)) nil
+                        (- (length all) (length markers)))))
+
+;;;###autoload
+(defun me/panel-task-refile ()
+  "Refile the marked tasks, or the one at point, to one of the refile targets."
+  (interactive)
+  (if me/panel--marks
+      (me/panel-task--refile-marked)
+    (pcase-let* ((`(,title . ,place) (me/panel-task--choose))
+                 (marker (me/panel-task--resolve title place))
+                 (shown (me/panel-task--shown title marker))
+                 (`(,rfloc . ,target) (me/panel-task--destination marker))) ;. asked first, so the change group holds the target's buffer too
+      (me/panel-task--act shown marker
+                          (lambda () (me/panel-task--refile rfloc))
+                          (list target)))))
 
 ;;;###autoload
 (defun me/panel-task-clock ()

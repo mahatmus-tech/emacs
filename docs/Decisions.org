@@ -1,0 +1,46 @@
+#+TITLE: Zerar: One Decision at a Time
+#+OPTIONS: toc:2 num:nil
+
+Back to [[file:Home.org][Home]].
+
+=v z= from any panel (or a count of the [[file:Day-Panel.org][day panel]]) runs ~me/decide~ and opens =*Zerar*=: what waits for a decision of yours, one item at a time, with what you need to decide it and the keys that do it. The next item comes when the one shown is decided. The panel is in =local-packages/me-day/me-day-decide.el=; its text is in Portuguese.
+
+* What is in the queue
+
+In this order, for the active [[file:Dashboard-and-Board.org::*Panel keys][scope]]:
+
+1. Claude sessions waiting for an answer.
+2. OpenSpec questions that are pending, or that the supervisor decided and you have not reviewed.
+3. OpenSpec changes whose open tasks are all =(user)=.
+4. Sessions that finished.
+5. Late tasks and milestones.
+6. Open tasks of the inbox file, late ones first.
+7. Tasks in =WAIT=.
+
+The day panel's /Precisa de você/ tile counts the same queue, kind by kind.
+
+* Keys
+
+Every [[file:Keybindings.org::*Panels (day, zerar, dashboard, board, cockpit, daily)][key of the panels]] keeps its meaning here. =n= and =p= skip to the next and the previous item, going round, and =j= picks one by its title. =/= shows one kind only and =c= all of them again. =RET=, =o= and =SPC= open the source: the session, the question on its answer line, the =tasks.md= on its first open task, or the Org heading.
+
+| Item                        | Decided with                                                                                   |
+|-----------------------------+------------------------------------------------------------------------------------------------|
+| Question under review       | =y= accepts the decision, =e= asks for your answer in the minibuffer                           |
+| Pending question            | =e= answers it                                                                                 |
+| Change with your tasks      | =y= confirms the first open =(user)= task; the change stays until none is open                 |
+| Late, inbox or =WAIT= task  | The [[file:Keybindings.org::*Task keys in the panels][task keys]]; =m= marks several, and one command then acts on all of them |
+| Session                     | =RET= goes to it                                                                               |
+
+A change of state, a new date or a refile moves to the next item. A note, a priority or the clock keeps it. =u= takes the last action back and shows its item again.
+
+*An answer is not followed by itself.* =y= and =e= only write =decisions.md=: the work goes on after you run =/opsx-supervisor <feature>= again, and the message after =e= says which feature.
+
+Nothing is written when the item was decided meanwhile (by a session, or in another buffer): the panel says it no longer waits and shows the next one.
+
+* Round
+
+A round lasts while the =*Zerar*= buffer lives: the header says how many items wait, how many were decided in it and how many are put off. Leaving the panel and coming back goes on with it. Opening a kind from the day panel starts a new round with only that kind. The panel is read again after each action, on =g= and when the window or the theme changes, never while you read.
+
+* Putting off
+
+=x x= leaves the item out until tomorrow, also after a restart; it still counts in the header and in the day panel. A session cannot be put off. Putting off writes no Org file and nothing in the OpenSpec store: the choice is kept in ~me/day-hidden-file~, shared with the queue of the day panel.

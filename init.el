@@ -839,7 +839,9 @@
   :load-path ("local-packages/me-day" "local-packages/me-dashboard" "local-packages/me-meeting"
               "local-packages/me-task" "local-packages/me-spec" "local-packages/me-panel") ;. me-day reads through the dashboard and the meeting readers; me-spec gives the agents
   :commands me/day ;. autoload only: nothing loads until C-c h
-  :bind ("C-c h" . me/day))
+  :bind ("C-c h" . me/day)
+  :init
+  (autoload 'me/decide "me-day-decide" nil t)) ;. its own file: the panel that shows the queue one decision at a time (C-c h, then v z)
 
 (use-package me-dashboard ;> project dashboard: milestones, risk, burn-up — buffer (C-c D), HTML block and agenda view D
   :straight nil ;. local package — local-packages/me-dashboard

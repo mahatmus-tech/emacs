@@ -622,6 +622,17 @@ That is the one of an Org task row, or all those of a delivery."
                         (t (format "%dd left" days))))
           (cond ((< days 0) 'error) ((<= days 3) 'warning) (t 'shadow)))))
 
+;;; Marks
+
+(defun me/spec-cockpit--row-task ()
+  "Return the Org task of the row at point, as a list, or nil.
+Only its own row: a delivery offers its tasks to the task keys, but \\`m'
+on its heading marks the change."
+  (when-let* ((section (magit-current-section))
+              ((eq (oref section type) 'orgtask))
+              (task (get-text-property (oref section start) 'me/spec-cockpit-task)))
+    (list task)))
+
 ;;; Scope
 
 ;; The company or context of each item (`me/panel-scope').  Scopes are read
@@ -698,9 +709,10 @@ Without an active scope return ITEMS and call nothing."
               (me/spec--subdirs (expand-file-name "changes" store))))
 
 (defun me/spec-cockpit-waiting () ;> what the header counts, for the day panel: no report, git or process is read
-  "Return (:questions N :changes N), what of the store waits for the user.
-The questions are those the features of the active `me/panel-scope' ask;
-the changes are those of that scope whose open tasks are all of the user."
+  "Return (:questions ITEMS :changes ITEMS), what of the store waits for the user.
+The questions are the items of `me/spec-cockpit--pending' of the features
+of the active `me/panel-scope'; the changes are those of that scope whose
+open tasks are all of the user, each (:change NAME :open ITEMS)."
   (let* ((store (me/spec--store))
          (features (mapcar (lambda (name)
                              (let* ((dir (expand-file-name (concat "features/" name) store))
@@ -716,16 +728,17 @@ the changes are those of that scope whose open tasks are all of the user."
          (changes (me/spec-cockpit--in-scope
                    (lambda (name) (me/spec-cockpit--change-scope name linked features))
                    (me/spec-cockpit--change-names store))))
-    (list :questions (seq-reduce (lambda (sum feature)
-                                   (+ sum (length (me/spec-cockpit--pending
-                                                   (plist-get feature :dir)
-                                                   (plist-get feature :name)))))
-                                 shown 0)
-          :changes (seq-count (lambda (name)
-                                (me/spec-cockpit--only-yours-p
-                                 (me/spec-cockpit--tasks
-                                  (expand-file-name (concat "changes/" name) store) name)))
-                              changes))))
+    (list :questions (mapcan (lambda (feature)
+                               (me/spec-cockpit--pending (plist-get feature :dir)
+                                                         (plist-get feature :name)))
+                             shown)
+          :changes (delq nil (mapcar (lambda (name)
+                                       (let ((tasks (me/spec-cockpit--tasks
+                                                     (expand-file-name (concat "changes/" name) store)
+                                                     name)))
+                                         (and (me/spec-cockpit--only-yours-p tasks)
+                                              (list :change name :open (plist-get tasks :open)))))
+                                     changes)))))
 
 (defun me/spec-cockpit--feature-data (name dir running)
   "Return the plist of feature NAME read from DIR.
@@ -1375,7 +1388,8 @@ line number when the entry is gone.  Outside the cockpit buffer signal a
     (me/panel-keeping-point
       (erase-buffer)
       (me/spec-cockpit--insert (me/spec--store) me/spec-cockpit--scope
-                               (me/spec-cockpit--running)))))
+                               (me/spec-cockpit--running))))
+  (me/panel-show-marks))
 
 (defun me/spec-cockpit-visit ()
   "Show the rendered source of the entry at point.
@@ -1541,43 +1555,119 @@ linked task signals a `user-error' that points to the t key."
      (me/spec-agents--choose "Notion in session: " (nth 1 place))
      (apply #'me/spec-cockpit--notion-text (append place (list change))))))
 
+;;;; Writes to the store
+
+;; A decision goes through the shared task action (`me/panel-task--act'),
+;; so \\`u' takes it back.  The item is read again from the buffer about to
+;; be written, which may hold edits its file has not.
+
+(declare-function me/panel-task--fresh "me-panel-task" (buffer))
+(declare-function me/panel-task--act "me-panel-task"
+                  (title marker function &optional buffers forget extra))
+
+(defun me/spec-cockpit--refuse (format &rest args)
+  "Draw the panels again and signal a `user-error' of FORMAT and ARGS."
+  (me/panel-redraw-all)
+  (apply #'user-error format args))
+
+(defun me/spec-cockpit--write (item parse function)
+  "Call FUNCTION at the block of ITEM in the buffer of its file, then save.
+PARSE is the parser of that buffer, as `me/spec--decisions-in-buffer'.
+FUNCTION gets the start and the end of the block and returns the words
+for what it wrote.  Return them, saying so when the buffer had unsaved
+edits and was not saved.  Signal a `user-error' when ITEM is gone."
+  (require 'me-panel-task)
+  (let* ((file (plist-get item :source))
+         (id (plist-get item :id))
+         (buffer (or (find-buffer-visiting file) ;. `find-file-noselect' asks a question about a file changed on disk
+                     (if (file-exists-p file)
+                         (find-file-noselect file)
+                       (me/spec-cockpit--refuse "%s is gone from %s" id file)))))
+    (me/panel-task--fresh buffer)
+    (with-current-buffer buffer
+      (let ((dirty (buffer-modified-p))
+            said)
+        (me/panel-task--act
+         (format "%s %s" (plist-get item :owner) id)
+         (copy-marker (point-min))
+         (lambda ()
+           (let ((now (or (seq-find (lambda (new)
+                                      (and (equal (plist-get new :id) id)
+                                           (eq (plist-get new :kind) (plist-get item :kind))))
+                                    (save-excursion
+                                      (funcall parse file (plist-get item :owner))))
+                          (me/spec-cockpit--refuse "%s is gone from %s" id file))))
+             (setq said (funcall function (plist-get now :start)
+                                 (copy-marker (plist-get now :end)))))))
+        (concat said (if dirty " (não salvo: o arquivo tinha edições suas)" ""))))))
+
 (defun me/spec-cockpit--accept-item (item)
   "Mark the decision of question ITEM as accepted by the user, in its file.
 The \"- Answer: decided by ..., pending the user's review\" line becomes
 \"- Answer: accepted by the user (YYYY-MM-DD)\"; its Decision line stays.
 A round block holds several such lines: only the first is accepted.
-The file is saved through its buffer, so an open buffer of it stays
-current.  Return a message naming the decision accepted (its D id, from
-the \"- Dn:\" line above or the \"- Decision: Dn\" line below) and how
-many more of the block wait.  Signal a `user-error' when the question
-waits for an answer rather than a review."
-  (let ((fresh (or (me/spec--current-item item)
-                   (user-error "%s is gone from %s" (plist-get item :id) (plist-get item :source))))
-        (id (plist-get item :id)))
-    (with-current-buffer (find-file-noselect (plist-get fresh :source))
-      (save-excursion
-        (save-restriction
-          (widen)
-          (goto-char (point-min))
-          (forward-line (plist-get fresh :line))
-          (let ((end (save-excursion
-                       (if (re-search-forward "^## " nil t) (copy-marker (match-beginning 0)) (point-max-marker))))
-                decision)
-            (unless (re-search-forward me/spec-cockpit--review-re end t)
-              (user-error "%s has no decision to accept; e to answer it" id))
-            (replace-match (format-time-string "- Answer: accepted by the user (%F)") t t)
-            (setq decision
-                  (save-excursion
-                    (or (and (zerop (forward-line -1)) ;. round block: "- D72: ..." sits right above
-                             (looking-at "^- \\(D[0-9]+\\):") (match-string-no-properties 1))
-                        (and (zerop (forward-line 2)) ;. question block: "- Decision: D14 ..." right below
-                             (looking-at "^- Decision: \\(D[0-9]+\\)") (match-string-no-properties 1)))))
-            (save-buffer)
-            (let ((left (me/spec-cockpit--count-reviews
-                         (buffer-substring-no-properties (point) end))))
-              (concat (format "%s accepted" (or decision id))
-                      (and decision (format " (%s)" id))
-                      (if (> left 0) (format "; %d more to review" left) "")))))))))
+Return a message naming the decision accepted (its D id, from the
+\"- Dn:\" line above or the \"- Decision: Dn\" line below) and how many
+more of the block wait.  Signal a `user-error' when the question waits
+for an answer rather than a review."
+  (let ((id (plist-get item :id)))
+    (me/spec-cockpit--write
+     item #'me/spec--decisions-in-buffer
+     (lambda (start end)
+       (goto-char start)
+       (unless (re-search-forward me/spec-cockpit--review-re end t)
+         (me/spec-cockpit--refuse "%s has no decision to accept; e to answer it" id))
+       (replace-match (format-time-string "- Answer: accepted by the user (%F)") t t)
+       (let ((decision
+              (save-excursion
+                (or (and (zerop (forward-line -1)) ;. round block: "- D72: ..." sits right above
+                         (looking-at "^- \\(D[0-9]+\\):") (match-string-no-properties 1))
+                    (and (zerop (forward-line 2)) ;. question block: "- Decision: D14 ..." right below
+                         (looking-at "^- Decision: \\(D[0-9]+\\)") (match-string-no-properties 1)))))
+             (left (me/spec-cockpit--count-reviews (buffer-substring-no-properties (point) end))))
+         (concat (format "%s accepted" (or decision id))
+                 (and decision (format " (%s)" id))
+                 (if (> left 0) (format "; %d more to review" left) "")))))))
+
+(defun me/spec-cockpit--answer-item (item text)
+  "Write TEXT as the user's answer to the question ITEM, in its file.
+It takes the first answer line that waits: one to review, else a pending
+one.  An empty TEXT writes nothing and returns nil.  Else return the
+message, which names the feature to supervise again."
+  (let ((answer (string-join (split-string text) " ")))
+    (unless (string-empty-p answer)
+      (me/spec-cockpit--write
+       item #'me/spec--decisions-in-buffer
+       (lambda (start end)
+         (goto-char start)
+         (unless (or (re-search-forward me/spec-cockpit--review-re end t)
+                     (re-search-forward "^- Answer: pending.*$" end t))
+           (me/spec-cockpit--refuse "%s já não espera resposta" (plist-get item :id)))
+         (replace-match (format "- Answer: the user, %s: \"%s\"" (format-time-string "%F") answer)
+                        t t)
+         (format "rode /opsx-supervisor %s para seguir a resposta" (plist-get item :owner)))))))
+
+(defun me/spec-cockpit--confirm-task (item)
+  "Check the task ITEM of a change as confirmed by the user, with its evidence.
+Only an open \"(user)\" task is checked: else signal a `user-error'.  The
+evidence line closes the block, before the next task or heading, where
+the verify script of opsx-autopilot looks for it."
+  (let ((id (plist-get item :id)))
+    (me/spec-cockpit--write
+     item #'me/spec--tasks-in-buffer
+     (lambda (start _end)
+       (goto-char start)
+       (unless (looking-at "- \\[\\( \\)\\] [0-9.]+ (user) ")
+         (me/spec-cockpit--refuse "%s não é uma tarefa sua em aberto" id))
+       (replace-match "x" t t nil 1)
+       (forward-line 1)
+       (goto-char (if (re-search-forward "^\\(?:#\\|- \\[\\)" nil t)
+                      (match-beginning 0)
+                    (point-max)))
+       (skip-chars-backward " \t\n")
+       (end-of-line)
+       (insert (format-time-string "\n  - Evidence: confirmed by the user (%F)"))
+       (format "tarefa %s confirmada" id)))))
 
 (defun me/spec-cockpit-accept ()
   "Accept the decision the supervisor or Claude took on the question at point.
@@ -1949,7 +2039,8 @@ existing worktree there is reused."
   "Major mode of the OpenSpec cockpit buffer.
 The keys are those of every panel (`me/panel-mode'); \\`y' accepts the
 decision the supervisor took on a question marked review, \\`e' visits a
-question or a task to answer it, and \\`m' marks changes for the archive.
+question or a task to answer it, and \\`m' marks an Org task for the task
+keys, or else the change at point for the archive.
 \\`/' filters: the focus view (`me/spec-cockpit-focus') and the sprint
 window of Deliveries (`me/spec-cockpit-sprint').  \\`x' opens what only
 the cockpit does on the change, feature or session at point, listed in
@@ -1962,7 +2053,9 @@ The buffer never writes to the store; \\`x t' writes only the Org task file.
 It is drawn again when its window gets wider or narrower or its font
 another size, so the rows keep fitting (`me/panel-mode'), and when a
 session changes state or a store file changes (`me/spec-cockpit--watch')."
-  (setq-local me/panel-visit-function #'me/spec-cockpit-visit
+  (setq-local me/panel-marks-function #'me/panel-show-marks
+              me/panel-mark-rows-function #'me/spec-cockpit--row-task
+              me/panel-visit-function #'me/spec-cockpit-visit
               me/panel-task-function #'me/spec-cockpit--tasks-at-point
               me/panel-filter-menu 'me/spec-cockpit-filters
               me/panel-clear-function #'me/spec-cockpit-clear

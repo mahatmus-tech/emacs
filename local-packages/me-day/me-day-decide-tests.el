@@ -1,0 +1,393 @@
+;;; me-day-decide-tests.el --- Tests for me-day-decide -*- lexical-binding: t -*-
+
+;;; Commentary:
+
+;; The queue of decisions.  It runs on the temporary Org root of
+;; me-day-tests.el, with an OpenSpec store of its own in that root.
+
+;;; Code:
+
+(require 'ert)
+(require 'cl-lib)
+(require 'me-day-tests)
+(require 'me-day-decide)
+
+(defconst me-day-decide-tests--files
+  '(("inbox.org" . "#+TODO: INBOX TODO | DONE\n\n* TODO Sem data\n* TODO Ligar ao banco\nSCHEDULED: <2026-12-23 Wed>\n* INBOX Captura\n")
+    ("loja.org" . "* TODO Lançar loja :milestone:\nDEADLINE: <2026-12-22 Tue>\n** TODO Cadastrar produto\n* TODO Pagar boleto\nSCHEDULED: <2026-12-21 Mon>\n* TODO Para depois\nSCHEDULED: <2999-01-01 Tue>\n* WAIT Resposta do fornecedor\n"))
+  "An inbox and a project with a late milestone, a late task and a waiting one.")
+
+(defmacro me-day-decide-tests--with (files &rest body)
+  "Run BODY as `me-day-tests--with' FILES, inbox.org moved to the inbox."
+  (declare (indent 1))
+  `(me-day-tests--with ,files
+     (let ((inbox (expand-file-name "agenda/inbox.org" root))
+           (flat (expand-file-name "inbox.org" root)))
+       (make-directory (file-name-directory inbox))
+       (rename-file flat inbox)
+       (setq org-agenda-files (cons inbox (remove flat org-agenda-files)))
+       ,@body)))
+
+(defun me-day-decide-tests--queue (&optional scope)
+  "Return (KIND . TITLE) of each item of the queue of SCOPE."
+  (mapcar (lambda (item) (cons (plist-get item :kind) (plist-get item :title)))
+          (me/day-decisions scope)))
+
+(defmacro me-day-decide-tests--with-store (&rest body)
+  "Run BODY with one question and one change in a store under `root'."
+  (declare (indent 0))
+  `(let ((me/spec-store (expand-file-name "store" root)))
+     (make-directory (expand-file-name "features/fa" me/spec-store) t)
+     (make-directory (expand-file-name "changes/ca" me/spec-store) t)
+     (with-temp-file (expand-file-name "features/fa/decisions.md" me/spec-store)
+       (insert "# Decisions\n\n## Q1. Which colour?\n\n- Answer: pending\n"))
+     (with-temp-file (expand-file-name "changes/ca/tasks.md" me/spec-store)
+       (insert "## 1. T\n\n- [ ] 1.1 (user) Look at it\n"))
+     (cl-letf (((symbol-function 'me/spec-cockpit-waiting) me-day-decide-tests--waiting)
+               ((symbol-function 'me/spec-cockpit--worktree-dir) #'ignore))
+       ,@body)))
+
+(defconst me-day-decide-tests--waiting (symbol-function 'me/spec-cockpit-waiting)
+  "The real function: the macro of the Org root stubs it.")
+
+(ert-deftest me-day-decide-queue-has-the-kinds-in-order-and-each-item-once ()
+  (me-day-decide-tests--with me-day-decide-tests--files
+    (me-day-decide-tests--with-store
+      (let ((buffer (current-buffer)))
+        (me-day-tests--with-agents
+            (list (list :buffer (get-buffer-create " *pronto*") :dir "/tmp/pronto" :state 'finished)
+                  (list :buffer buffer :dir "/tmp/espera" :state 'waiting))
+            nil
+          (should (equal (me-day-decide-tests--queue)
+                         '((agent . "espera")
+                           (question . "Which colour?")
+                           (change . "ca")
+                           (finished . "pronto")
+                           (late . "Pagar boleto")
+                           (late . "Lançar loja")
+                           (inbox . "Ligar ao banco") ;. late, so before the undated ones
+                           (inbox . "Sem data")
+                           (inbox . "Captura")
+                           (wait . "Resposta do fornecedor"))))
+          (should (= (length (delete-dups (mapcar (lambda (item) (plist-get item :key))
+                                                  (me/day-decisions))))
+                     10)))))))
+
+(ert-deftest me-day-decide-queue-follows-the-scope ()
+  (me-day-decide-tests--with
+      '(("inbox.org" . "* TODO Casa\n* TODO Firma\n:PROPERTIES:\n:TASK_PROFILE: acme\n:END:\n")
+        ("loja.org" . "* WAIT Da casa\n* WAIT Da firma\n:PROPERTIES:\n:TASK_PROFILE: acme\n:END:\n"))
+    (should (equal (me-day-decide-tests--queue "acme")
+                   '((inbox . "Firma") (wait . "Da firma"))))))
+
+(ert-deftest me-day-decide-queue-without-a-store-has-the-other-kinds ()
+  (me-day-decide-tests--with '(("inbox.org" . "* TODO Um\n"))
+    (cl-letf (((symbol-function 'me/spec-cockpit-waiting)
+               (lambda () (error "The store is broken"))))
+      (dolist (store (list nil (expand-file-name "none" root) root))
+        (let ((me/spec-store store)
+              (debug-on-error nil)
+              (inhibit-message t))
+          (should (equal (me-day-decide-tests--queue) '((inbox . "Um")))))))))
+
+;;; The panel
+
+(defconst me-day-decide-tests--question
+  (concat "# Decisions\n\n## Q1. Which colour?\n\n- Options: red or blue\n- Recommendation: blue\n"
+          "- Answer: decided by the supervisor, pending the user's review\n"
+          "- Decision: D1 (2026-12-20, supervisor): blue\n\n"
+          "## Q2. Which size?\n\n- Answer: pending\n")
+  "A question to review and a pending one.")
+
+(defmacro me-day-decide-tests--panel (files &rest body)
+  "Run BODY in *Zerar* over FILES and a store, empty until the test writes it.
+`root' is the Org root, `inbox' its inbox file."
+  (declare (indent 1))
+  `(me-day-decide-tests--with ,files
+     (let ((me/spec-store (expand-file-name "store" root))
+           (me/panel-task--last nil)
+           (org-log-done nil)
+           (inhibit-message t))
+       (make-directory me/spec-store t)
+       (cl-letf (((symbol-function 'me/spec-cockpit-waiting) me-day-decide-tests--waiting)
+                 ((symbol-function 'me/spec-cockpit--worktree-dir) #'ignore))
+         (unwind-protect
+             (save-window-excursion ,@body)
+           (when (get-buffer "*Zerar*") (kill-buffer "*Zerar*")))))))
+
+(defun me-day-decide-tests--write (rel text)
+  "Write TEXT to the file REL of the store."
+  (let ((file (expand-file-name rel me/spec-store)))
+    (make-directory (file-name-directory file) t)
+    (write-region text nil file nil 'silent)
+    file))
+
+(defun me-day-decide-tests--read (file)
+  "Return the text of FILE as it is on disk."
+  (with-temp-buffer (insert-file-contents file) (buffer-string)))
+
+(defun me-day-decide-tests--edit (file text)
+  "Make TEXT the content of FILE through its buffer, as the user would."
+  (with-current-buffer (find-file-noselect file)
+    (erase-buffer)
+    (insert text)
+    (save-buffer)))
+
+(defun me-day-decide-tests--keys (keys)
+  "Type KEYS in the *Zerar* panel."
+  (switch-to-buffer "*Zerar*")
+  (execute-kbd-macro (kbd keys)))
+
+(defun me-day-decide-tests--shown ()
+  "Return the title of the item *Zerar* shows, or nil."
+  (with-current-buffer "*Zerar*"
+    (plist-get me/decide--item :title)))
+
+(defun me-day-decide-tests--text ()
+  "Return the header line and the text of *Zerar*."
+  (with-current-buffer "*Zerar*"
+    (concat header-line-format "\n" (buffer-substring-no-properties (point-min) (point-max)))))
+
+(defun me-day-decide-tests--has (&rest strings)
+  "Check that *Zerar* shows each of STRINGS."
+  (let ((text (me-day-decide-tests--text)))
+    (dolist (string strings)
+      (should (equal (list string (and (string-search string text) t)) (list string t))))))
+
+(defun me-day-decide-tests--files-text (root)
+  "Return (FILE . TEXT) of every file under ROOT."
+  (mapcar (lambda (file) (cons file (me-day-decide-tests--read file)))
+          (directory-files-recursively root "\\.\\(?:org\\|md\\)\\'")))
+
+(defconst me-day-decide-tests--inbox
+  '(("inbox.org" . "* TODO Um\nlinha um\nlinha dois\nlinha tres\n* TODO Dois\n* TODO Tres\n* TODO Quatro\n* TODO Cinco\n")
+    ("loja.org" . "* NEXT Projeto\n"))
+  "Five inbox tasks, the first with three lines, and a project to refile to.")
+
+(ert-deftest me-day-decide-panel-shows-a-task-and-says-when-nothing-waits ()
+  (me-day-decide-tests--panel '(("inbox.org" . "* TODO Um\nlinha um\nlinha dois\nlinha tres\n"))
+    (me/decide)
+    (me-day-decide-tests--has "1 esperam" "0 decididos" "0 adiados" "Inbox" "Um" "TODO"
+                              "linha um" "linha dois" "linha tres" "t estado" "w mover")
+    (should (string-prefix-p "Inbox · " (nth 1 (split-string (me-day-decide-tests--text) "\n"))))))
+
+(ert-deftest me-day-decide-panel-next-comes-after-a-decision-and-u-brings-it-back ()
+  "A state, a date and a refile move on; a note does not; u shows the item again."
+  (me-day-decide-tests--panel me-day-decide-tests--inbox
+    (let ((org-refile-targets `((,(list (expand-file-name "loja.org" root)) :level . 1)))
+          (org-refile-use-outline-path nil))
+      (me/decide)
+      (should (equal (me-day-decide-tests--shown) "Um"))
+      (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) "DONE"))
+                ((symbol-function 'org-todo)
+                 (let ((todo (symbol-function 'org-todo)))
+                   (lambda (&optional arg) (interactive) (funcall todo (or arg "DONE"))))))
+        (me-day-decide-tests--keys "t"))
+      (should (equal (me-day-decide-tests--shown) "Dois"))
+      (me-day-decide-tests--has "4 esperam" "1 decididos")
+      (me-day-decide-tests--keys "u")
+      (should (equal (me-day-decide-tests--shown) "Um"))
+      (me-day-decide-tests--has "5 esperam" "0 decididos")
+      (me-day-decide-tests--keys "n") ;. Dois
+      (cl-letf (((symbol-function 'org-read-date) (lambda (&rest _) (org-time-string-to-time "2999-01-01"))))
+        (me-day-decide-tests--keys "s"))
+      (should (equal (me-day-decide-tests--shown) "Tres")) ;. still in the inbox, not shown again
+      (me-day-decide-tests--has "5 esperam" "1 decididos")
+      (me-day-decide-tests--keys "n n n")
+      (should-not (equal (me-day-decide-tests--shown) "Dois"))
+      (me-day-decide-tests--keys "p p p")
+      (should (equal (me-day-decide-tests--shown) "Tres"))
+      (cl-letf (((symbol-function 'read-char-exclusive) (lambda (&rest _) ?A)))
+        (me-day-decide-tests--keys ","))
+      (should (equal (me-day-decide-tests--shown) "Tres"))
+      (cl-letf (((symbol-function 'org-refile-get-location)
+                 (lambda (&rest _)
+                   (list "Projeto" (expand-file-name "loja.org" root) nil 1))))
+        (me-day-decide-tests--keys "w"))
+      (should (equal (me-day-decide-tests--shown) "Quatro"))
+      (should (string-search "Tres" (me-day-decide-tests--read (expand-file-name "loja.org" root)))))))
+
+(ert-deftest me-day-decide-panel-marks-three-and-refiles-them ()
+  "M marks the item and goes on; one w refiles the three."
+  (me-day-decide-tests--panel me-day-decide-tests--inbox
+    (me/decide)
+    (me-day-decide-tests--keys "m m m")
+    (should (equal (me-day-decide-tests--shown) "Quatro"))
+    (me-day-decide-tests--has "● 3 marcadas")
+    (me-day-decide-tests--keys "p")
+    (me-day-decide-tests--has "● Tres")
+    (cl-letf (((symbol-function 'org-refile-get-location)
+               (lambda (&rest _) (list "Projeto" (expand-file-name "loja.org" root) nil 1))))
+      (me-day-decide-tests--keys "w"))
+    (let ((project (me-day-decide-tests--read (expand-file-name "loja.org" root))))
+      (dolist (title '("Um" "Dois" "Tres"))
+        (should (string-search title project))))
+    (should (equal (me-day-decide-tests--shown) "Quatro"))
+    (me-day-decide-tests--has "2 esperam" "3 decididos")
+    (should-not (string-search "marcada" (me-day-decide-tests--text)))
+    (me-day-decide-tests--keys "m U")
+    (should-not (string-search "marcada" (me-day-decide-tests--text)))))
+
+(ert-deftest me-day-decide-panel-refiles-the-whole-inbox-and-undoes-it ()
+  "The places read before the batch are gone after it; u still works."
+  (me-day-decide-tests--panel me-day-decide-tests--inbox
+    (let ((org-refile-targets `((,(list (expand-file-name "loja.org" root)) :level . 1)))
+          (org-refile-use-outline-path nil)
+          (before (me-day-decide-tests--files-text root)))
+      (me/decide-kind 'inbox)
+      (me-day-decide-tests--keys "m m m m m")
+      (me-day-decide-tests--has "5 marcadas")
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (_ collection &rest _) (caar collection))))
+        (me-day-decide-tests--keys "w"))
+      (should (equal (me-day-decide-tests--read inbox) ""))
+      (me-day-decide-tests--has "0 esperam" "5 decididos")
+      (me-day-decide-tests--keys "u")
+      (should (equal (me-day-decide-tests--files-text root) before))
+      (me-day-decide-tests--has "5 esperam" "0 decididos"))))
+
+(ert-deftest me-day-decide-panel-never-acts-on-the-task-that-took-the-place ()
+  "The file changed in another window: a key does not hit the next heading."
+  (me-day-decide-tests--panel me-day-decide-tests--inbox
+    (me/decide)
+    (should (equal (me-day-decide-tests--shown) "Um"))
+    (me-day-decide-tests--edit inbox "* TODO Dois\n* TODO Tres\n")
+    (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "nota")))
+      (should-error (me-day-decide-tests--keys "z") :type 'user-error))
+    (should (equal (me-day-decide-tests--read inbox) "* TODO Dois\n* TODO Tres\n"))
+    (me-day-decide-tests--edit inbox "* TODO Zero\n* TODO Dois\n* TODO Tres\n")
+    (me-day-decide-tests--keys "n") ;. from Dois, read again before it moves
+    (should (equal (me-day-decide-tests--shown) "Tres"))))
+
+(ert-deftest me-day-decide-panel-key-without-a-task-says-so ()
+  "The filter of Zerar is a command, not a menu to look for the key in."
+  (me-day-decide-tests--panel '(("loja.org" . "* NEXT Projeto\n") ("inbox.org" . ""))
+    (let (said)
+      (me/decide)
+      (cl-letf (((symbol-function 'transient-get-suffix)
+                 (lambda (menu _) (push menu said) nil)))
+        (should-error (me-day-decide-tests--keys "z") :type 'user-error))
+      (should (equal (delete-dups said) '(me/decide-verbs))))))
+
+(ert-deftest me-day-decide-panel-skips-puts-off-and-opens-without-writing ()
+  (me-day-decide-tests--panel me-day-decide-tests--inbox
+    (me-day-decide-tests--write "features/fa/decisions.md" me-day-decide-tests--question)
+    (let ((before (me-day-decide-tests--files-text root)))
+      (me/decide)
+      (should (equal (me-day-decide-tests--shown) "Which colour?"))
+      (me-day-decide-tests--has "Options: red or blue" "Recommendation: blue" "D1" "y aceitar" "e responder")
+      (me-day-decide-tests--keys "p")
+      (should (equal (me-day-decide-tests--shown) "Cinco"))
+      (me-day-decide-tests--keys "n")
+      (should (equal (me-day-decide-tests--shown) "Which colour?"))
+      (me-day-decide-tests--keys "o")
+      (should (string-search "- Answer: decided" (buffer-substring (point) (line-end-position))))
+      (delete-other-windows)
+      (me-day-decide-tests--keys "x x")
+      (should (equal (me-day-decide-tests--shown) "Which size?"))
+      (me-day-decide-tests--has "7 esperam" "0 decididos" "1 adiados")
+      (kill-buffer "*Zerar*") ;. as after a restart
+      (setq me/day--model nil)
+      (me/decide)
+      (should (equal (me-day-decide-tests--shown) "Which size?"))
+      (me-day-decide-tests--has "1 adiados")
+      (should (equal (me-day-decide-tests--files-text root) before)))))
+
+(ert-deftest me-day-decide-panel-filters-jumps-and-goes-on-with-the-round ()
+  (me-day-decide-tests--panel me-day-decide-tests--inbox
+    (me-day-decide-tests--write "features/fa/decisions.md" me-day-decide-tests--question)
+    (me/decide)
+    (me-day-decide-tests--keys "/ Inbox SPC (5) RET")
+    (should (equal (me-day-decide-tests--shown) "Um"))
+    (me-day-decide-tests--keys "p")
+    (should (equal (me-day-decide-tests--shown) "Cinco"))
+    (me-day-decide-tests--keys "c p")
+    (should (equal (me-day-decide-tests--shown) "Quatro"))
+    (let (offered)
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (_prompt choices &rest _)
+                   (setq offered (mapcar #'car choices))
+                   "Which size?")))
+        (me-day-decide-tests--keys "j"))
+      (should (member "Um" offered)))
+    (should (equal (me-day-decide-tests--shown) "Which size?"))
+    (switch-to-buffer (get-buffer-create "*me-day-decide-other*"))
+    (kill-buffer)
+    (me/decide)
+    (should (equal (me-day-decide-tests--shown) "Which size?"))
+    (me/decide-kind 'inbox)
+    (should (equal (me-day-decide-tests--shown) "Um"))
+    (me-day-decide-tests--has "7 esperam" "0 decididos" "só Inbox")))
+
+(ert-deftest me-day-decide-panel-decides-questions-and-tasks-of-the-store ()
+  (me-day-decide-tests--panel '(("inbox.org" . "* TODO Um\n"))
+    (let ((decisions (me-day-decide-tests--write
+                      "features/fa/decisions.md"
+                      (concat me-day-decide-tests--question
+                              "\n## Q3. Three?\n\n"
+                              "- D8: a\n- Answer: decided by the supervisor, pending the user's review.\n\n"
+                              "- D9: b\n- Answer: decided by the supervisor, pending the user's review.\n\n"
+                              "- D10: c\n- Answer: decided by the supervisor, pending the user's review.\n")))
+          (tasks (me-day-decide-tests--write
+                  "changes/ca/tasks.md"
+                  "## 6. T\n\n- [ ] 6.1 (user) Look\n\n- [ ] 6.2 (user) Again\n"))
+          (today (format-time-string "%F")))
+      (me/decide)
+      (me-day-decide-tests--keys "y")
+      (should (string-search (format "accepted by the user (%s)" today)
+                             (me-day-decide-tests--read decisions)))
+      (should (equal (me-day-decide-tests--shown) "Which size?"))
+      (should-error (me-day-decide-tests--keys "y") :type 'user-error)
+      (should (string-search "- Answer: pending\n" (me-day-decide-tests--read decisions)))
+      (me-day-decide-tests--keys "e usa SPC a SPC segunda SPC opção RET")
+      (should (string-search (format "- Answer: the user, %s: \"usa a segunda opção\"" today)
+                             (me-day-decide-tests--read decisions)))
+      (should (equal (me-day-decide-tests--shown) "Three?"))
+      (me-day-decide-tests--keys "y")
+      (should (equal (me-day-decide-tests--shown) "Three?"))
+      (me-day-decide-tests--has "D9")
+      (should (= 2 (me/spec-cockpit--count-reviews (me-day-decide-tests--read decisions))))
+      (me-day-decide-tests--keys "n")
+      (should (equal (me-day-decide-tests--shown) "ca"))
+      (me-day-decide-tests--has "6.1" "6.2" "y confirmar")
+      (me-day-decide-tests--keys "y")
+      (should (equal (me-day-decide-tests--shown) "ca"))
+      (should (string-search "- [x] 6.1" (me-day-decide-tests--read tasks)))
+      (should (string-search "- [ ] 6.2" (me-day-decide-tests--read tasks)))
+      (me-day-decide-tests--keys "y")
+      (should (equal (me-day-decide-tests--shown) "Um"))
+      (me-day-decide-tests--keys "u")
+      (should (equal (me-day-decide-tests--shown) "ca"))
+      (should (string-search "- [ ] 6.2" (me-day-decide-tests--read tasks))))))
+
+(ert-deftest me-day-decide-panel-writes-nothing-when-decided-meanwhile ()
+  (me-day-decide-tests--panel '(("inbox.org" . "* TODO Um\n"))
+    (me-day-decide-tests--write "features/fa/decisions.md" me-day-decide-tests--question)
+    (me/decide)
+    (let* ((text "# Decisions\n\n## Q1. Which colour?\n\n- Answer: the user, today.\n")
+           (decisions (me-day-decide-tests--write "features/fa/decisions.md" text)))
+      (should-error (me-day-decide-tests--keys "y") :type 'user-error)
+      (should (equal (me-day-decide-tests--read decisions) text))
+      (should (equal (me-day-decide-tests--shown) "Um")))))
+
+(ert-deftest me-day-decide-panel-opens-a-session-and-says-nothing-waits ()
+  (me-day-decide-tests--panel '(("inbox.org" . ""))
+    (let ((session (get-buffer-create "*me-day-decide-session*"))
+          (agents nil))
+      (unwind-protect
+          (me-day-tests--with-agents agents nil
+            (me/decide)
+            (me-day-decide-tests--has "Nada espera decisão" "0 decididos")
+            (setq agents (list (list :buffer session :dir "/tmp/espera" :state 'waiting)))
+            (me-day-decide-tests--keys "g")
+            (should (equal (me-day-decide-tests--shown) "espera"))
+            (should-error (me-day-decide-tests--keys "x x") :type 'user-error)
+            (me-day-decide-tests--keys "RET")
+            (should (eq (current-buffer) session))
+            (setq agents nil)
+            (me-day-decide-tests--keys "g")
+            (me-day-decide-tests--has "Nada espera decisão" "1 decididos"))
+        (kill-buffer session)))))
+
+(provide 'me-day-decide-tests)
+;;; me-day-decide-tests.el ends here

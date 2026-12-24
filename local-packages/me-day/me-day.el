@@ -327,50 +327,40 @@ last 14 days.  MORE-TODAY counts the tasks due that did not fit."
   "Return non-nil when the directory DIR is of the active scope."
   (me/panel-scope-p (or (me/panel-scope-of-path dir) me/panel-scope-default)))
 
-(defun me/day--openspec-needs () ;> one row per kind of thing the cockpit holds for the user, never one per item
-  "Return the rows of what waits in the OpenSpec store, or nil.
-They are of the active `me/panel-scope'.  Without a store there is none;
-an error reading it is only logged, so the panel always opens."
-  (when-let* (((require 'me-spec-cockpit nil t))
-              ((bound-and-true-p me/spec-store))
-              ((file-directory-p me/spec-store))
-              (waiting (with-demoted-errors "Day panel, OpenSpec: %S"
-                         (me/spec-cockpit-waiting))))
-    (cl-loop for (key one many detail) in
-             '((:questions "pergunta" "perguntas" "OpenSpec · esperam sua resposta")
-               (:changes "change" "changes" "OpenSpec · só faltam tarefas suas"))
-             for count = (plist-get waiting key)
-             when (> count 0)
-             collect (list :title (format "%d %s" count (if (= count 1) one many))
-                           :detail detail :level 'notice :count count
-                           :target 'me/spec-cockpit))))
+;; `me-day-decide' requires this file, so it is loaded inside the function
+(declare-function me/day-decisions "me-day-decide" (&optional scope))
+(declare-function me/decide-kind "me-day-decide" (kind))
 
-(defun me/day--needs (projects scope)
-  "Return what waits for the user, from the agent sessions and PROJECTS.
-Each is (:title :detail :level :target): the sessions of SCOPE that wait
-for an answer, the OpenSpec questions and changes, the sessions that
-finished, then the waiting tasks.  A row that stands for several things
-also has :count."
-  (let* ((me/panel-scope scope)
-         (agents (and (require 'me-spec-agents nil t) (me/spec-agents)))
-         (rows (lambda (state level detail)
-                 (cl-loop for agent in agents
-                          for dir = (plist-get agent :dir)
-                          when (and (eq (plist-get agent :state) state)
-                                    (me/day--path-in-scope-p dir))
-                          collect (list :title (file-name-nondirectory (directory-file-name dir))
-                                        :detail detail :level level
-                                        :target (plist-get agent :buffer))))))
-    (append (funcall rows 'waiting 'alert "agente espera você")
-            (me/day--openspec-needs)
-            (funcall rows 'finished 'notice "agente terminou")
-            (cl-loop for project in projects
-                     nconc (cl-loop for task in (plist-get project :tasks)
-                                    when (equal (plist-get task :state) "WAIT")
-                                    collect (list :title (plist-get task :title)
-                                                  :detail (concat "WAIT · " (plist-get project :label))
-                                                  :level 'quiet
-                                                  :target (plist-get task :marker)))))))
+(defconst me/day--counted ;> the kinds of the queue of decisions that take one row with a count
+  '((question "pergunta" "perguntas" "OpenSpec · esperam sua resposta")
+    (change "change" "changes" "OpenSpec · só faltam tarefas suas")
+    (late "atrasado" "atrasados" "tarefas e marcos vencidos")
+    (inbox "no Inbox" "no Inbox" "a processar"))
+  "Each (KIND ONE MANY DETAIL): the row that counts the items of KIND.")
+
+(defun me/day--needs (scope)
+  "Return what waits for the user in SCOPE, from `me/day-decisions'.
+Each is (:title :detail :level :target), in the order of the queue.  A
+session and a waiting task have a row each; the other kinds have one row,
+with :count, whose target is (decide . KIND)."
+  (require 'me-day-decide)
+  (let ((items (me/day-decisions scope))
+        rows)
+    (dolist (item items (nreverse rows))
+      (let* ((kind (plist-get item :kind))
+             (counted (alist-get kind me/day--counted)))
+        (if counted
+            (unless (seq-some (lambda (row) (equal (plist-get row :target) (cons 'decide kind))) rows)
+              (pcase-let ((`(,one ,many ,detail) counted)
+                          (count (seq-count (lambda (other) (eq (plist-get other :kind) kind)) items)))
+                (push (list :title (format "%d %s" count (if (= count 1) one many))
+                            :detail detail :level 'notice :count count
+                            :target (cons 'decide kind))
+                      rows)))
+          (push (list :title (plist-get item :title) :detail (plist-get item :detail)
+                      :level (pcase kind ('agent 'alert) ('finished 'notice) (_ 'quiet))
+                      :target (plist-get item :target))
+                rows))))))
 
 (defun me/day--runs (scope)
   "Return the headless runs of SCOPE active now, as (:title :start).
@@ -470,7 +460,7 @@ The count is over PROJECTS.  Nil too while the first sprint is to come."
     (let* ((data (me/dashboard-data scope)) ;. first: it visits the files, so the markers read after it live
            (model (list :events (me/day--events scope)
                         :closed (me/day--closed scope)
-                        :inbox (me/daily-inbox-count scope)
+                        :inbox-tasks (me/daily-inbox-tasks scope)
                         :data data)))
       ;; the signature after the read, which visits files
       (setq me/day--model (cons (me/day--signature scope) model))))
@@ -491,10 +481,9 @@ Its keys are listed in the commentary of me-day-draw.el."
           :closed (plist-get model :closed)
           :queue (car queue)
           :more-today (cdr queue)
-          :inbox (plist-get model :inbox)
           :no-next (let ((own (seq-filter (lambda (p) (plist-get p :area)) projects))) ;. files outside the areas are not projects
                      (and own (not (seq-some (lambda (p) (plist-get p :next)) own))))
-          :needs (me/day--needs projects scope)
+          :needs (me/day--needs scope)
           :milestones (me/day--milestones projects)
           :sprint (me/day--sprint data projects)
           :heat (me/day--heat projects))))
@@ -552,8 +541,8 @@ The rows of the item SELECTED, a (TARGET . TITLE), are marked."
                          (funcall mark q (funcall row (format "%d." (1+ i)) (plist-get q :title)
                                                   (plist-get q :project) (plist-get q :reason))))
                        (plist-get data :queue)))
-     (format "\nMais para hoje: %d  Inbox: %d%s\n"
-             (plist-get data :more-today) (plist-get data :inbox)
+     (format "\nMais para hoje: %d%s\n"
+             (plist-get data :more-today)
              (if (plist-get data :no-next) "  sem NEXT" ""))
      (me/day--section
       "Precisa de você"
@@ -718,7 +707,7 @@ watches the width."
 
 (defun me/day--open (target)
   "Show TARGET, a marker or a buffer, in another window.
-A command is called instead, to show what it shows."
+A (decide . KIND) shows the decision panel with only the items of KIND."
   (cond ((and (markerp target) (marker-buffer target))
          (pop-to-buffer (marker-buffer target))
          (widen)
@@ -726,7 +715,7 @@ A command is called instead, to show what it shows."
          (org-fold-show-context 'agenda)
          (recenter))
         ((buffer-live-p target) (pop-to-buffer target))
-        ((and (symbolp target) (commandp target)) (call-interactively target))
+        ((eq (car-safe target) 'decide) (me/decide-kind (cdr target)))
         (t (message "Nada para abrir aqui"))))
 
 (defun me/day--visit ()

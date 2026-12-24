@@ -241,6 +241,39 @@ the root, the template is in place and the TODO keywords are the real ones."
   "Return the line at point, without properties."
   (buffer-substring-no-properties (line-beginning-position) (line-end-position)))
 
+(ert-deftest me-daily-marks-schedule-two-rows-and-refuse-an-event ()
+  (me-meeting-tests--with-daily
+    (me/daily)
+    (switch-to-buffer "*Daily*")
+    (goto-char (point-min))
+    (search-forward "- 14:00-15:00 Planning")
+    (should (string-search "calendário"
+                           (cadr (should-error (me/panel-mark) :type 'user-error))))
+    (should-not me/panel--marks)
+    (goto-char (point-min))
+    (search-forward "- Em andamento")
+    (me/panel-mark)
+    (goto-char (point-min))
+    (search-forward "- Bloqueada")
+    (me/panel-mark)
+    (me/daily) ;. opening the daily again is a redraw: the marks stay
+    (switch-to-buffer "*Daily*")
+    (should (= (length me/panel--marks) 2))
+    (should (= 3 (seq-count (lambda (overlay) (overlay-get overlay 'me/panel-mark))
+                            (overlays-in (point-min) (point-max))))) ;. one dot a row: two of them are of one task
+    (should (string-search "2 marcadas" header-line-format))
+    (cl-letf (((symbol-function 'org-read-date) (lambda (&rest _) "2026-12-30"))
+              ((symbol-function 'read-string) (lambda (&rest _) "")))
+      (let ((inhibit-message t)) (me/panel-task-schedule)))
+    (should-not me/panel--marks)
+    (should (= 2 (let ((text (with-temp-buffer
+                               (insert-file-contents (expand-file-name "agenda/work.org" root))
+                               (buffer-string)))
+                       (start 0) (n 0))
+                   (while (string-match "SCHEDULED: <2026-12-30" text start)
+                     (setq start (match-end 0) n (1+ n)))
+                   n)))))
+
 (ert-deftest me-daily-moves-across-the-rows-of-every-section ()
   (me-meeting-tests--with-daily
     (me/daily)
@@ -324,6 +357,23 @@ the root, the template is in place and the TODO keywords are the real ones."
     (should (= 1 (me/daily-inbox-count "acme")))
     (setq org-agenda-files nil)
     (should (= 0 (me/daily-inbox-count nil)))))
+
+;;; Inbox tasks
+
+(ert-deftest me-meeting-inbox-tasks-put-the-late-ones-first ()
+  "Each open task comes with its place, state and dates; the late ones lead."
+  (me-meeting-tests--with-root
+      '(("inbox.org" . "#+TODO: INBOX TODO | DONE\n\n* INBOX Sem data\n* TODO Futura\nSCHEDULED: <2999-01-01 Tue>\n* TODO Atrasada\nDEADLINE: <2000-01-02 Sun>\n* TODO Mais atrasada\nSCHEDULED: <2000-01-01 Sat>\n* DONE Feita\n"))
+    (let ((tasks (me/daily-inbox-tasks nil)))
+      (should (equal (mapcar (lambda (task) (plist-get task :title)) tasks)
+                     '("Mais atrasada" "Atrasada" "Sem data" "Futura")))
+      (should (equal (plist-get (nth 2 tasks) :state) "INBOX"))
+      (should (string-prefix-p "<2000-01-02" (plist-get (nth 1 tasks) :deadline)))
+      (pcase-let ((`(,file . ,pos) (plist-get (car tasks) :place)))
+        (with-temp-buffer
+          (insert-file-contents file)
+          (goto-char pos)
+          (should (looking-at-p "\\* TODO Mais atrasada")))))))
 
 ;;; The task keys
 

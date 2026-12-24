@@ -396,5 +396,43 @@ Bind `root'.  The second sprint starts today, so yesterday is the previous one.
       (should (= (line-number-at-pos) line))
       (should (string-search "** DONE Sem data" (me-board-tests--disk "agenda/work.org"))))))
 
+;;; Marks
+
+(defun me-board-tests--marked-lines ()
+  "Return the lines of the board that have the dot of a mark."
+  (mapcar (lambda (overlay)
+            (save-excursion
+              (goto-char (overlay-start overlay))
+              (string-trim (buffer-substring-no-properties (point) (line-end-position)))))
+          (sort (seq-filter (lambda (overlay) (overlay-get overlay 'me/panel-mark))
+                            (overlays-in (point-min) (point-max)))
+                :key #'overlay-start)))
+
+(ert-deftest me-board-marks-survive-a-refresh-and-leave-with-the-card ()
+  (me-board-tests--with-root
+    (me/board)
+    (set-buffer "*Board*")
+    (dolist (title '("Em andamento" "Sem data"))
+      (goto-char (point-min))
+      (search-forward title)
+      (me/panel-mark))
+    (me/panel-refresh)
+    (should (= (length (me-board-tests--marked-lines)) 2))
+    (should (string-search "2 marcadas" header-line-format))
+    (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) "NEXT")))
+      (me/board-filter-state))
+    (should (equal (mapcar #'car me/panel--marks) '("Em andamento")))
+    (should (string-search "1 marcada " header-line-format))
+    ;; the card that left is not touched by an action
+    (cl-letf (((symbol-function 'org-read-date) (lambda (&rest _) "2026-12-30"))
+              ((symbol-function 'read-string) (lambda (&rest _) "")))
+      (let ((inhibit-message t)) (me/panel-task-schedule)))
+    (let ((text (with-temp-buffer
+                  (insert-file-contents (expand-file-name "agenda/work.org" root))
+                  (buffer-string))))
+      (should (string-match-p "Em andamento.*\n.*SCHEDULED: <2026-12-30" text))
+      (should-not (string-match-p "Sem data\nSCHEDULED" text)))
+    (should-not (me-board-tests--marked-lines))))
+
 (provide 'me-board-tests)
 ;;; me-board-tests.el ends here

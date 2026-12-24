@@ -44,6 +44,7 @@
 (declare-function me/org-file "custom" (relative))
 (declare-function me/panel-mode "me-panel" (&optional arg))
 (declare-function me/panel-header "me-panel" (&rest parts))
+(declare-function me/panel-show-marks "me-panel" ())
 (declare-function me/panel-scope-p "me-panel" (scope))
 (declare-function me/panel-scope-of-heading "me-panel" (&optional fallback))
 (declare-function org-fold-show-context "org-fold" (&optional key))
@@ -51,6 +52,7 @@
 (defvar me/panel-move-function)
 (defvar me/panel-verb-menu)
 (defvar me/panel-task-function)
+(defvar me/panel-marks-function)
 (defvar me/panel-scope)
 (defvar me/panel-redraw-function)
 
@@ -251,13 +253,21 @@ count; read a temporary buffer otherwise."
         (org-map-entries function)))))
 
 (defun me/daily-inbox-count (scope) ;> the board and the day panel both say it: the inbox has no TASK_PROFILE
-  "Return how many open tasks of SCOPE the inbox file holds.
+  "Return how many open tasks of SCOPE the inbox file holds."
+  (length (me/daily-inbox-tasks scope)))
+
+(defun me/daily-inbox-tasks (scope)
+  "Return the open tasks of SCOPE in the inbox file, the late ones first.
+Each is (:title :place :state :scheduled :deadline), PLACE the (FILE . POS)
+of the heading and the dates the timestamps as written.  Those scheduled
+or due before today come first, by date; the others keep the file order.
 Every state that is not a done one counts, so the captures still to be
 processed do too, which the dashboard model leaves out."
   (let* ((inbox (me/org-file "agenda/inbox.org"))
          (file (seq-find (lambda (f) (file-equal-p f inbox)) (org-agenda-files)))
          (me/panel-scope scope)
-         (count 0))
+         (today (concat "<" (or (bound-and-true-p me/dashboard-today) (format-time-string "%F")))) ;. the day panel's tests set that day
+         tasks)
     (when file
       (let ((profile (me/daily--file-profile file)))
         (me/daily--map-file
@@ -267,8 +277,17 @@ processed do too, which the dashboard model leaves out."
              (when (and state
                         (not (member state org-done-keywords))
                         (me/panel-scope-p (me/panel-scope-of-heading profile)))
-               (cl-incf count)))))))
-    count))
+               (push (list :title (org-get-heading t t t t) :place (cons file (point)) :state state
+                           :scheduled (org-entry-get nil "SCHEDULED")
+                           :deadline (org-entry-get nil "DEADLINE"))
+                     tasks)))))))
+    (let ((late (lambda (task) ;. "<YYYY-MM-DD" sorts as the date; ~ after every one
+                  (let ((date (car (sort (delq nil (list (plist-get task :scheduled)
+                                                         (plist-get task :deadline)))
+                                         #'string<))))
+                    (if (and date (string< (substring date 0 11) today)) date "~")))))
+      (sort (nreverse tasks) ;. `sort' on a list is stable
+            (lambda (a b) (string< (funcall late a) (funcall late b)))))))
 
 (defun me/daily--collect (start)
   "Return the daily items since the time START, as a plist.
@@ -344,7 +363,8 @@ count."
   "Name the active scope in the header line of the daily buffer."
   (me/panel-header (propertize "Daily" 'face 'bold))
   (unless me/panel-scope ;. without a scope the buffer looks as before; the call above still notes the width, so a resize does not read the files again
-    (setq header-line-format nil)))
+    (setq header-line-format nil))
+  (me/panel-show-marks)) ;. the end of every drawing
 
 (defun me/daily--redraw ()
   "Write the daily of this buffer again, keeping point."
@@ -415,6 +435,7 @@ heading, \\`g' reads the files again for the same period and
     (setq-local me/panel-redraw-function #'me/daily--redraw
                 me/panel-visit-function #'me/daily--visit
                 me/panel-task-function #'me/daily--tasks
+                me/panel-marks-function #'me/panel-show-marks
                 me/panel-move-function #'me/daily--move
                 me/panel-verb-menu 'me/daily-verbs)
     (me/panel-mode 1)))

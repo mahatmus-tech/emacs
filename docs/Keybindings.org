@@ -206,9 +206,9 @@ Paredit does not start in a file with a git conflict marker (=<<<<<<<=).
 | =t= / =M-g= / =TAB=    | Today / go to date / next item                               |
 | =g=, =q=               | Refresh, bury                                                |
 
-** Panels (day, dashboard, board, cockpit, daily)
+** Panels (day, zerar, dashboard, board, cockpit, daily)
 
-One key has one meaning in the five panels.
+One key has one meaning in the six panels.
 
 | Key                  | Does                                                              |
 |----------------------+-------------------------------------------------------------------|
@@ -218,6 +218,7 @@ One key has one meaning in the five panels.
 | =o=                  | Open it in another window and go there                            |
 | =SPC=                | Show it in another window and stay in the panel                   |
 | =v h=                | Day panel                                                         |
+| =v z=                | [[file:Decisions.org][Zerar]], one decision at a time                             |
 | =v d=                | Dashboard                                                         |
 | =v b=                | Board                                                             |
 | =v o=                | OpenSpec cockpit                                                  |
@@ -226,7 +227,8 @@ One key has one meaning in the five panels.
 | =/=                  | Menu of the filters of this panel                                 |
 | =c=                  | Remove the filters of this panel (the scope stays)                |
 | =S=                  | Pick the scope of all panels                                      |
-| =y= =e= =m= =U=      | Accept, answer, mark, unmark all (cockpit)                        |
+| =y= =e=              | Accept, answer (cockpit and Zerar)                                |
+| =m= =U=              | Mark the task at point or remove every mark (see below)           |
 | =x=                  | Menu of what only this panel does; what does not apply is dimmed  |
 | =g=                  | Read and draw again                                               |
 | =q=                  | Close                                                             |
@@ -257,7 +259,9 @@ These change the Org task at point without opening its file, the same in every p
 | =+=   | Capture (=org-capture=), from anywhere in a panel                |
 | =u=   | Undo the last action                                             |
 
-- *Which task*: a card of the board; a milestone, next action or task of a tag in the dashboard; the selected item of the day panel (=n=, =p= or =j= first); an =org= row or a delivery of the cockpit (with more than one task it asks); a row of the daily.
+*Several at once*: =m= marks the task at point, or unmarks it, and goes to the next item; =U= removes every mark. A dot shows each marked row and the header counts them. With marks, =t= =s= =d= =,= =z= =w= act on all of them: the value is asked once, =w= moves them to one target in their order, and one =u= takes the whole batch back. =i= and =+= do not use the marks. In the cockpit, =m= on a change still marks it for the archive.
+
+- *Which task*: the item shown by Zerar; a card of the board; a milestone, next action or task of a tag in the dashboard; the selected item of the day panel (=n=, =p= or =j= first); an =org= row or a delivery of the cockpit (with more than one task it asks); a row of the daily.
 - *The same questions as Org*: states, log, repeaters and refile targets follow your Org settings. A note Org asks for is typed in one line in the minibuffer, not in a window; an empty line keeps only the log line, and =C-g= there gives up the whole action.
 - *Saving*: the files changed are saved and every open panel is drawn again. A file that already had unsaved edits of yours is changed but *not saved*, and the message says so.
 - *Refused, with nothing written*: a calendar event (change it in the calendar), an archived task, a heading that is no longer where the panel read it (the panels are drawn again: repeat the key), a file with unsaved edits that also changed on disk.

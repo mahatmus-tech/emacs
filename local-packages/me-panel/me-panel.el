@@ -49,6 +49,7 @@
 ;; the global keys where they can: h as C-c h, b as C-c n b, o as C-c O.
 (defvar me/panel-list ;> the panels, in tab order; one whose command is not defined is left out
   '(("Day" me/day "*Day*" ?\U000f00f0 "h") ;. nf-md-calendar_clock
+    ("Zerar" me/decide "*Zerar*" ?\U000f00e2 "z") ;. nf-md-broom
     ("Dashboard" me/dashboard "*Dashboard*" ?\U000f056e "d") ;. nf-md-view_dashboard
     ("Board" me/board "*Board*" ?\U000f056d "b") ;. nf-md-view_column
     ("Cockpit" me/spec-cockpit "*OpenSpec Cockpit*" ?\U000f029a "o") ;. nf-md-gauge
@@ -530,6 +531,22 @@ keys that change a task act on one of them (`me-panel-task').")
 Its keys are :accept, :answer, :mark and :unmark, for \\`y', \\`e',
 \\`m' and \\`U'.")
 
+(defconst me/panel--no-marks "Este painel não tem marcas"
+  "What \\`m' and \\`U' say in a panel that cannot show marks.")
+
+(defvar-local me/panel--marks nil
+  "The marked tasks of the panel, a list of (TITLE . PLACE) as its rows give.")
+(put 'me/panel--marks 'permanent-local t) ;. the daily sets its mode again at each opening
+
+(defvar-local me/panel-marks-function nil
+  "Function that shows the marks of the panel, or nil: it has none.
+`me/panel-show-marks' is the one of a panel of one task a row.")
+
+(defvar-local me/panel-mark-rows-function nil
+  "Function that returns the tasks a mark of the row at point stands for.
+Nil means `me/panel-task-function', for a panel where every row that offers
+a task to the keys is the row of that task.")
+
 (defconst me/panel--no-filters "Este painel não tem filtros próprios; S muda o escopo"
   "What \\`/' and \\`c' say in a panel without filters of its own.")
 
@@ -597,20 +614,135 @@ Its keys are :accept, :answer, :mark and :unmark, for \\`y', \\`e',
   (me/panel--decide :answer))
 
 (defun me/panel-mark ()
-  "Mark or unmark the item at point."
+  "Mark or unmark the Org task at point and go to the next item.
+Without a task at point, run the :mark of `me/panel-decide-functions'."
   (interactive)
-  (me/panel--decide :mark))
+  (cond ((and me/panel-marks-function (me/panel--row-tasks))
+         (me/panel-task-toggle-mark)
+         (funcall me/panel-marks-function)
+         (ignore-errors (me/panel--move 1))) ;. magit signals on the last section
+        ((plist-get me/panel-decide-functions :mark) (me/panel--decide :mark))
+        (me/panel-marks-function (user-error "Nada para marcar aqui"))
+        (t (user-error "%s" me/panel--no-marks))))
 
 (defun me/panel-unmark-all ()
-  "Unmark every item."
+  "Remove every mark of the panel."
   (interactive)
-  (me/panel--decide :unmark))
+  (unless (or me/panel-marks-function (plist-get me/panel-decide-functions :unmark))
+    (user-error "%s" me/panel--no-marks))
+  (when me/panel-marks-function
+    (setq me/panel--marks nil)
+    (funcall me/panel-marks-function))
+  (when (plist-get me/panel-decide-functions :unmark)
+    (me/panel--decide :unmark)))
+
+;;; Marks
+
+;; A mark is the task a row offers, kept as the panel gave it, so what a
+;; command does with it is checked like the task at point.
+
+(defun me/panel--place (place)
+  "Return the (FILE . POS) of PLACE, a marker or already one."
+  (if (markerp place)
+      (cons (and (marker-buffer place)
+                 (buffer-file-name (or (buffer-base-buffer (marker-buffer place))
+                                       (marker-buffer place))))
+            (marker-position place))
+    place))
+
+(defun me/panel--same-task-p (a b)
+  "Non-nil when A and B, two (TITLE . PLACE), are one task."
+  (and (equal (car a) (car b))
+       (equal (me/panel--place (cdr a)) (me/panel--place (cdr b)))))
+
+(defun me/panel--row-tasks ()
+  "Return the tasks a mark of the row at point stands for, or nil."
+  (when-let* ((function (or me/panel-mark-rows-function me/panel-task-function)))
+    (funcall function)))
+
+(defun me/panel--rows ()
+  "Return (BOL . TASKS) of each line that offers tasks, in buffer order.
+The lines that go on with the task of the line above are one row."
+  (let (rows above)
+    (save-excursion
+      (goto-char (point-min))
+      (while (not (eobp))
+        (let ((tasks (me/panel--row-tasks)))
+          (when (and tasks (not (equal tasks above))) ;. the log of a task in the daily takes several lines
+            (push (cons (point) tasks) rows))
+          (setq above tasks))
+        (forward-line 1)))
+    (nreverse rows)))
+
+(defun me/panel--key (task)
+  "Return TASK, a (TITLE . PLACE), with its place as (FILE . POS).
+Two tasks are one when this is `equal' for both."
+  (cons (car task) (me/panel--place (cdr task))))
+
+(defun me/panel--find-mark (mark tasks places)
+  "Return which of TASKS is MARK now, or nil.
+That is the one at the same place, found in PLACES, a table of TASKS by
+`me/panel--key', else the only one of the same title in the same file,
+whose heading moved."
+  (or (gethash (me/panel--key mark) places)
+      (let ((named (seq-uniq
+                    (seq-filter (lambda (task)
+                                  (and (equal (car mark) (car task))
+                                       (equal (car (me/panel--place (cdr mark)))
+                                              (car (me/panel--place (cdr task))))))
+                                tasks)
+                    #'me/panel--same-task-p)))
+        (and (not (cdr named)) (car named)))))
+
+(defun me/panel--count-marks ()
+  "Say in the header line how many tasks are marked."
+  (let* ((header (and (stringp header-line-format) header-line-format))
+         (old (and header (> (length header) 0)
+                   (get-text-property 0 'me/panel-marks header)
+                   (next-single-property-change 0 'me/panel-marks header (length header))))
+         (rest (if old (substring header old) header))
+         (n (length me/panel--marks))
+         (count (and (> n 0)
+                     (propertize (format " ● %d marcada%s " n (if (= n 1) "" "s"))
+                                 'me/panel-marks t 'face 'warning))))
+    (setq header-line-format
+          (cond (count (concat count rest)) ;. first, so a narrow window does not cut it off
+                ((equal rest "") nil)
+                (t rest)))))
+
+(defun me/panel-show-marks ()
+  "Put a dot on the row of each marked task and count them in the header.
+For the end of the drawing of a panel: a mark whose row is not there any
+more is dropped."
+  (remove-overlays (point-min) (point-max) 'me/panel-mark t)
+  (when me/panel--marks
+    (let* ((rows (me/panel--rows))
+           (tasks (mapcan (lambda (row) (copy-sequence (cdr row))) rows))
+           (places (make-hash-table :test 'equal))
+           (marked (make-hash-table :test 'equal)))
+      (dolist (task tasks)
+        (puthash (me/panel--key task) task places))
+      (setq me/panel--marks
+            (delq nil (mapcar (lambda (mark) (me/panel--find-mark mark tasks places))
+                              me/panel--marks)))
+      (dolist (mark me/panel--marks)
+        (puthash (me/panel--key mark) t marked))
+      (pcase-dolist (`(,bol . ,offered) rows)
+        (when (seq-some (lambda (task) (gethash (me/panel--key task) marked)) offered)
+          (let* ((space (memq (char-after bol) '(?\s ?-)))
+                 (overlay (make-overlay bol (if space (1+ bol) bol))))
+            (overlay-put overlay 'me/panel-mark t)
+            (overlay-put overlay 'evaporate space)
+            (if space
+                (overlay-put overlay 'display "●") ;. takes the place of an indent, so no column moves
+              (overlay-put overlay 'before-string "● ")))))))
+  (me/panel--count-marks))
 
 (declare-function transient-get-suffix "transient" (prefix loc))
 
 (defun me/panel--menu-row (menu key)
   "Return the description of the row of KEY in the transient MENU, or nil."
-  (when-let* (((and menu t))
+  (when-let* (((and menu (get menu 'transient--prefix))) ;. Zerar filters with a plain command
               (row (ignore-errors (transient-get-suffix menu key)))) ;. it signals on a key the menu has not
     (plist-get (if (numberp (car row)) (nth 2 row) (cdr row)) ;. [fix]: the transient of Emacs 29 puts a level before the class
                :description)))
@@ -665,6 +797,7 @@ not defined does nothing."
 (autoload 'me/panel-task-clock "me-panel-task" nil t)
 (autoload 'me/panel-capture "me-panel-task" nil t)
 (autoload 'me/panel-undo "me-panel-task" nil t)
+(autoload 'me/panel-task-toggle-mark "me-panel-task")
 
 ;;; Menu
 

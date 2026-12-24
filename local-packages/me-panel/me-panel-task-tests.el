@@ -166,7 +166,7 @@ Bind `root'.  The log settings are those of init.el."
   "Run BODY with the questions of Org answered by ANSWERS, a plist.
 :keys are the characters typed in the state and priority menus, :date the
 date of the calendar, :note the line of a note or `quit' for \\`C-g', and
-:refile what the refile target matches."
+:refile what the answer of `completing-read' matches, a refile target or a state."
   (declare (indent 1))
   `(let ((answers ,answers))
      (cl-letf (((symbol-function 'org-read-date)
@@ -180,8 +180,10 @@ date of the calendar, :note the line of a note or `quit' for \\`C-g', and
                ((symbol-function 'completing-read)
                 (lambda (_prompt choices &rest _)
                   (let ((match (plist-get answers :refile)))
-                    (or (car (seq-find (lambda (c) (string-search match (car c))) choices))
-                        match)))))
+                    (let ((found (seq-find (lambda (c) (string-search match (if (consp c) (car c) c)))
+                                           choices)))
+                      (or (if (consp found) (car found) found)
+                          match))))))
        (setq unread-command-events (listify-key-sequence (or (plist-get answers :keys) "")))
        (unwind-protect (let ((inhibit-message t)) ,@body)
          (setq unread-command-events nil)))))
@@ -431,6 +433,312 @@ date of the calendar, :note the line of a note or `quit' for \\`C-g', and
       (let ((inhibit-message t)) (org-clock-out))
       (should (string-match-p "CLOCK: \\[2026-12-20 Sun 09:00\\]--"
                               (with-current-buffer buffer (buffer-string)))))))
+
+;;; Several tasks
+
+(defconst me-panel-task-tests--many
+  '(("work.org" . "* TODO Um\nSCHEDULED: <2026-12-20 Sun>\n* TODO Dois\nSCHEDULED: <2026-12-20 Sun>\n** TODO Filha\n* Arquivo\n")
+    ("other.org" . "* TODO Três\n* Dest\n"))
+  "Tasks over two files: two, one of them with a child, and a third.")
+
+(defmacro me-panel-task-tests--marked (root names &rest body)
+  "Run BODY in a panel with NAMES, a list of (FILE . HEADING), marked under ROOT."
+  (declare (indent 2))
+  `(with-temp-buffer
+     (setq-local me/panel--marks
+                 (mapcar (lambda (name)
+                           (cons (cdr name)
+                                 (me-panel-task-tests--place (concat ,root (car name)) (cdr name))))
+                         ,names))
+     (setq me/panel-task-function (lambda () (error "Point is not used with marks")))
+     ,@body))
+
+(defconst me-panel-task-tests--three
+  '(("work.org" . "Um") ("work.org" . "Dois") ("other.org" . "Três"))
+  "The three marked tasks.")
+
+(defun me-panel-task-tests--count (text regexp)
+  "Return how many times REGEXP is in TEXT."
+  (let ((start 0) (n 0))
+    (while (string-match regexp text start)
+      (setq start (match-end 0) n (1+ n)))
+    n))
+
+(defmacro me-panel-task-tests--said (&rest body)
+  "Run BODY and return the last message."
+  `(let (said)
+     (cl-letf (((symbol-function 'message)
+                (lambda (format &rest args)
+                  (when format (setq said (apply #'format-message format args))))))
+       ,@body)
+     said))
+
+(ert-deftest me-panel-task-batch-each-command-and-one-undo ()
+  (pcase-dolist (`(,command ,answers ,prefix ,regexp ,n)
+                 '((me/panel-task-state (:refile "DONE") nil "^\\*+ DONE " 3)
+                   (me/panel-task-state (:refile "WAIT" :note "falta o acesso") nil "falta o acesso" 3)
+                   (me/panel-task-schedule (:date "2026-12-30" :note "x") nil "SCHEDULED: <2026-12-30" 3)
+                   (me/panel-task-deadline (:date "2026-12-31") nil "DEADLINE: <2026-12-31" 3)
+                   (me/panel-task-schedule (:note "x") (4) "SCHEDULED:" 0)
+                   (me/panel-task-priority (:char ?a) nil "\\[#A\\]" 3)
+                   (me/panel-task-note (:note "uma nota") nil "uma nota" 3)
+                   (me/panel-task-refile (:refile "Dest") nil "Um\\|Dois\\|Três" 3)))
+    (me-panel-task-tests--with me-panel-task-tests--many
+      (let* ((file (concat root "work.org"))
+             (other (concat root "other.org"))
+             (before (me-panel-task-tests--texts file other))
+             (asked 0))
+        (me-panel-task-tests--marked root me-panel-task-tests--three
+          (me-panel-task-tests--answering answers
+            (cl-letf* ((note (symbol-function 'read-string))
+                       (date (symbol-function 'org-read-date))
+                       ((symbol-function 'read-string)
+                        (lambda (&rest args) (cl-incf asked) (apply note args)))
+                       ((symbol-function 'org-read-date)
+                        (lambda (&rest args)
+                          (unless (nth 1 args) (cl-incf asked))
+                          (apply date args)))
+                       ((symbol-function 'read-char-exclusive)
+                        (lambda (&rest _) (cl-incf asked) (plist-get answers :char))))
+              (let ((current-prefix-arg prefix)) (funcall command))))
+          (should-not me/panel--marks))
+        (let ((all (apply #'concat (me-panel-task-tests--texts file other))))
+          (should (equal (list command (me-panel-task-tests--count
+                                        (if (eq command 'me/panel-task-refile)
+                                            (nth 1 (me-panel-task-tests--texts file other))
+                                          all)
+                                        regexp))
+                         (list command n))))
+        (should (<= asked (if (and (plist-get answers :date) (plist-get answers :note)) 2 1)))
+        (garbage-collect)
+        (let ((inhibit-message t)) (me/panel-undo))
+        (should (equal (list command (me-panel-task-tests--texts file other))
+                       (list command before)))
+        (should-error (me/panel-undo) :type 'user-error)))))
+
+(ert-deftest me-panel-task-batch-says-how-many ()
+  (me-panel-task-tests--with me-panel-task-tests--many
+    (me-panel-task-tests--marked root me-panel-task-tests--three
+      (should (string-match-p "\\`3 tasks: agendamento <2026-12-30"
+                              (me-panel-task-tests--said
+                               (me-panel-task-tests--answering '(:date "2026-12-30" :note "x")
+                                 (me/panel-task-schedule))))))))
+
+(ert-deftest me-panel-task-batch-repeater-moves-on ()
+  (me-panel-task-tests--with
+      '(("work.org" . "* TODO Um\nSCHEDULED: <2026-12-21 Mon +1w>\n* TODO Dois\nSCHEDULED: <2026-12-21 Mon +1w>\n"))
+    (me-panel-task-tests--marked root '(("work.org" . "Um") ("work.org" . "Dois"))
+      (me-panel-task-tests--answering '(:refile "DONE")
+        (me/panel-task-state)))
+    (should (= 2 (me-panel-task-tests--count
+                  (me-panel-task-tests--disk (concat root "work.org"))
+                  "SCHEDULED: <2026-12-28 Mon \\+1w>")))))
+
+(ert-deftest me-panel-task-batch-common-states ()
+  (me-panel-task-tests--with
+      '(("work.org" . "* TODO Um\n")
+        ("other.org" . "#+TODO: TODO LATER | DONE\n* TODO Três\n"))
+    (let (offered)
+      (me-panel-task-tests--marked root '(("work.org" . "Um") ("other.org" . "Três"))
+        (cl-letf (((symbol-function 'completing-read)
+                   (lambda (_ choices &rest _) (setq offered choices) "DONE")))
+          (let ((inhibit-message t)) (me/panel-task-state))))
+      (should (equal (sort (copy-sequence offered) #'string<) '("DONE" "TODO"))))))
+
+(ert-deftest me-panel-task-batch-refile-parent-child-and-order ()
+  (me-panel-task-tests--with me-panel-task-tests--many
+    (let ((org-refile-targets `((,(expand-file-name "work.org" root) :maxlevel . 1)))
+          (file (concat root "work.org")))
+      (me-panel-task-tests--marked root '(("work.org" . "Um") ("work.org" . "Dois") ("work.org" . "Filha"))
+        (should (string-match-p
+                 "\\`3 tasks: movida"
+                 (me-panel-task-tests--said
+                  (me-panel-task-tests--answering '(:refile "Arquivo")
+                    (me/panel-task-refile))))))
+      (should (string-match-p
+               "\\`\\* Arquivo\n\\*\\* TODO Um\n.*\n\\*\\* TODO Dois\n.*\n\\*\\*\\* TODO Filha\n\\'"
+               (me-panel-task-tests--disk file))))))
+
+(ert-deftest me-panel-task-batch-all-or-nothing ()
+  (dolist (failure '(quit error moved))
+    (me-panel-task-tests--with me-panel-task-tests--many
+      (let* ((file (concat root "work.org"))
+             (other (concat root "other.org"))
+             (before (me-panel-task-tests--texts file other))
+             (calls 0))
+        (me-panel-task-tests--marked root me-panel-task-tests--three
+          (when (eq failure 'moved)
+            (me-panel-task-tests--rewrite
+             file (string-replace "Dois" "Outro nome"
+                                  (cdr (assoc "work.org" me-panel-task-tests--many)))))
+          (setq before (me-panel-task-tests--texts file other))
+          (pcase failure
+            ('quit
+             (should (eq 'quit (condition-case nil
+                                   (me-panel-task-tests--answering '(:note quit)
+                                     (me/panel-task-note))
+                                 (quit 'quit)))))
+            (_
+             (let* ((schedule (symbol-function 'org-schedule))
+                    (message
+                     (cadr (should-error
+                            (cl-letf (((symbol-function 'org-schedule)
+                                       (lambda (&rest args)
+                                         (when (and (eq failure 'error) (= (cl-incf calls) 2))
+                                           (error "Broken"))
+                                         (apply schedule args))))
+                              (me-panel-task-tests--answering '(:date "2026-12-30" :note "x")
+                                (me/panel-task-schedule)))
+                            :type 'user-error))))
+               (should (string-match-p "\\`Dois: " message)))))
+          (should (= (length me/panel--marks) 3)))
+        (should (equal (me-panel-task-tests--texts file other) before))
+        (dolist (name (list file other))
+          (when-let* ((buffer (find-buffer-visiting name)))
+            (should-not (buffer-modified-p buffer))))
+        (me-panel-task-tests--no-note-pending)))))
+
+(ert-deftest me-panel-task-batch-unsaved-buffer-is-not-saved ()
+  (me-panel-task-tests--with me-panel-task-tests--many
+    (let* ((file (concat root "work.org"))
+           (buffer (find-file-noselect file))
+           (before (me-panel-task-tests--disk file)))
+      (with-current-buffer buffer (goto-char (point-max)) (insert "minha linha\n"))
+      (me-panel-task-tests--marked root me-panel-task-tests--three
+        (should (string-match-p
+                 "não salvo"
+                 (me-panel-task-tests--said
+                  (cl-letf (((symbol-function 'read-char-exclusive) (lambda (&rest _) ?a)))
+                    (me/panel-task-priority))))))
+      (should (equal (me-panel-task-tests--disk file) before))
+      (should (string-search "[#A] Três" (me-panel-task-tests--disk (concat root "other.org")))))))
+
+;;; Marks
+
+(defvar me-panel-task-tests--rows nil
+  "The rows the fake panel draws, a list of (TITLE . PLACE).")
+
+(defun me-panel-task-tests--draw ()
+  "Draw `me-panel-task-tests--rows', one a line, and the marks."
+  (let ((inhibit-read-only t)
+        (line (line-number-at-pos)))
+    (erase-buffer)
+    (dolist (row me-panel-task-tests--rows)
+      (insert (propertize (concat "  " (car row) "\n") 'me-panel-task-tests--row row)))
+    (goto-char (point-min))
+    (forward-line (1- line))
+    (me/panel-show-marks)))
+
+(defmacro me-panel-task-tests--panel (root names &rest body)
+  "Run BODY in a fake panel with the tasks NAMES, (FILE . HEADING), under ROOT."
+  (declare (indent 2))
+  `(let ((me-panel-task-tests--rows
+          (mapcar (lambda (name)
+                    (cons (cdr name)
+                          (me-panel-task-tests--place (concat ,root (car name)) (cdr name))))
+                  ,names)))
+     (with-temp-buffer
+       (setq me/panel-task-function
+             (lambda ()
+               (when-let* ((row (get-text-property (line-beginning-position)
+                                                   'me-panel-task-tests--row)))
+                 (list row)))
+             me/panel-marks-function #'me/panel-show-marks
+             me/panel-redraw-function #'me-panel-task-tests--draw
+             me/panel-move-function (lambda (step) (forward-line step)))
+       (me/panel-header "Fake")
+       (me-panel-task-tests--draw)
+       (goto-char (point-min))
+       ,@body)))
+
+(defun me-panel-task-tests--marks ()
+  "Return the titles of the marked tasks and check each has its dot."
+  (let ((titles (mapcar #'car me/panel--marks)))
+    (should (= (length (seq-filter (lambda (overlay) (overlay-get overlay 'me/panel-mark))
+                                   (overlays-in (point-min) (point-max))))
+               (length titles)))
+    titles))
+
+(ert-deftest me-panel-task-mark-unmark-and-next ()
+  (me-panel-task-tests--with me-panel-task-tests--many
+    (me-panel-task-tests--panel root me-panel-task-tests--three
+      (me/panel-mark)
+      (should (= (line-number-at-pos) 2))
+      (me/panel-mark)
+      (should (equal (me-panel-task-tests--marks) '("Um" "Dois")))
+      (should (string-search "2 marcadas" header-line-format))
+      (should (string-search "Fake" header-line-format))
+      (should (equal (overlay-get (car (overlays-in 1 2)) 'display) "●"))
+      (goto-char (point-min))
+      (me/panel-mark)
+      (should (equal (me-panel-task-tests--marks) '("Dois")))
+      (should (string-search "1 marcada " header-line-format))
+      (me/panel-unmark-all)
+      (should-not (me-panel-task-tests--marks))
+      (should-not (string-search "marcada" header-line-format)))))
+
+(ert-deftest me-panel-task-mark-refused-and-without-a-task ()
+  (me-panel-task-tests--with
+      '(("gcal.org" . "* Reunião\n:PROPERTIES:\n:entry-id: e1\n:END:\n"))
+    (me-panel-task-tests--panel root '(("gcal.org" . "Reunião"))
+      (should (string-search "calendário" (cadr (should-error (me/panel-mark) :type 'user-error))))
+      (should-not me/panel--marks)
+      (goto-char (point-max))
+      (let (called)
+        (setq me/panel-decide-functions (list :mark (lambda () (interactive) (setq called 'mark))
+                                              :unmark (lambda () (interactive) (setq called 'unmark))))
+        (me/panel-mark)
+        (should (eq called 'mark))
+        (me/panel-unmark-all)
+        (should (eq called 'unmark)))
+      (setq me/panel-decide-functions nil)
+      (should-error (me/panel-mark) :type 'user-error))))
+
+(ert-deftest me-panel-task-mark-panel-without-marks ()
+  (me-panel-task-tests--with me-panel-task-tests--many
+    (me-panel-task-tests--panel root me-panel-task-tests--three
+      (setq me/panel-marks-function nil)
+      (should (string-search "não tem marcas"
+                             (cadr (should-error (me/panel-mark) :type 'user-error))))
+      (should-not me/panel--marks))))
+
+(ert-deftest me-panel-task-marks-follow-the-rows ()
+  (me-panel-task-tests--with me-panel-task-tests--many
+    (me-panel-task-tests--panel root me-panel-task-tests--three
+      (me/panel-mark)
+      (me/panel-mark)
+      ;; the same rows again, one heading further down in its file
+      (setcdr (nth 1 me-panel-task-tests--rows)
+              (cons (car (cdr (nth 1 me-panel-task-tests--rows))) 999))
+      (me-panel-task-tests--draw)
+      (should (equal (me-panel-task-tests--marks) '("Um" "Dois")))
+      (should (= (cddr (nth 1 me/panel--marks)) 999))
+      (setq me-panel-task-tests--rows (cdr me-panel-task-tests--rows))
+      (me-panel-task-tests--draw)
+      (should (equal (me-panel-task-tests--marks) '("Dois"))))))
+
+(ert-deftest me-panel-task-marks-and-actions ()
+  (me-panel-task-tests--with me-panel-task-tests--many
+    (let ((file (concat root "work.org")))
+      (me-panel-task-tests--panel root me-panel-task-tests--three
+        (me/panel-mark)
+        (me/panel-mark)
+        (should (eq 'quit (condition-case nil
+                              (me-panel-task-tests--answering '(:note quit)
+                                (me/panel-task-note))
+                            (quit 'quit))))
+        (should (equal (me-panel-task-tests--marks) '("Um" "Dois")))
+        ;; the clock takes the row at point, not the marks
+        (let ((inhibit-message t)) (me/panel-task-clock))
+        (should (string-match-p "\\* TODO Três\n:LOGBOOK:\nCLOCK:"
+                                (me-panel-task-tests--disk (concat root "other.org"))))
+        (should-not (string-search "CLOCK" (me-panel-task-tests--disk file)))
+        (let ((inhibit-message t)) (org-clock-cancel))
+        (me-panel-task-tests--answering '(:date "2026-12-30" :note "x")
+          (me/panel-task-schedule))
+        (should-not (me-panel-task-tests--marks))
+        (should (= 2 (me-panel-task-tests--count (me-panel-task-tests--disk file)
+                                                 "SCHEDULED: <2026-12-30")))))))
 
 ;;; The clock and capture
 

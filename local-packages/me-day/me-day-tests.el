@@ -401,6 +401,12 @@ is 2026-12-24 and it is 10:42.  The variable `root' is the directory."
         (should (= 2 (plist-get (car milestones) :total)))
         (should (markerp (plist-get (car milestones) :target)))))))
 
+(defun me-day-tests--inbox-row (data)
+  "Return the title of the inbox row of DATA, or nil."
+  (seq-some (lambda (need)
+              (and (equal (plist-get need :target) '(decide . inbox)) (plist-get need :title)))
+            (plist-get data :needs)))
+
 (ert-deftest me-day-sprint-heat-and-inbox ()
   (me-day-tests--with
       '(("loja.org" . "* DONE Hoje\nCLOSED: [2026-12-24 Thu 09:00]\n* DONE Antes\nCLOSED: [2026-12-01 Tue 09:00]\n")
@@ -412,7 +418,7 @@ is 2026-12-24 and it is 10:42.  The variable `root' is the directory."
           org-todo-keywords '((sequence "INBOX" "TODO" "NEXT" "WAIT" "|" "DONE" "CANCELED")))
     (let ((data (me/day-data)))
       (should-not (plist-get data :sprint))
-      (should (= 4 (plist-get data :inbox)))
+      (should (equal "4 no Inbox" (me-day-tests--inbox-row data)))
       (let ((heat (plist-get data :heat)))
         (should (= 84 (length heat)))
         ;; today is a Thursday, the fourth day of the last week
@@ -442,12 +448,12 @@ is 2026-12-24 and it is 10:42.  The variable `root' is the directory."
                     (kill-buffer buffer))
                   (with-temp-file inbox (insert text))
                   (setq me/day--model nil)
-                  (plist-get (me/day-data scope) :inbox)))
-        (should (= 2 (count-of nil "* INBOX Um\n* INBOX Dois\n* Sem estado\n")))
-        (should (= 1 (count-of "acme" (concat "#+PROPERTY: TASK_PROFILE acme\n* INBOX Um\n* INBOX Dois\n"
+                  (me-day-tests--inbox-row (me/day-data scope))))
+        (should (equal "2 no Inbox" (count-of nil "* INBOX Um\n* INBOX Dois\n* Sem estado\n")))
+        (should (equal "1 no Inbox" (count-of "acme" (concat "#+PROPERTY: TASK_PROFILE acme\n* INBOX Um\n* INBOX Dois\n"
                                               ":PROPERTIES:\n:TASK_PROFILE: globex\n:END:\n"))))
         (setq org-agenda-files nil)
-        (should (= 0 (count-of nil "* INBOX Um\n")))))))
+        (should-not (count-of nil "* INBOX Um\n"))))))
 
 (ert-deftest me-day-data-reads-again-only-after-a-change ()
   (me-day-tests--with `(("loja.org" . "* TODO [#A] Primeira\n"))
@@ -952,31 +958,104 @@ MINIBUFFER."
 
 ;;; OpenSpec rows and the next action
 
+(defun me-day-tests--waiting-store (questions changes)
+  "Return what the cockpit holds with QUESTIONS questions and CHANGES changes."
+  (list :questions (cl-loop for i from 1 to questions
+                            collect (list :id (format "Q%d" i) :owner "fa"
+                                          :title (format "Pergunta %d" i)))
+        :changes (cl-loop for i from 1 to changes
+                          collect (list :change (format "c%d" i) :open (list (list :id "1.1"))))))
+
 (ert-deftest me-day-needs-openspec-between-waiting-and-finished ()
   (me-day-tests--with '(("loja.org" . "* WAIT Resposta do fornecedor\n"))
     (let ((buffer (current-buffer))
           (me/spec-store root))
       (me-day-tests--with-agents
           (list (list :buffer buffer :dir "/tmp/checkout-v2/" :state 'waiting)
-                (list :buffer buffer :dir "/tmp/relatorios" :state 'finished))
+                (list :buffer (get-buffer-create "*Messages*") :dir "/tmp/relatorios" :state 'finished))
           nil
         (cl-flet ((rows (questions changes)
                     (cl-letf (((symbol-function 'me/spec-cockpit-waiting)
-                               (lambda () (list :questions questions :changes changes))))
+                               (lambda () (me-day-tests--waiting-store questions changes))))
                       (mapcar (lambda (need)
                                 (list (plist-get need :title) (plist-get need :count)
                                       (plist-get need :target)))
                               (plist-get (me/day-data) :needs)))))
           (should (equal `(("checkout-v2" nil ,buffer)
-                           ("36 perguntas" 36 me/spec-cockpit)
-                           ("40 changes" 40 me/spec-cockpit)
-                           ("relatorios" nil ,buffer))
+                           ("36 perguntas" 36 (decide . question))
+                           ("40 changes" 40 (decide . change))
+                           ("relatorios" nil ,(get-buffer "*Messages*")))
                          (seq-take (rows 36 40) 4)))
           (should (equal "Resposta do fornecedor" (car (nth 4 (rows 36 40)))))
           (should (equal '("checkout-v2" "1 pergunta" "1 change" "relatorios" "Resposta do fornecedor")
                          (mapcar #'car (rows 1 1))))
           (should (equal '("checkout-v2" "relatorios" "Resposta do fornecedor")
                          (mapcar #'car (rows 0 0)))))))))
+
+(defmacro me-day-tests--with-queue (questions changes late inbox &rest body)
+  "Run BODY with QUESTIONS, CHANGES, LATE tasks and INBOX captures waiting."
+  (declare (indent 4))
+  `(me-day-tests--with
+       (list (cons "loja.org" (mapconcat (lambda (i) (format "* TODO Atrasada %d\nSCHEDULED: <2026-12-01 Tue>\n" i))
+                                         (number-sequence 1 ,late) ""))
+             (cons "inbox.org" (mapconcat (lambda (i) (format "* INBOX Captura %d\n" i))
+                                          (number-sequence 1 ,inbox) "")))
+     (make-directory (expand-file-name "agenda" root))
+     (rename-file (expand-file-name "inbox.org" root) (expand-file-name "agenda/inbox.org" root))
+     (setq org-agenda-files (list (expand-file-name "loja.org" root)
+                                  (expand-file-name "agenda/inbox.org" root))
+           org-todo-keywords '((sequence "INBOX" "TODO" "NEXT" "WAIT" "|" "DONE" "CANCELED")))
+     (let ((me/spec-store root))
+       (cl-letf (((symbol-function 'me/spec-cockpit-waiting)
+                  (lambda () (me-day-tests--waiting-store ,questions ,changes))))
+         ,@body))))
+
+(ert-deftest me-day-needs-counts-what-the-decision-panel-shows ()
+  (me-day-tests--with-queue 36 40 4 64
+    (let* ((data (me/day-data))
+           (needs (plist-get data :needs)))
+      (should (equal '("36 perguntas" "40 changes" "4 atrasados" "64 no Inbox")
+                     (mapcar (lambda (n) (plist-get n :title)) needs)))
+      (should (= 144 (apply #'+ (mapcar (lambda (n) (plist-get n :count)) needs))))
+      (should (= 144 (length (me/day-decisions))))
+      (should-not (plist-member data :inbox))
+      (should-not (string-match-p "Inbox: " (me/day--text data))))
+    (me/day--hide (plist-get (car (me/day-decisions)) :key))
+    (setq me/day--model nil)
+    (should (= 144 (apply #'+ (mapcar (lambda (n) (plist-get n :count))
+                                      (plist-get (me/day-data) :needs)))))))
+
+(ert-deftest me-day-inbox-row-and-no-next ()
+  (me-day-tests--with-queue 0 0 1 20
+    (let ((data (me/day-data)))
+      (should (member "20 no Inbox" (mapcar (lambda (n) (plist-get n :title)) (plist-get data :needs))))
+      (should (= 1 (length (plist-get data :queue))))
+      (should (plist-get data :no-next)))))
+
+(ert-deftest me-day-click-and-ret-on-a-count-open-that-kind ()
+  (me-day-tests--with-queue 2 0 1 3
+    (let ((inhibit-message t))
+      (require 'me-day-decide)
+      (unwind-protect
+          (cl-letf (((symbol-function 'me/spec--item-markdown) (lambda (_) "Bloco")))
+           (save-window-excursion
+            (dolist (open (list (lambda () (execute-kbd-macro (kbd "RET")))
+                                (lambda ()
+                                  (let ((number (seq-position me/day--targets '(decide . question))))
+                                    (me/day-open-mouse
+                                     (list 'mouse-1 (list (selected-window)
+                                                          (intern (format "me-day-%d" number))
+                                                          '(0 . 0) 0)))))))
+              (me/day)
+              (me/day--select (cons '(decide . question) "2 perguntas"))
+              (funcall open)
+              (should (equal (buffer-name) "*Zerar*"))
+              (should (equal (plist-get me/decide--item :title) "Pergunta 1"))
+              (should (seq-every-p (lambda (item) (eq (plist-get item :kind) 'question))
+                                   me/decide--queue))
+              (kill-buffer "*Zerar*"))))
+        (dolist (name '("*Zerar*" "*Day*"))
+          (when (get-buffer name) (kill-buffer name)))))))
 
 (ert-deftest me-day-needs-without-openspec-has-no-row-and-no-error ()
   (me-day-tests--with '(("loja.org" . "* TODO Um\n"))
@@ -988,13 +1067,6 @@ MINIBUFFER."
               (inhibit-message t)
               (me/day--model nil))
           (should-not (plist-get (me/day-data) :needs)))))))
-
-(ert-deftest me-day-openspec-row-opens-the-cockpit ()
-  (let (opened)
-    (cl-letf (((symbol-function 'me/spec-cockpit)
-               (lambda () (interactive) (setq opened t))))
-      (me/day--open 'me/spec-cockpit)
-      (should opened))))
 
 (ert-deftest me-day-says-when-no-project-has-a-next ()
   (me-day-tests--with '(("loja.org" . "* TODO Um\n") ("site.org" . "* TODO Dois\n"))

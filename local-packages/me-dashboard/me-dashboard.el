@@ -933,7 +933,8 @@ CELLS is the list `me/dashboard--heatmap-svg' returns with SVG."
                 (face (get-text-property pos 'face)))
             (when (and face (not (get-text-property pos 'font-lock-face)))
               (put-text-property pos next 'font-lock-face face))
-            (setq pos next)))))))
+            (setq pos next))))))
+  (me/panel-show-marks))
 
 (defun me/dashboard-filter-area () ;> / a: show only some areas (hide Home before sharing the screen), as the checkboxes of the HTML page do
   "Ask for the areas to show, separated by commas; an empty answer shows all.
@@ -988,6 +989,7 @@ the areas to show, \\`/ a' (`me/dashboard-filter-area'), and the export,
               me/panel-clear-function #'me/dashboard-clear
               me/panel-verb-menu 'me/dashboard-verbs
               me/panel-task-function #'me/dashboard--tasks
+              me/panel-marks-function #'me/panel-show-marks
               me/panel-redraw-function #'me/dashboard-refresh) ;. the bars are scaled for one font and the timeline made for one width
   (me/panel-mode 1))
 

@@ -30,7 +30,6 @@
             (:title "Responder fornecedor" :project "compras" :reason "próxima de compras" :target nil :key "compras.org::Responder fornecedor")
             (:title "Migrar tabela de clientes" :project "clientes" :reason "próxima de clientes" :target nil :key "clientes.org::Migrar tabela de clientes"))
     :more-today 0
-    :inbox 63
     :needs ((:title "checkout-v2" :detail "agente espera você" :level alert :target nil)
             (:title "3 perguntas" :detail "OpenSpec · esperam sua resposta" :level notice :count 3 :target nil)
             (:title "relatorios" :detail "agente terminou" :level notice :target nil)

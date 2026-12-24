@@ -129,11 +129,12 @@ Before Emacs 31 `svg-print' puts a space before each text, dropped here."
 
 (ert-deftest me-day-draw-tiles ()
   (let ((xml (me-day-draw-tests--xml me/day-sample)))
-    (dolist (text '("Fila sugerida" "63 no Inbox" "Revisar MR do checkout" "prioridade A"
+    (dolist (text '("Fila sugerida" "Revisar MR do checkout" "prioridade A"
                     "Precisa de você" "agente espera você" "Entregas" "Checkout novo"
                     "6 dias · em risco" "13/21" "Sprint" "dia 4 de 14" "tarefas fechadas"))
       (should (string-match-p (regexp-quote text) xml))))
-  (should (string-match-p "[+]2 hoje · 63 no Inbox"
+  (should-not (string-match-p "Inbox" (me-day-draw-tests--xml (me-day-draw-tests--with :needs nil :inbox 63))))
+  (should (string-match-p "[+]2 hoje"
                           (me-day-draw-tests--xml (me-day-draw-tests--with :more-today 2)))))
 
 (ert-deftest me-day-draw-needs-total-sums-the-counts ()
@@ -145,13 +146,13 @@ Before Emacs 31 `svg-print' puts a space before each text, dropped here."
 
 (ert-deftest me-day-draw-says-sem-next ()
   (should-not (string-match-p "sem NEXT" (me-day-draw-tests--xml me/day-sample)))
-  (should (string-match-p "63 no Inbox · sem NEXT"
+  (should (string-match-p ">sem NEXT<"
                           (me-day-draw-tests--xml (me-day-draw-tests--with :no-next t))))
   (dolist (size '((2536 . 1340) (1268 . 1340))) ;. the notice comes last, so it is the first to be cut
     (should (string-match-p
-             "12 hoje · 164 no Inbox · sem NEXT"
+             "12 hoje · sem NEXT"
              (me-day-draw-tests--xml
-              (me-day-draw-tests--with :more-today 12 :inbox 164 :no-next t)
+              (me-day-draw-tests--with :more-today 12 :no-next t)
               (car size) (cdr size))))))
 
 (ert-deftest me-day-draw-areas-inside-and-apart ()

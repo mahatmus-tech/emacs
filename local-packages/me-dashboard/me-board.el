@@ -572,7 +572,8 @@ number when a filter hid the task."
   (let ((inhibit-read-only t))
     (me/panel-keeping-point
       (erase-buffer)
-      (me/board--insert (me/board-cards) me/board--filters (me/panel-columns)))))
+      (me/board--insert (me/board-cards) me/board--filters (me/panel-columns))))
+  (me/panel-show-marks))
 
 (defun me/board--set (key value)
   "Set the filter KEY to VALUE (an empty string clears it) and redraw."
@@ -747,6 +748,7 @@ The totals and the active filters stay in the header line."
               me/panel-clear-function #'me/board-filter-clear
               me/panel-verb-menu 'me/board-verbs
               me/panel-task-function #'me/board--tasks
+              me/panel-marks-function #'me/panel-show-marks
               me/panel-redraw-function #'me/board-refresh) ;. the columns are placed for one width and one font
   (me/panel-mode 1))
 

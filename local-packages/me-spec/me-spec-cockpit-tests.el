@@ -1077,6 +1077,180 @@ on the delivery."
                 (should (string-search "deliveries 0 · " header-line-format))
                 (should-not (string-search "payments-refund" (buffer-string)))))))))))
 
+;;; Marks
+
+(ert-deftest me-spec-cockpit-marks-tasks-and-changes-apart ()
+  "M marks an Org task row, else the change; g keeps both and U clears both."
+  (me-spec-cockpit-tests--with-store store
+    (dolist (change '("linked" "shipped"))
+      (me-spec-cockpit-tests--write
+       store (format "changes/%s/tasks.md" change) "## 1. T\n\n- [ ] 1.1 Do it\n"))
+    (let* ((file (me-spec-cockpit-tests--write store "org/work.org" "* TODO One\n* TODO Two\n"))
+           (org (find-file-noselect file))
+           (one (with-current-buffer org (copy-marker (point-min))))
+           (two (with-current-buffer org
+                  (goto-char (point-min))
+                  (forward-line 1)
+                  (copy-marker (point)))))
+      (unwind-protect
+          (cl-letf (((symbol-function 'me/spec-agents) #'ignore)
+                    ((symbol-function 'me/spec-runs) #'ignore)
+                    ((symbol-function 'me/spec-cockpit--running) #'ignore)
+                    ((symbol-function 'me/spec-cockpit--worktree-dir) #'ignore)
+                    ((symbol-function 'me/spec-org-linked)
+                     (lambda () `(("linked" ("TODO One" . ,one)))))
+                    ((symbol-function 'me/spec-org-deliveries)
+                     (lambda () `((:change "shipped" :progress (0 . 1)
+                                           :tasks ((:title "TODO Two" :marker ,two)))))))
+            (with-temp-buffer
+              (me/spec-cockpit-mode)
+              (setq me/spec-cockpit--scope (list :matched nil))
+              (me/spec-cockpit-refresh)
+              (cl-flet ((press (key row)
+                          (goto-char (point-min))
+                          (re-search-forward row)
+                          (beginning-of-line)
+                          (call-interactively (key-binding key)))
+                        (dots ()
+                          (sort (mapcar (lambda (overlay)
+                                          (save-excursion
+                                            (goto-char (overlay-start overlay))
+                                            (string-trim (buffer-substring-no-properties
+                                                          (point) (line-end-position)))))
+                                        (seq-filter (lambda (overlay) (overlay-get overlay 'me/panel-mark))
+                                                    (overlays-in (point-min) (point-max))))
+                                #'string<)))
+                (press "m" "TODO One")
+                (press "m" "TODO Two")
+                (should (= (length (dots)) 2))
+                (should (string-search "● 2 marcadas" header-line-format))
+                (should-not me/spec-cockpit--marked)
+                (press "m" "^  linked ")
+                (press "m" "^  shipped ") ;. a delivery: the change, not its tasks
+                (should (equal me/spec-cockpit--marked '("linked" "shipped")))
+                (should (= (length (dots)) 2))
+                (me/spec-cockpit-refresh)
+                (should (= (length (dots)) 2))
+                (should (equal me/spec-cockpit--marked '("linked" "shipped")))
+                (call-interactively (key-binding "U"))
+                (should-not (dots))
+                (should-not me/panel--marks)
+                (should-not me/spec-cockpit--marked)
+                (should-not (string-search "marcada" header-line-format)))))
+        (with-current-buffer org (set-buffer-modified-p nil))
+        (kill-buffer org)))))
+
+;;; Writes to the store
+
+(defun me-spec-cockpit-tests--read (file)
+  "Return the text of FILE as it is on disk."
+  (with-temp-buffer (insert-file-contents file) (buffer-string)))
+
+(defun me-spec-cockpit-tests--item (file owner id &optional tasks)
+  "Return the item ID of OWNER in FILE, of tasks.md when TASKS is non-nil."
+  (seq-find (lambda (item) (equal (plist-get item :id) id))
+            (funcall (if tasks #'me/spec--parse-tasks #'me/spec--parse-decisions) file owner)))
+
+(defmacro me-spec-cockpit-tests--writing (&rest body)
+  "Run BODY with a `store' that holds decisions.md and tasks.md of its own.
+`decisions' and `tasks' are the two files, `today' the date written."
+  `(me-spec-cockpit-tests--with-store store
+     (let ((decisions (me-spec-cockpit-tests--write
+                       store "features/fw/decisions.md"
+                       (concat "# Decisions\n\n"
+                               "## Q1. Open?\n\n- Answer: pending\n\n"
+                               "## Q2. Decided?\n\n"
+                               "- Answer: decided by the supervisor, pending the user's review\n"
+                               "- Decision: D2 (2026-12-11, supervisor): keep it\n\n"
+                               "## Q3. Closed?\n\n- Answer: the user, 2026-12-09.\n")))
+           (tasks (me-spec-cockpit-tests--write
+                   store "changes/cw/tasks.md"
+                   (concat "## 1. T\n\n- [ ] 1.1 (user) Look at it\n  - Verify: the eye\n\n"
+                           "- [ ] 1.2 (user) Look again\n\n## 2. U\n\n- [ ] 2.1 Build it\n")))
+           (today (format-time-string "%F"))
+           (me/panel-task--last nil)
+           (inhibit-message t))
+       (ignore decisions tasks today)
+       (unwind-protect (progn ,@body)
+         (dolist (buffer (buffer-list))
+           (when (and (buffer-file-name buffer) (file-in-directory-p (buffer-file-name buffer) store))
+             (with-current-buffer buffer (set-buffer-modified-p nil))
+             (kill-buffer buffer)))))))
+
+(ert-deftest me-spec-cockpit-answer-writes-one-line-and-u-takes-it-back ()
+  "An answer replaces the review line, else the pending one, with date and text."
+  (me-spec-cockpit-tests--writing
+   (let ((before (me-spec-cockpit-tests--read decisions)))
+     (pcase-dolist (`(,id . ,old) '(("Q1" . "- Answer: pending\n")
+                                    ("Q2" . "- Answer: decided by the supervisor, pending the user's review\n")))
+       (should (equal (me/spec-cockpit--answer-item
+                       (me-spec-cockpit-tests--item decisions "fw" id) "  go on \n")
+                      "rode /opsx-supervisor fw para seguir a resposta"))
+       (should (equal (me-spec-cockpit-tests--read decisions)
+                      (string-replace old (format "- Answer: the user, %s: \"go on\"\n" today) before)))
+       (me/panel-undo)
+       (should (equal (me-spec-cockpit-tests--read decisions) before)))
+     (should-not (me/spec-cockpit--answer-item
+                  (me-spec-cockpit-tests--item decisions "fw" "Q1") "  "))
+     (should-error (me/spec-cockpit--answer-item
+                    (me-spec-cockpit-tests--item decisions "fw" "Q3") "x")
+                   :type 'user-error)
+     (should (equal (me-spec-cockpit-tests--read decisions) before)))))
+
+(ert-deftest me-spec-cockpit-accept-is-undone-and-writes-nothing-when-gone ()
+  "Y of the cockpit is undone by u; a decided or removed item writes nothing."
+  (me-spec-cockpit-tests--writing
+   (let ((before (me-spec-cockpit-tests--read decisions))
+         (item (me-spec-cockpit-tests--item decisions "fw" "Q2")))
+     (should (equal (me/spec-cockpit--accept-item item) "D2 accepted (Q2)"))
+     (should (string-search (format "- Answer: accepted by the user (%s)\n" today)
+                            (me-spec-cockpit-tests--read decisions)))
+     (should-error (me/spec-cockpit--accept-item item) :type 'user-error)
+     (me/panel-undo)
+     (should (equal (me-spec-cockpit-tests--read decisions) before))
+     (me-spec-cockpit-tests--write store "features/fw/decisions.md" "# Decisions\n")
+     (should-error (me/spec-cockpit--accept-item item) :type 'user-error)
+     (should (equal (me-spec-cockpit-tests--read decisions) "# Decisions\n")))))
+
+(ert-deftest me-spec-cockpit-accept-keeps-unsaved-edits ()
+  "With unsaved edits the line is changed in the buffer and nothing is saved."
+  (me-spec-cockpit-tests--writing
+   (let ((before (me-spec-cockpit-tests--read decisions))
+         (item (me-spec-cockpit-tests--item decisions "fw" "Q2")))
+     (with-current-buffer (find-file-noselect decisions)
+       (goto-char (point-min))
+       (forward-line 1)
+       (insert "A note of mine.\n\n"))
+     (should (string-search "não salvo" (me/spec-cockpit--accept-item item)))
+     (should (equal (me-spec-cockpit-tests--read decisions) before))
+     (with-current-buffer (find-file-noselect decisions)
+       (should (string-search "A note of mine." (buffer-string)))
+       (should (string-search "- Answer: accepted by the user" (buffer-string)))
+       (should (string-search "- Answer: pending\n" (buffer-string)))))))
+
+(ert-deftest me-spec-cockpit-confirm-checks-only-a-task-of-the-user ()
+  "The task is checked with its evidence before the next one; u takes it back."
+  (me-spec-cockpit-tests--writing
+   (let ((before (me-spec-cockpit-tests--read tasks))
+         (evidence (format "  - Evidence: confirmed by the user (%s)\n" today))
+         (first (me-spec-cockpit-tests--item tasks "cw" "1.1" t))
+         (second (me-spec-cockpit-tests--item tasks "cw" "1.2" t)))
+     (me/spec-cockpit--confirm-task first)
+     (should (equal (me-spec-cockpit-tests--read tasks)
+                    (string-replace "- [ ] 1.1 (user) Look at it\n  - Verify: the eye\n"
+                                    (concat "- [x] 1.1 (user) Look at it\n  - Verify: the eye\n" evidence)
+                                    before)))
+     (should-error (me/spec-cockpit--confirm-task first) :type 'user-error)
+     (me/panel-undo)
+     (should (equal (me-spec-cockpit-tests--read tasks) before))
+     (me/spec-cockpit--confirm-task second) ;. the last one of its section
+     (should (string-search (concat "- [x] 1.2 (user) Look again\n" evidence "\n## 2. U")
+                            (me-spec-cockpit-tests--read tasks)))
+     (let ((written (me-spec-cockpit-tests--read tasks)))
+       (should-error (me/spec-cockpit--confirm-task (me-spec-cockpit-tests--item tasks "cw" "2.1" t))
+                     :type 'user-error)
+       (should (equal (me-spec-cockpit-tests--read tasks) written))))))
+
 ;;; What waits for the user
 
 (ert-deftest me-spec-cockpit-waiting-is-what-the-header-says ()
@@ -1092,7 +1266,11 @@ on the delivery."
                 ((symbol-function 'me/spec-org-deliveries) #'ignore)
                 ((symbol-function 'me/spec-org-linked) #'ignore)
                 ((symbol-function 'me/spec-cockpit--worktree-dir) #'ignore))
-        (cl-flet ((header (&optional hot)
+        (cl-flet ((counts ()
+                    (let ((waiting (me/spec-cockpit-waiting)))
+                      (list :questions (length (plist-get waiting :questions))
+                            :changes (length (plist-get waiting :changes)))))
+                  (header (&optional hot)
                     (with-temp-buffer
                       (me/spec-cockpit-mode)
                       (setq me/spec-cockpit--scope (and hot (list :matched t :changes hot)))
@@ -1100,11 +1278,16 @@ on the delivery."
                       (should (string-match "questions \\([0-9]+\\) .* yours \\([0-9]+\\) " header-line-format))
                       (list :questions (string-to-number (match-string 1 header-line-format))
                             :changes (string-to-number (match-string 2 header-line-format))))))
-          (should (equal (me/spec-cockpit-waiting) '(:questions 1 :changes 2)))
+          (should (equal (counts) '(:questions 1 :changes 2)))
+          (should (equal (plist-get (car (plist-get (me/spec-cockpit-waiting) :questions)) :id)
+                         "Q1"))
+          (should (equal (mapcar (lambda (c) (plist-get c :change))
+                                 (plist-get (me/spec-cockpit-waiting) :changes))
+                         '("dotfiles-check" "payments-check")))
           (should (equal (header) '(:questions 1 :changes 2)))
           (should (equal (header '("payments-check")) '(:questions 1 :changes 2)))
           (let ((me/panel-scope "acme"))
-            (should (equal (me/spec-cockpit-waiting) '(:questions 0 :changes 1)))
+            (should (equal (counts) '(:questions 0 :changes 1)))
             (should (equal (header) '(:questions 0 :changes 1)))))))))
 
 (provide 'me-spec-cockpit-tests)

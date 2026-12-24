@@ -27,7 +27,6 @@
 ;;   :closed     (:title :minute :target), by minute
 ;;   :queue      up to 5 (:title :project :reason :target :key)
 ;;   :more-today tasks for today that are not in the queue
-;;   :inbox      open tasks in the inbox file
 ;;   :no-next    non-nil when no project of an area has a NEXT task
 ;;   :needs      (:title :detail :level :target), level alert, notice or quiet,
 ;;               and :count when the row stands for several things; its target
@@ -492,9 +491,7 @@ height of a row."
   "Draw on SVG the queue tile of DATA and return its areas.
 LAYOUT is from `me/day--layout' and COLORS from `me/day-colors'."
   (let* ((more (or (plist-get data :more-today) 0))
-         (inbox (or (plist-get data :inbox) 0))
          (right (string-join (delq nil (list (and (> more 0) (format "+%d hoje" more))
-                                             (and (> inbox 0) (format "%d no Inbox" inbox))
                                              (and (plist-get data :no-next) "sem NEXT")))
                              " · "))
          (muted (plist-get colors :muted)))

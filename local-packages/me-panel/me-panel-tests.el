@@ -127,6 +127,24 @@
             (kill-buffer)))
         (should (equal (reverse opened) '(one two two one)))))))
 
+(ert-deftest me-panel-next-goes-round-the-six-panels ()
+  "V v from each panel opens the next one, the last one the first."
+  (let (opened)
+    (cl-letf* ((commands (mapcar (lambda (panel) (nth 1 panel)) me/panel-list))
+               ((symbol-function 'me/day) (lambda () (push "Day" opened)))
+               ((symbol-function 'me/decide) (lambda () (push "Zerar" opened)))
+               ((symbol-function 'me/dashboard) (lambda () (push "Dashboard" opened)))
+               ((symbol-function 'me/board) (lambda () (push "Board" opened)))
+               ((symbol-function 'me/spec-cockpit) (lambda () (push "Cockpit" opened)))
+               ((symbol-function 'me/daily) (lambda () (push "Daily" opened))))
+      (should (= (length commands) 6))
+      (dolist (panel me/panel-list)
+        (let ((made (not (get-buffer (nth 2 panel)))))
+          (with-current-buffer (get-buffer-create (nth 2 panel))
+            (unwind-protect (me/panel-next)
+              (when made (kill-buffer)))))))
+    (should (equal (reverse opened) '("Zerar" "Dashboard" "Board" "Cockpit" "Daily" "Day")))))
+
 (ert-deftest me-panel-follows-the-font ()
   "Columns count the buffer's font, a map is scaled, a new scale redraws."
   (should (equal (get-text-property 0 'display (me/panel-align 48))
@@ -398,8 +416,8 @@ The visit function of the panel shows the buffer `item' with
                      (me/panel-verbs . "Este painel não tem comandos próprios")
                      (me/panel-accept . "Nada para decidir neste painel")
                      (me/panel-answer . "Nada para decidir neste painel")
-                     (me/panel-mark . "Nada para decidir neste painel")
-                     (me/panel-unmark-all . "Nada para decidir neste painel")
+                     (me/panel-mark . "Este painel não tem marcas")
+                     (me/panel-unmark-all . "Este painel não tem marcas")
                      (me/panel-refresh . "Nada para reler aqui")))
       (should (equal (me-panel-tests--says command) text)))))
 
@@ -446,7 +464,7 @@ The visit function of the panel shows the buffer `item' with
         (funcall (keymap-lookup map "1"))
         (should (equal opened '(one))))))
   (should (equal (mapcar (lambda (panel) (cons (car panel) (nth 4 panel))) me/panel-list)
-                 '(("Day" . "h") ("Dashboard" . "d") ("Board" . "b")
+                 '(("Day" . "h") ("Zerar" . "z") ("Dashboard" . "d") ("Board" . "b")
                    ("Cockpit" . "o") ("Daily" . "y"))))
   (should (eq (keymap-lookup me/panel-mode-map "v") me/panel-go-map)))
 

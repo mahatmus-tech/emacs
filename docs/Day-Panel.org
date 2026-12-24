@@ -9,8 +9,8 @@ Back to [[file:Home.org][Home]].
 
 - *Top*: the clock and the date, with the all-day events. What is happening now (the event in progress, with its progress bar, else the first task of the queue) and the next event with the time left to it.
 - *Timeline*: from 8 to 19, wider when something falls outside. An /Agenda/ lane with today's events, a /Foco/ lane with the free blocks of 15 minutes or more and, only when headless agent runs are active, an /Agentes/ lane. The tasks closed today are marked at their time, and a line shows the present.
-- *Fila sugerida*: up to five tasks, each with the reason it is there, plus how many more are due today, how many wait in the Inbox and, when no project of an area has a =NEXT= task, /sem NEXT/.
-- *Precisa de você*: Claude Code sessions waiting for an answer, then one row for the pending OpenSpec questions and one for the changes with only your tasks open (the numbers of the [[file:OpenSpec.org][cockpit]] header; a click opens the cockpit), then the sessions that finished, then =WAIT= tasks. The number at the top counts everything the rows stand for. Without an OpenSpec store there is no OpenSpec row.
+- *Fila sugerida*: up to five tasks, each with the reason it is there, plus how many more are due today, and, when no project of an area has a =NEXT= task, /sem NEXT/.
+- *Precisa de você*: the [[file:Decisions.org][queue of decisions]]. A row for each Claude Code session waiting for an answer, one row for the pending OpenSpec questions and one for the changes with only your tasks open, a row for each session that finished, one row for the late tasks and milestones, one for the inbox (=INBOX= captures included) and a row for each =WAIT= task. The number at the top counts everything the rows stand for, items put off included, and is the one the Zerar panel shows. A row with a count opens Zerar with only that kind. Without an OpenSpec store there is no OpenSpec row.
 - *Entregas*: unfinished milestones that have a deadline or a done task, late and at risk first.
 - *Sprint*: the day of the sprint and the tasks closed in it (when ~me/org-sprint-start~ is set), over a heatmap of the last 12 weeks. Cancelled tasks do not count.
 
@@ -38,7 +38,7 @@ The day panel has the [[file:Dashboard-and-Board.org::*Panel keys][keys of every
 | =1= … =5=    | Open that task of the queue                                 |
 | =x x=        | Hide a task of the queue until tomorrow                     |
 
-A click on an event, a closed task, a queue task, a session or a milestone opens it, one on an OpenSpec row opens the cockpit, and the tooltip has its whole title.
+A click on an event, a closed task, a queue task, a session or a milestone opens it, one on a row with a count opens [[file:Decisions.org][Zerar]] on that kind, and the tooltip has its whole title.
 
 * On a TV
 
