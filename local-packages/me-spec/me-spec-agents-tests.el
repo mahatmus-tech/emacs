@@ -529,7 +529,8 @@ SPEC is a list of (NAME DIR STATE BUSY): STATE goes to
 (ert-deftest me-spec-agents-model-terminal-port ()
   "A terminal without a process id finds its session by its MCP port, not a headless child's."
   (let* ((home (make-temp-file "me-spec-home" t))
-         (process-environment (cons (concat "HOME=" home) process-environment))
+         ;. no "=": unset for the children, so an unattended caller does not make the "interactive" one headless
+         (process-environment (append (list (concat "HOME=" home) "CLAUDE_UNATTENDED") process-environment))
          (config (expand-file-name "config" home))
          (me/spec-agents-config-dirs (list config))
          (dir (me/spec-agents--sessions-dir "/w/"))
