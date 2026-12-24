@@ -211,6 +211,41 @@ milestones scheduled or due today (`today') and the late ones (`late')."
                          (me/day--late-decisions projects today)
                          (alist-get 'late inbox))))))
 
+;;; The round of the week
+
+(defun me/day--milestones-said (project risk one many)
+  "Return how many milestones of PROJECT are in the state RISK, or nil.
+ONE and MANY are the words of the state for one milestone and for more."
+  (let ((n (seq-count (lambda (m) (eq (plist-get m :risk) risk)) (plist-get project :milestones))))
+    (and (> n 0) (format "%d marco%s %s" n (if (= n 1) "" "s") (if (= n 1) one many)))))
+
+(defun me/day--project-reasons (project)
+  "Return why the dashboard PROJECT is to be reviewed, a list of texts.
+In this order: its milestones late, then at risk; nothing closed in 14
+days; and open tasks in TODO with none in NEXT."
+  (delq nil
+        (list
+         (me/day--milestones-said project 'late "atrasado" "atrasados")
+         (me/day--milestones-said project 'risk "em risco" "em risco")
+         (and (eql (plist-get project :closed14) 0) "nada fechado em 14 dias")
+         (and (not (plist-get project :next))
+              (seq-some (lambda (task) (equal (plist-get task :state) "TODO")) (plist-get project :tasks))
+              "sem NEXT"))))
+
+(defun me/day-week-items (&optional scope)
+  "Return the projects of SCOPE to review, the items of the round of the week.
+In the order of the dashboard, one for each file of the areas that has
+open tasks and a reason of `me/day--project-reasons'."
+  (cl-loop for project in (me/dashboard--projects (plist-get (me/day--read scope) :data))
+           for reasons = (and (plist-get project :area) ;. the inbox and loose files are not projects
+                              (plist-get project :tasks)
+                              (me/day--project-reasons project))
+           when reasons
+           collect (let ((file (plist-get project :file)))
+                     (me/day--decision 'project (plist-get project :label)
+                                       (string-join reasons " · ")
+                                       (concat "project::" file) t file project))))
+
 ;;; The panel
 
 (declare-function me/spec--item-markdown "me-spec" (item))
@@ -226,7 +261,8 @@ milestones scheduled or due today (`today') and the late ones (`late')."
 (defconst me/decide--kinds
   '((clock . "Relógio rodando") (today . "Para hoje") ;. only in the round that closes the day
     (agent . "Agente esperando") (question . "Pergunta") (change . "Change com tarefas suas")
-    (finished . "Agente terminou") (late . "Atrasado") (inbox . "Inbox") (wait . "Em WAIT"))
+    (finished . "Agente terminou") (late . "Atrasado") (inbox . "Inbox") (wait . "Em WAIT")
+    (project . "Projeto")) ;. only in the round of the week
   "The name of each kind of item, in the order of the queue.")
 
 (defun me/decide--icon (kind)
@@ -243,7 +279,8 @@ milestones scheduled or due today (`today') and the late ones (`late')."
 (defvar-local me/decide--decided nil "What left the queue in this round, each (KEY SIG SESSION).")
 (defvar-local me/decide--kind nil "The only kind shown, or nil.")
 (defvar-local me/decide--scope nil "The scope of the last reading.")
-(defvar-local me/decide--closing nil "Non-nil in the round that closes the day.")
+(defvar-local me/decide--drawn nil "The key of the item in the buffer, or nil.")
+(defvar-local me/decide--round nil "The round with a page at its end: `day', `week' or nil.")
 
 (defun me/decide--session-p (item)
   "Non-nil when ITEM is a session: it is never put off, and comes back anew."
@@ -265,9 +302,10 @@ milestones scheduled or due today (`today') and the late ones (`late')."
   "Read the queue again and keep the item shown, or take the one that follows.
 An item that left the queue, or with another state or date, is decided;
 one decided that is back as it was, by an undo, is shown again."
-  (let ((all (if me/decide--closing
-                 (me/day-closing-items me/panel-scope)
-               (me/day-decisions me/panel-scope)))
+  (let ((all (pcase me/decide--round
+               ('day (me/day-closing-items me/panel-scope))
+               ('week (me/day-week-items me/panel-scope))
+               (_ (me/day-decisions me/panel-scope))))
         (hidden (me/day--hidden))
         restored)
     (setq me/decide--decided
@@ -288,7 +326,7 @@ one decided that is back as it was, by an undo, is shown again."
                          (equal key (plist-get me/decide--item :key))))
             (push (list key (plist-get old :sig) (me/decide--session-p old))
                   me/decide--decided)))))
-    (when (and me/decide--closing me/decide--kind ;. a kind that ran out does not stand for the whole round
+    (when (and me/decide--round me/decide--kind ;. a kind that ran out does not stand for the whole round
                (not (seq-some (lambda (item)
                                 (and (eq (plist-get item :kind) me/decide--kind)
                                      (not (member (plist-get item :key) hidden))
@@ -325,10 +363,138 @@ one decided that is back as it was, by an undo, is shown again."
     (cons (plist-get item :title) ;. as read, not the heading there now: the task action refuses when they differ
           (me/decide--marker (plist-get item :target)))))
 
+(defun me/decide--line-task ()
+  "Return the (TITLE . MARKER) of the line of point, in a project, or nil."
+  (get-text-property (line-beginning-position) 'me/decide-task))
+
+(defun me/decide--project-tasks (project)
+  "Return (TITLE . MARKER) of each line of PROJECT: milestones and open tasks."
+  (delete-dups
+   (mapcar (lambda (each) (cons (plist-get each :title) (plist-get each :marker)))
+           (append (me/decide--project-milestones project) (plist-get project :tasks)))))
+
+(defun me/decide--item-tasks (item)
+  "Return every (TITLE . MARKER) a mark of ITEM may stand for."
+  (if (eq (plist-get item :kind) 'project)
+      (me/decide--project-tasks (plist-get item :item))
+    (when-let* ((task (me/decide--task item)))
+      (list task))))
+
+(defun me/decide--mark-rows ()
+  "Return the task a mark at point stands for: in a project, that of the line."
+  (if (eq (plist-get me/decide--item :kind) 'project)
+      (when-let* ((task (me/decide--line-task)))
+        (list task))
+    (me/decide--tasks)))
+
 (defun me/decide--tasks ()
-  "Return the task of the item shown, for the shared task keys."
-  (when-let* ((task (me/decide--task me/decide--item)))
-    (list task)))
+  "Return the task of the item shown, for the shared task keys.
+In a project it is that of the line; on another line, all of them."
+  (or (and (eq (plist-get me/decide--item :kind) 'project)
+           (me/decide--line-task)
+           (list (me/decide--line-task)))
+      (me/decide--item-tasks me/decide--item)))
+
+;;; What a project shows
+
+(defun me/decide--days-ago (n)
+  "Return the date N days before today."
+  (me/dashboard--day-string (- (me/dashboard--day-number (me/dashboard--today)) n)))
+
+(defun me/decide--project-closed (project)
+  "Return what PROJECT closed in about 7 days and how its open count changed.
+The change is said only when the history has a day of 7 days ago or
+before; else only the closed count since that day."
+  (let* ((limit (me/decide--days-ago 7))
+         (balance (me/dashboard--project-balance project (me/dashboard--base-day 7)))
+         (balance (and balance (not (string< limit (plist-get balance :from))) balance))
+         (from (if balance (plist-get balance :from) limit))
+         (closed (if balance
+                     (plist-get balance :closed)
+                   (me/dashboard--closed-since (plist-get project :closed-days) from))))
+    (concat (format "desde %s: %d fechada%s" (me/dashboard--short-day from) closed (if (= closed 1) "" "s"))
+            (and balance (format " · abertas %d → %d" (plist-get balance :before) (plist-get balance :open))))))
+
+(defun me/decide--project-next (project)
+  "Return (TASK . REASON), the task suggested as the next of PROJECT, or nil.
+The rules are those of `me/day--rank'; the tasks put off and those in
+NEXT are left out."
+  (let* ((today (me/dashboard--today))
+         (candidates (seq-remove (lambda (c) (equal (plist-get (car c) :state) "NEXT"))
+                                 (me/day--candidates project (me/day--hidden) today)))
+         (ranked (cl-loop for candidate in candidates
+                          for rank = (me/day--rank candidate project (car candidates) today)
+                          when rank collect (cons rank (car candidate))))
+         (first (car (sort ranked (lambda (a b) ;. stable: the order of the file breaks ties
+                                    (pcase-let ((`((,r1 ,k1 ,_) . ,_) a)
+                                                (`((,r2 ,k2 ,_) . ,_) b))
+                                      (if (= r1 r2) (string< k1 k2) (< r1 r2))))))))
+    (and first (cons (cdr first) (nth 2 (car first))))))
+
+(defun me/decide--project-line (title marker text)
+  "Return TEXT as the line of the task TITLE at MARKER, with its mark."
+  (let ((task (cons title marker)))
+    (propertize (concat (and (seq-find (lambda (mark) (me/panel--same-task-p mark task)) me/panel--marks)
+                             (propertize "● " 'face 'warning))
+                        text)
+                'me/decide-task task)))
+
+(defun me/decide--project-task (task)
+  "Return the line of the open TASK of a project."
+  (let ((marker (plist-get task :marker)))
+    (me/decide--project-line
+     (plist-get task :title) marker
+     (org-with-point-at marker ;. the marks are read after it, in the panel
+       (let ((priority (plist-get task :priority))
+             (scheduled (me/org-milestone--date "SCHEDULED"))
+             (deadline (me/org-milestone--date "DEADLINE")))
+         (concat (plist-get task :state) "  "
+                 (and priority (format "[#%c] " priority))
+                 (plist-get task :title)
+                 (and scheduled (concat "  agendada " scheduled))
+                 (and deadline (concat "  prazo " deadline))))))))
+
+(defun me/decide--project-milestones (project)
+  "Return the milestones of PROJECT late or at risk, those it shows."
+  (seq-filter (lambda (m) (memq (plist-get m :risk) '(late risk)))
+              (plist-get project :milestones)))
+
+(defun me/decide--project-page (project)
+  "Return the :suggested and :open of PROJECT, as `me/decide--choices' takes."
+  (let ((next (me/decide--project-next project)))
+    (list :suggested (and next (list (list :target (plist-get (car next) :marker))))
+          :open (cl-loop for task in (plist-get project :tasks)
+                         when (equal (plist-get task :state) "TODO")
+                         collect (cons task (plist-get project :label))))))
+
+(defun me/decide--project-body (project)
+  "Return what is needed to decide PROJECT."
+  (let* ((milestones (me/decide--project-milestones project))
+         (shown (mapcar (lambda (m) (plist-get m :marker)) milestones))
+         (tasks (seq-remove (lambda (task) (member (plist-get task :marker) shown))
+                            (plist-get project :tasks)))
+         (next-p (lambda (task) (equal (plist-get task :state) "NEXT")))
+         (suggested (me/decide--project-next project)))
+    (string-join
+     (delq nil
+           (list
+            (me/decide--project-closed project)
+            (and milestones
+                 (mapconcat (lambda (m)
+                              (me/decide--project-line
+                               (plist-get m :title) (plist-get m :marker)
+                               (concat "⚑ " (plist-get m :title)
+                                       "  prazo " (plist-get m :deadline)
+                                       (when-let* ((forecast (plist-get m :forecast)))
+                                         (concat " · " forecast)))))
+                            milestones "\n"))
+            (and suggested
+                 (format "Sugestão: %s · %s" (plist-get (car suggested) :title) (cdr suggested)))
+            (and tasks
+                 (mapconcat #'me/decide--project-task
+                            (append (seq-filter next-p tasks) (seq-remove next-p tasks))
+                            "\n"))))
+     "\n\n")))
 
 (defun me/decide--body (item)
   "Return what is needed to decide ITEM."
@@ -337,6 +503,7 @@ one decided that is back as it was, by an undo, is shown again."
     ('change (mapconcat (lambda (task) (string-trim (me/spec--item-markdown task)))
                         (plist-get (plist-get item :item) :open) "\n\n"))
     ((or 'agent 'finished) "A sessão está no buffer dela; RET abre.")
+    ('project (me/decide--project-body (plist-get item :item)))
     (_ (org-with-point-at (cdr (me/decide--task item))
          (let ((state (org-get-todo-state))
                (scheduled (org-entry-get nil "SCHEDULED"))
@@ -362,9 +529,13 @@ one decided that is back as it was, by an undo, is shown again."
                          "e responder · RET abrir · x x adiar"))
             ('change "y confirmar a primeira tarefa · RET abrir tasks.md · x x adiar")
             ((or 'agent 'finished) "RET abrir a sessão")
+            ('project (concat "y sugestão para NEXT · e escolher · t estado · s agendar · d prazo · "
+                              ", prioridade · z nota · w mover · i relógio · m marcar · RET abrir · "
+                              "x x deixar como está"))
             (_ (concat "t estado · s agendar · d prazo · , prioridade · z nota · w mover · i relógio · m marcar · RET abrir"
                        (unless (eq (plist-get item :kind) 'clock) " · x x adiar"))))
-          " · n próximo · / tipo · u desfazer"))
+          (if (eq (plist-get item :kind) 'project) " · n p linha" " · n próximo")
+          " · / tipo · u desfazer"))
 
 ;;; The page of tomorrow
 
@@ -374,8 +545,8 @@ one decided that is back as it was, by an undo, is shown again."
 (declare-function me/panel-task--state-said "me-panel-task" ())
 
 (defun me/decide--page-p ()
-  "Non-nil when the closing round is over and *Zerar* shows tomorrow."
-  (and me/decide--closing (not me/decide--item)))
+  "Non-nil when a round with an end is over and *Zerar* shows its page."
+  (and me/decide--round (not me/decide--item)))
 
 (defun me/decide--tomorrow ()
   "Return what the page of tomorrow shows, of the active scope.
@@ -398,30 +569,75 @@ first of the queue of the day panel that are not in NEXT."
           :suggested (car (me/day--queue data me/panel-scope (me/day--hidden) t)))))
 
 (defun me/decide--page ()
+  "Insert the page that ends the round."
+  (if (eq me/decide--round 'week)
+      (me/decide--week-page)
+    (me/decide--tomorrow-page)))
+
+(defun me/decide--page-part (title lines &optional count)
+  "Insert the part TITLE of a page over LINES, with COUNT, their number when nil."
+  (insert (me/day--section (format "%s (%d)" title (or count (length lines)))
+                           (or lines '("nada")))))
+
+(defun me/decide--put-off-items ()
+  "Return the items of the round put off today."
+  (let ((hidden (me/day--hidden)))
+    (seq-filter (lambda (item) (and (not (me/decide--session-p item))
+                                    (member (plist-get item :key) hidden)))
+                me/decide--all)))
+
+(defun me/decide--next-lines (page)
+  "Return a line for each task in NEXT of PAGE."
+  (mapcar (lambda (each) (format "%s · %s" (plist-get (car each) :title) (cdr each)))
+          (plist-get page :next)))
+
+(defun me/decide--tomorrow-page ()
   "Insert the page of tomorrow."
-  (let* ((page (me/decide--tomorrow))
-         (hidden (me/day--hidden))
-         (part (lambda (title lines)
-                 (insert (me/day--section (format "%s (%d)" title (length lines))
-                                          (or lines '("nada")))))))
+  (let ((page (me/decide--tomorrow)))
     (insert (format "Amanhã. Foco hoje: %s.\n" (me/day--focus-time (plist-get page :focus))))
-    (funcall part "Fechadas hoje"
-             (mapcar (lambda (task) (format "%s  %s" (me/day--clock (plist-get task :minute))
-                                            (plist-get task :title)))
-                     (plist-get page :closed)))
-    (funcall part "Adiadas"
-             (cl-loop for item in me/decide--all
-                      when (and (not (me/decide--session-p item))
-                                (member (plist-get item :key) hidden))
-                      collect (plist-get item :title)))
-    (funcall part "Em NEXT"
-             (mapcar (lambda (each) (format "%s · %s" (plist-get (car each) :title) (cdr each)))
-                     (plist-get page :next)))
-    (funcall part "Sugestões"
-             (mapcar (lambda (task) (format "%s · %s · %s" (plist-get task :title)
-                                            (plist-get task :project) (plist-get task :reason)))
-                     (plist-get page :suggested)))
+    (me/decide--page-part "Fechadas hoje"
+                          (mapcar (lambda (task) (format "%s  %s" (me/day--clock (plist-get task :minute))
+                                                         (plist-get task :title)))
+                                  (plist-get page :closed)))
+    (me/decide--page-part "Adiadas"
+                          (mapcar (lambda (item) (plist-get item :title)) (me/decide--put-off-items)))
+    (me/decide--page-part "Em NEXT" (me/decide--next-lines page))
+    (me/decide--page-part "Sugestões"
+                          (mapcar (lambda (task) (format "%s · %s · %s" (plist-get task :title)
+                                                         (plist-get task :project) (plist-get task :reason)))
+                                  (plist-get page :suggested)))
     (insert "\n" (propertize "y primeira sugestão para NEXT · e escolher · RET daily do próximo dia útil · u desfazer" 'face 'shadow) "\n")))
+
+(defun me/decide--week-page ()
+  "Insert the page of the week, of the active scope.
+The balance counts 7 days, and the closed tasks by project count from the
+same day, so both add up."
+  (let* ((projects (me/dashboard--projects (plist-get (me/day--read me/panel-scope) :data)))
+         (balance (me/dashboard--balance projects 7))
+         (base (or (me/dashboard--base-day 7) (me/decide--days-ago 7)))
+         (total 0)
+         (closed (cl-loop for project in projects
+                          for n = (or (plist-get (me/dashboard--project-balance project base) :closed)
+                                      ;; mixed, or without history: count the days themselves
+                                      (me/dashboard--closed-since (plist-get project :closed-days) base))
+                          when (> n 0)
+                          collect (format "%s  %d" (plist-get project :label) n)
+                          and do (cl-incf total n)))
+         (waiting (me/day-decisions me/panel-scope))
+         (count (lambda (kind) (seq-count (lambda (item) (eq (plist-get item :kind) kind)) waiting))))
+    (insert "Semana\n")
+    (when balance
+      (insert "\n")
+      (me/dashboard--insert-balance balance t))
+    (me/decide--page-part (concat "Fechadas desde " (me/dashboard--short-day base)) closed total)
+    (me/decide--page-part "Em NEXT" (me/decide--next-lines (me/decide--tomorrow)))
+    (me/decide--page-part "Deixados como estão"
+                          (mapcar (lambda (item) (format "%s · %s" (plist-get item :title) (plist-get item :detail)))
+                                  (me/decide--put-off-items)))
+    (insert (me/day--section "Ainda esperam"
+                             (list (format "inbox %d · atrasadas %d · WAIT %d" (funcall count 'inbox)
+                                           (funcall count 'late) (funcall count 'wait)))))
+    (insert "\n" (propertize "c fila inteira · v d dashboard · u desfazer" 'face 'shadow) "\n")))
 
 (defun me/decide--to-next (marker)
   "Set the task or the list of tasks at MARKER to NEXT."
@@ -457,9 +673,9 @@ The suggestions come first.  No name has a \";\", which separates them."
           (setq name (format "%s <%d>" base (cl-incf n))))
         (push (cons name (plist-get (car each) :marker)) choices)))))
 
-(defun me/decide--choose ()
-  "Ask for tasks of the page and set them to NEXT."
-  (let* ((choices (or (me/decide--choices (me/decide--tomorrow))
+(defun me/decide--choose (page)
+  "Ask for tasks of PAGE and set them to NEXT."
+  (let* ((choices (or (me/decide--choices page)
                       (user-error "Nenhuma task para escolher")))
          (names (let ((crm-separator "[ ]*;[ ]*"))
                   (completing-read-multiple
@@ -483,11 +699,35 @@ The suggestions come first.  No name has a \";\", which separates them."
          (days (pcase (decoded-time-weekday (decode-time time)) (5 3) (6 2) (_ 1))))
     (time-add time (days-to-time days))))
 
+(defun me/decide--to-title ()
+  "Put point on the title of the item."
+  (goto-char (point-min))
+  (forward-line 2))
+
+(defun me/decide--restore (task line)
+  "Put point on the line of TASK, a (TITLE . MARKER), else on LINE.
+With neither, on the title."
+  (goto-char (point-min))
+  (while (and task (not (eobp))
+              (not (when-let* ((here (me/decide--line-task)))
+                     (me/panel--same-task-p here task))))
+    (forward-line 1))
+  (when (or (not task) (eobp))
+    (if (not line)
+        (me/decide--to-title)
+      (goto-char (point-min))
+      (forward-line (1- line)))))
+
 (defun me/decide--draw ()
-  "Draw the item shown and the counts of the round."
-  (let ((inhibit-read-only t)
-        (item me/decide--item)
-        (hidden (me/day--hidden)))
+  "Draw the item shown and the counts of the round.
+In a project drawn again, point stays on its task, else on its line."
+  (let* ((inhibit-read-only t)
+         (item me/decide--item)
+         (hidden (me/day--hidden))
+         (project (eq (plist-get item :kind) 'project))
+         (same (and project (equal (plist-get item :key) me/decide--drawn)))
+         (line (and same (line-number-at-pos)))
+         (task (and same (me/decide--line-task))))
     (me/panel-header
      (propertize "Zerar" 'face 'bold)
      (format "   %d esperam · %d decididos · %d adiados"
@@ -496,7 +736,7 @@ The suggestions come first.  No name has a \";\", which separates them."
                                             (member (plist-get each :key) hidden)))
                         me/decide--all))
      (and me/decide--kind (format " · só %s" (alist-get me/decide--kind me/decide--kinds)))
-     (and me/decide--closing " · fechando o dia"))
+     (pcase me/decide--round ('day " · fechando o dia") ('week " · revisando a semana")))
     (me/panel--count-marks)
     (erase-buffer)
     (cond
@@ -524,7 +764,10 @@ The suggestions come first.  No name has a \";\", which separates them."
                 "\n\n"
                 (propertize (me/decide--keys item) 'face 'shadow)
                 "\n"))))
-    (goto-char (point-min))))
+    (setq me/decide--drawn (plist-get item :key))
+    (if project
+        (me/decide--restore task line)
+      (goto-char (point-min)))))
 
 (defun me/decide-refresh ()
   "Read the queue again and draw the item to decide."
@@ -538,7 +781,7 @@ The suggestions come first.  No name has a \";\", which separates them."
   "Read the queue again, drop the marks of tasks that left it and draw."
   (me/decide--read)
   (when me/panel--marks
-    (let ((tasks (delq nil (mapcar #'me/decide--task me/decide--all)))
+    (let ((tasks (mapcan #'me/decide--item-tasks me/decide--all))
           (places (make-hash-table :test #'equal)))
       (dolist (task tasks)
         (puthash (me/panel--key task) task places))
@@ -554,14 +797,33 @@ The suggestions come first.  No name has a \";\", which separates them."
   (setq me/decide--item item)
   (me/decide--draw))
 
+(defun me/decide--move-line (step)
+  "Go to the next line of a task when STEP is 1, to the previous when -1.
+Before the first one is the title.  Return nil when there is no line that
+way: from the title up, or from the last one down."
+  (let ((title (save-excursion (me/decide--to-title) (point)))
+        (at (save-excursion
+              (cl-loop while (and (zerop (forward-line step)) (not (eobp)))
+                       when (me/decide--line-task) return (point)))))
+    (cond (at (goto-char at))
+          ((and (< step 0) (> (line-beginning-position) title)) (goto-char title)))))
+
 (defun me/decide--move (step)
   "Show the item STEP places from the one shown, going round.
-The queue is read again first: its places are those of the last reading."
+The queue is read again first: its places are those of the last reading.
+In a project STEP goes through its lines, and past them to another item."
   (me/decide--read)
-  (let ((at (seq-position me/decide--queue me/decide--item)))
+  (let ((at (seq-position me/decide--queue me/decide--item))
+        (lines (and (eq (plist-get me/decide--item :kind) 'project)
+                    (equal (plist-get me/decide--item :key) me/decide--drawn))))
     (unless me/decide--queue
       (user-error "Nada para decidir"))
-    (me/decide--show (nth (mod (+ (or at 0) step) (length me/decide--queue)) me/decide--queue))))
+    (when lines
+      (me/decide--draw))
+    (unless (and lines (me/decide--move-line step))
+      (me/decide--show (nth (mod (+ (or at 0) step) (length me/decide--queue)) me/decide--queue))
+      (when (eq (plist-get me/decide--item :kind) 'project)
+        (me/decide--to-title)))))
 
 (defun me/decide-jump ()
   "Show an item of the round, chosen by its title."
@@ -592,9 +854,9 @@ The queue is read again first: its places are those of the last reading."
     (me/decide-refresh)))
 
 (defun me/decide-clear ()
-  "Show every kind again; in the closing round, go back to the whole queue."
+  "Show every kind again; in a round with an end, go back to the whole queue."
   (interactive)
-  (if me/decide--closing
+  (if me/decide--round
       (me/decide--reset nil)
     (setq me/decide--kind nil))
   (me/decide-refresh))
@@ -611,19 +873,31 @@ Signal a `user-error' when it no longer waits."
     me/decide--item))
 
 (defun me/decide--on-page (command)
-  "Read the queue again and call COMMAND, still on the page of tomorrow."
+  "Read the queue again and call COMMAND, still on the page of tomorrow.
+The page of the week has nothing to do."
   (me/decide-refresh)
   (unless (me/decide--page-p)
     (user-error "Há itens novos na rodada"))
+  (unless (eq me/decide--round 'day)
+    (user-error "Nada para fazer nesta página"))
   (funcall command))
 
 (defun me/decide-accept ()
   "Accept the decision of the question, or confirm the task of the change.
 On the page of tomorrow, set the first suggestion to NEXT."
   (interactive)
-  (if (me/decide--page-p)
-      (me/decide--on-page #'me/decide--suggestion)
-    (me/decide--accept-item)))
+  (cond ((me/decide--page-p) (me/decide--on-page #'me/decide--suggestion))
+        ((eq (plist-get me/decide--item :kind) 'project) (me/decide--accept-next))
+        (t (me/decide--accept-item))))
+
+(defun me/decide--accept-next ()
+  "Set the suggested task of the project shown to NEXT."
+  (let* ((project (plist-get (me/decide--current) :item))
+         (next (progn (when (plist-get project :next)
+                        (user-error "Já tem NEXT; e escolhe mais"))
+                      (or (me/decide--project-next project)
+                          (user-error "Sem sugestão para aceitar")))))
+    (me/decide--to-next (plist-get (car next) :marker))))
 
 (defun me/decide--accept-item ()
   "Accept what the item shown proposes."
@@ -642,9 +916,11 @@ On the page of tomorrow, set the first suggestion to NEXT."
   "Write an answer to the question shown.
 On the page of tomorrow, choose the tasks to set to NEXT."
   (interactive)
-  (if (me/decide--page-p)
-      (me/decide--on-page #'me/decide--choose)
-    (me/decide--answer-item)))
+  (cond ((me/decide--page-p)
+         (me/decide--on-page (lambda () (me/decide--choose (me/decide--tomorrow)))))
+        ((eq (plist-get me/decide--item :kind) 'project)
+         (me/decide--choose (me/decide--project-page (plist-get (me/decide--current) :item))))
+        (t (me/decide--answer-item))))
 
 (defun me/decide--answer-item ()
   "Ask for the answer of the question shown."
@@ -672,7 +948,8 @@ On the page of tomorrow, choose the tasks to set to NEXT."
 On the page of tomorrow, show the daily of the next workday."
   (interactive)
   (if (me/decide--page-p)
-      (me/daily-of (me/decide--workday-after (me/dashboard--today)))
+      (me/decide--on-page
+       (lambda () (me/daily-of (me/decide--workday-after (me/dashboard--today)))))
     (me/decide--visit-item)))
 
 (defun me/decide--visit-item ()
@@ -681,6 +958,10 @@ On the page of tomorrow, show the daily of the next workday."
                  (user-error "Nada para abrir aqui")))
          (target (plist-get item :target)))
     (pcase (plist-get item :kind)
+      ('project (let ((task (me/decide--line-task)))
+                  (if task
+                      (me/decide--visit-heading (cdr task))
+                    (pop-to-buffer (find-file-noselect target)))))
       ((or 'agent 'finished) (pop-to-buffer target))
       ((or 'question 'change)
        (pop-to-buffer (find-file-noselect (plist-get target :source)))
@@ -690,11 +971,14 @@ On the page of tomorrow, show the daily of the next workday."
        (when (eq (plist-get item :kind) 'question)
          (re-search-forward "^- Answer: \\(?:pending\\|decided by\\)" nil t)
          (forward-line 0)))
-      (_ (let ((marker (cdr (me/decide--task item))))
-           (pop-to-buffer (marker-buffer marker))
-           (widen)
-           (goto-char marker)
-           (org-fold-show-context 'agenda))))))
+      (_ (me/decide--visit-heading (cdr (me/decide--task item)))))))
+
+(defun me/decide--visit-heading (marker)
+  "Show the Org heading at MARKER in another window."
+  (pop-to-buffer (marker-buffer marker))
+  (widen)
+  (goto-char marker)
+  (org-fold-show-context 'agenda))
 
 ;;; Mode and entry
 
@@ -708,7 +992,9 @@ On the page of tomorrow, show the daily of the next workday."
 The keys are those of every panel (`me/panel-mode'): \\`y' accepts the
 decision of a question or confirms the task of a change, \\`e' answers a
 question, the task keys act on an Org task, \\`n' and \\`p' skip, \\`/'
-shows one kind and \\`x' puts off (`me/decide-verbs')."
+shows one kind and \\`x' puts off (`me/decide-verbs').  In a project of the
+review of the week, \\`n' and \\`p' go through its lines, on which the task
+keys, \\`m' and \\`RET' act."
   (setq-local word-wrap t
               me/panel-redraw-function #'me/decide-refresh
               me/panel-task-function #'me/decide--tasks
@@ -719,6 +1005,7 @@ shows one kind and \\`x' puts off (`me/decide-verbs')."
               me/panel-clear-function #'me/decide-clear
               me/panel-verb-menu 'me/decide-verbs
               me/panel-marks-function #'me/decide--show-marks
+              me/panel-mark-rows-function #'me/decide--mark-rows
               me/panel-decide-functions (list :accept #'me/decide-accept :answer #'me/decide-answer))
   (me/panel-mode 1))
 
@@ -736,16 +1023,18 @@ shows one kind and \\`x' puts off (`me/decide-verbs')."
   (pop-to-buffer-same-window (me/decide--buffer))
   (me/decide-refresh))
 
-(defun me/decide--reset (kind &optional closing)
-  "Forget the round: the next one has the items of KIND, or closes the day.
-CLOSING non-nil makes it the round that closes the day."
+(defun me/decide--reset (kind &optional round)
+  "Forget the round: the next one has the items of KIND, or is a ROUND.
+ROUND is `day', the round that closes the day, `week', the review of the
+week, or nil."
   (with-current-buffer (me/decide--buffer)
     (setq me/decide--item nil
+          me/decide--drawn nil
           me/decide--queue nil
           me/decide--all nil
           me/decide--decided nil
           me/decide--kind kind
-          me/decide--closing closing)))
+          me/decide--round round)))
 
 (defun me/decide-kind (kind)
   "Start a new round in *Zerar* with only the items of KIND."
@@ -756,7 +1045,14 @@ CLOSING non-nil makes it the round that closes the day."
 (defun me/day-close () ;> x f in the day panel
   "Start the round that closes the day: what is left of today and the late."
   (interactive)
-  (me/decide--reset nil t)
+  (me/decide--reset nil 'day)
+  (me/decide))
+
+;;;###autoload
+(defun me/week-review () ;> x r in the day panel
+  "Start the review of the week: the projects that need a look, one at a time."
+  (interactive)
+  (me/decide--reset nil 'week)
   (me/decide))
 
 (provide 'me-day-decide)

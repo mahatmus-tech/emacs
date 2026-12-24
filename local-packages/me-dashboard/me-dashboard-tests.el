@@ -865,6 +865,42 @@ Each file is an area named after it."
         (should (= (plist-get balance :open) 1))
         (should (= (plist-get balance :left-out) 1))))))
 
+;;; The balance of other numbers of days
+
+(ert-deftest me-dashboard-balance-base-day-of-seven-days ()
+  "A row on the day, a hole there and a history of 3 days."
+  (me-dashboard-tests--on "2026-12-21" "* F\n** TODO a\n"
+    (me-dashboard-tests--history "2026-12-01,Work,0,2" "2026-12-14,Work,0,5" "2026-12-18,Work,0,9")
+    (should (equal (me/dashboard--base-day 7) "2026-12-14"))
+    (me-dashboard-tests--history "2026-12-01,Work,0,2" "2026-12-12,Work,0,5" "2026-12-18,Work,0,9")
+    (should (equal (me/dashboard--base-day 7) "2026-12-12")) ;. the hole: an earlier day
+    (me-dashboard-tests--history "2026-12-18,Work,0,4" "2026-12-19,Work,0,6")
+    (should (equal (me/dashboard--base-day 7) "2026-12-18"))))
+
+(ert-deftest me-dashboard-balance-of-seven-and-of-fourteen-days ()
+  (me-dashboard-tests--on "2026-12-21"
+      (concat "* F\n** TODO a\n"
+              (me-dashboard-tests--headings 1 "DONE" "2026-12-15 Tue 10:00")
+              (me-dashboard-tests--headings 1 "DONE" "2026-12-09 Wed 10:00"))
+    (me-dashboard-tests--history "2026-12-07,Work,0,3" "2026-12-14,Work,0,2")
+    (let ((projects (me/dashboard--projects (me/dashboard-data))))
+      (should (equal (me/dashboard--balance projects 7)
+                     '(:from "2026-12-14" :before 2 :open 1 :closed 1 :cancelled 0 :in 0 :left-out 0)))
+      (should (equal (me/dashboard--balance projects)
+                     '(:from "2026-12-07" :before 3 :open 1 :closed 2 :cancelled 0 :in 0 :left-out 0)))
+      (should (equal (me/dashboard--balance projects 14) (me/dashboard--balance projects))))))
+
+(ert-deftest me-dashboard-balance-lines-without-a-forecast ()
+  (let ((me/dashboard-today "2026-12-24")
+        (balance '(:from "2026-12-17" :before 5 :open 3 :closed 2 :cancelled 0 :in 0 :left-out 0)))
+    (cl-letf (((symbol-function 'me/panel-columns) (lambda () 120)))
+      (with-temp-buffer
+        (me/dashboard--insert-balance balance t)
+        (should (equal (buffer-string) "  saldo desde 17/12  entraram 0 · fechadas 2 · abertas 5 → 3\n")))
+      (with-temp-buffer
+        (me/dashboard--insert-balance balance)
+        (should (string-search "previsão" (buffer-string)))))))
+
 ;;; The forecast
 
 (ert-deftest me-dashboard-forecast-days-and-text ()

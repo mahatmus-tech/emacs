@@ -402,6 +402,7 @@ last 14 days.  MORE-TODAY counts the tasks due that did not fit."
 (declare-function me/day-decisions "me-day-decide" (&optional scope))
 (declare-function me/decide-kind "me-day-decide" (kind))
 (declare-function me/day-close "me-day-decide" ())
+(declare-function me/week-review "me-day-decide" ())
 
 (defconst me/day--counted ;> the kinds of the queue of decisions that take one row with a count
   '((question "pergunta" "perguntas" "OpenSpec · esperam sua resposta")
@@ -858,7 +859,8 @@ The drawing has no point to speak for it, so one must be selected."
   "Comandos que só o painel do dia tem."
   [["Dia"
     ("x" "esconder até amanhã" me/day-hide)
-    ("f" "fechar o dia" me/day-close)]])
+    ("f" "fechar o dia" me/day-close)
+    ("r" "revisar a semana" me/week-review)]])
 
 (defvar-keymap me/day-mode-map
   :doc "Keymap of `me/day-mode'.

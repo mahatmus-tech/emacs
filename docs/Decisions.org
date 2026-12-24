@@ -58,6 +58,44 @@ When nothing is left the panel shows /Amanhã/: the time clocked today, the task
 
 Writing follows the [[file:Keybindings.org::*Task keys in the panels][task keys]]: all the chosen tasks or none, saved unless the file had unsaved edits.
 
+* Reviewing the week
+
+=x r= in the [[file:Day-Panel.org][day panel]] starts a round with the projects that need a look, in the active scope and in the order of the dashboard. A project is one =.org= file of the areas with open tasks and at least one of these reasons, shown on its item:
+
+- milestones late or at risk;
+- nothing closed in 14 days;
+- open tasks in =TODO= and none in =NEXT=.
+
+The header says /revisando a semana/, and =c= goes back to the whole queue. The item shows what the project closed in about 7 days, its late and at-risk milestones, the task suggested as the next one and every open task. A task in =someday.org= still counts as open. A project is solved when no reason is left.
+
+** Keys on a project
+
+| Key        | Does                                                                                  |
+|------------+---------------------------------------------------------------------------------------|
+| =y=        | Sets the suggestion to =NEXT=; refuses when a task is already =NEXT=                  |
+| =e=        | Asks for one or more =TODO= tasks of the project, the suggestion first, for =NEXT=    |
+| =n= =p=    | Next and previous milestone or task line; past the ends, next and previous project    |
+| task keys  | Act on the task of the line; on the title or elsewhere they ask which task            |
+| =m=        | Marks the task of the line; one command then acts on all the marked                   |
+| =RET=      | Opens the heading of the line, else the file of the project                           |
+| =x x=      | Leaves the project as it is until tomorrow                                            |
+| =j= =/= =u= | As in the rest of Zerar                                                              |
+
+** The page of the week
+
+When no project is left, or none needed a look from the start, the panel shows /Semana/: the balance of the last 7 days (from the first day of the history when it is shorter, none without a history), the tasks closed since then by project, the ones in =NEXT=, the projects left as they are and how many inbox, late and =WAIT= items still wait. The dashboard and the day panel keep counting 14 days. =y=, =e= and =RET= do nothing there; =u= takes the last action back and =c= returns to the whole queue.
+
+=x x= hides a project only until tomorrow: a review done the next day shows it again.
+
+** Remembering it
+
+Nothing starts the review by itself. A recurring Org task does it, for example:
+
+#+begin_src org
+,* TODO Revisar a semana (x r no painel do dia)
+SCHEDULED: <2026-12-25 Fri .+1w>
+#+end_src
+
 * Putting off
 
 =x x= leaves the item out until tomorrow, also after a restart; it still counts in the header and in the day panel. A session cannot be put off. Putting off writes no Org file and nothing in the OpenSpec store: the choice is kept in ~me/day-hidden-file~, shared with the queue of the day panel.

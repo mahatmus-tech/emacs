@@ -678,5 +678,468 @@
             (should (string-prefix-p "#+title: Daily 2026-12-25" (buffer-string)))))
       (when (get-buffer "*Daily*") (kill-buffer "*Daily*")))))
 
+;;; Reviewing the week
+
+(defconst me-day-decide-tests--closed "* DONE Feita\nCLOSED: [2026-12-23 Wed 10:00]\n"
+  "A task closed yesterday.")
+
+(defconst me-day-decide-tests--week
+  `(("inbox.org" . "* TODO Sem data\n")
+    ("loja.org" . ,(concat "* TODO A1\n* TODO A2\n" me-day-decide-tests--closed))
+    ("casa.org" . "* TODO B1\n")
+    ("obra.org" . ,(concat "* NEXT C1\n" me-day-decide-tests--closed))
+    ("rio.org" . ,me-day-decide-tests--closed)
+    ("mar.org" . ,(concat "* WAIT D1\n" me-day-decide-tests--closed)))
+  "Two projects to review, one in order, one done and one that only waits.")
+
+(defun me-day-decide-tests--week-items (&optional scope)
+  "Return (TITLE . DETAIL) of each item of the round of the week of SCOPE."
+  (mapcar (lambda (item) (cons (plist-get item :title) (plist-get item :detail)))
+          (me/day-week-items scope)))
+
+(ert-deftest me-day-decide-week-reasons-in-words ()
+  (let ((next '(:title "n"))
+        (todo '((:state "TODO")))
+        (late '(:risk late))
+        (risk '(:risk risk)))
+    (should-not (me/day--project-reasons (list :closed14 1 :next next :tasks todo
+                                               :milestones '((:risk ok) (:risk done) (:risk nil)))))
+    (should (equal (me/day--project-reasons (list :closed14 1 :next next :milestones (list late)))
+                   '("1 marco atrasado")))
+    (should (equal (me/day--project-reasons (list :closed14 1 :next next :milestones (list risk late late risk)))
+                   '("2 marcos atrasados" "2 marcos em risco")))
+    (should (equal (me/day--project-reasons (list :closed14 1 :next next :milestones (list risk)))
+                   '("1 marco em risco")))
+    (should (equal (me/day--project-reasons (list :closed14 0 :next next :tasks todo))
+                   '("nada fechado em 14 dias")))
+    (should (equal (me/day--project-reasons (list :closed14 1 :tasks todo)) '("sem NEXT")))
+    (should-not (me/day--project-reasons (list :closed14 1 :tasks '((:state "WAIT")))))
+    (should (equal (me/day--project-reasons (list :closed14 0 :tasks todo :milestones (list late)))
+                   '("1 marco atrasado" "nada fechado em 14 dias" "sem NEXT")))))
+
+(ert-deftest me-day-decide-week-round-has-the-projects-with-a-reason-in-order ()
+  "The project in order, the finished one, the waiting one, the inbox and a loose file are out."
+  (me-day-decide-tests--with me-day-decide-tests--week
+    (let ((loose (expand-file-name "solto.org" root)))
+      (write-region "* TODO Solta\n" nil loose nil 'silent)
+      (setq org-agenda-files (append org-agenda-files (list loose)))
+      (should (equal (me-day-decide-tests--week-items)
+                     '(("loja" . "sem NEXT") ("casa" . "nada fechado em 14 dias · sem NEXT"))))
+      (let ((item (car (me/day-week-items))))
+        (should (eq (plist-get item :kind) 'project))
+        (should (equal (plist-get item :key) (concat "project::" (expand-file-name "loja.org" root))))
+        (should (eq (plist-get item :sig) t))
+        (should (equal (plist-get item :target) (expand-file-name "loja.org" root)))
+        (should (equal (plist-get (plist-get item :item) :label) "loja"))))))
+
+(ert-deftest me-day-decide-week-round-follows-the-scope ()
+  "A file of two companies: only the tasks of the scope give its reasons."
+  (me-day-decide-tests--with
+      `(("inbox.org" . "")
+        ("mista.org" . ,(concat "* NEXT Da casa\n* TODO Da firma\n:PROPERTIES:\n:TASK_PROFILE: acme\n:END:\n"
+                                me-day-decide-tests--closed))
+        ("casa.org" . "* TODO B1\n"))
+    (should (equal (me-day-decide-tests--week-items "acme")
+                   '(("mista" . "nada fechado em 14 dias · sem NEXT"))))
+    (should (equal (mapcar (lambda (task) (plist-get task :title))
+                           (plist-get (plist-get (car (me/day-week-items "acme")) :item) :tasks))
+                   '("Da firma")))))
+
+(ert-deftest me-day-decide-week-round-starts-goes-on-and-ends-with-c ()
+  (me-day-decide-tests--panel me-day-decide-tests--week
+    (let* ((org-clock-marker (make-marker))
+           (count (length (me/day-decisions)))
+           (needs (plist-get (me/day-data) :needs)))
+      (me/week-review)
+      (should (equal (me-day-decide-tests--shown) "loja"))
+      (me-day-decide-tests--has "revisando a semana" "2 esperam" "Projeto · sem NEXT · 1 de 2")
+      (should (= count (length (me/day-decisions))))
+      (should (equal needs (plist-get (me/day-data) :needs)))
+      (me-day-decide-tests--keys "p")
+      (should (equal (me-day-decide-tests--shown) "casa"))
+      (me/decide) ;. v z goes on with the round
+      (should (equal (me-day-decide-tests--shown) "casa"))
+      (me-day-decide-tests--keys "c")
+      (should-not (string-search "revisando a semana" (me-day-decide-tests--text)))
+      (me-day-decide-tests--has (format "%d esperam" count) "0 decididos"))))
+
+(ert-deftest me-day-decide-week-x-x-leaves-a-project-as-it-is ()
+  (me-day-decide-tests--panel me-day-decide-tests--week
+    (let ((before (me-day-decide-tests--files-text root))
+          (queue (lambda () (mapcar (lambda (task) (plist-get task :title))
+                                    (plist-get (me/day-data) :queue)))))
+      (let ((queued (funcall queue)))
+        (me/week-review)
+        (me-day-decide-tests--keys "x x")
+        (should (equal (me-day-decide-tests--shown) "casa"))
+        (me-day-decide-tests--has "1 adiados" "0 decididos")
+        (should (equal before (me-day-decide-tests--files-text root)))
+        (should (member "A1" queued))
+        (should (equal queued (funcall queue)))))))
+
+(ert-deftest me-day-decide-week-is-r-in-the-verbs-of-the-day ()
+  (should (string-search "revisar a semana"
+                         (format "%S" (transient-get-suffix 'me/day-verbs "r")))))
+
+;;; What a project shows
+
+(defconst me-day-decide-tests--project
+  `(("inbox.org" . "")
+    ("loja.org" . ,(concat "* TODO Entrega :milestone:\nDEADLINE: <2026-12-10 Thu>\n** TODO [#A] Roteiro\n"
+                           "* TODO Medir\nSCHEDULED: <2026-12-28 Mon>\n"
+                           "* WAIT Resposta\nDEADLINE: <2026-12-30 Wed>\n"
+                           "* NEXT Ligar\n")))
+  "A project with a late milestone that is a task too, and every kind of line.")
+
+(defun me-day-decide-tests--history (root &rest rows)
+  "Write the history file under ROOT with ROWS, each \"date,project,done,total\"."
+  (with-temp-file (expand-file-name "agenda/history.csv" root)
+    (insert "date,project,done,total,closed14\n")
+    (dolist (row rows) (insert row ",0\n")))
+  (setq me/dashboard--rows-cache nil))
+
+(defun me-day-decide-tests--body ()
+  "Return the parts of the project *Zerar* shows: between its title and its keys."
+  (with-current-buffer "*Zerar*"
+    (let ((parts (split-string (buffer-substring-no-properties (point-min) (point-max)) "\n\n" t)))
+      (butlast (nthcdr 2 parts)))))
+
+(ert-deftest me-day-decide-week-project-shows-every-part-in-order ()
+  (me-day-decide-tests--panel me-day-decide-tests--project
+    (let ((me/dashboard-history-file "agenda/history.csv"))
+      (me-day-decide-tests--history root "2026-12-17,loja,0,8")
+      (me/week-review)
+      (should (equal (me-day-decide-tests--body)
+                     '("desde 17/12: 0 fechadas · abertas 8 → 5"
+                       "⚑ Entrega  prazo 2026-12-10 · não termina"
+                       "Sugestão: Roteiro · marco venceu há 14 dias"
+                       "NEXT  Ligar\nTODO  [#A] Roteiro\nTODO  Medir  agendada 2026-12-28\nWAIT  Resposta  prazo 2026-12-30")))
+      (me-day-decide-tests--has "Projeto · 1 marco atrasado · nada fechado em 14 dias" "y sugestão"
+                                "x x deixar como está")
+      (with-current-buffer "*Zerar*"
+        (goto-char (point-min))
+        (dolist (title '("Entrega" "Ligar" "Roteiro" "Medir" "Resposta"))
+          (search-forward title)
+          (let ((task (get-text-property (line-beginning-position) 'me/decide-task)))
+            (if (and (equal title "Roteiro")
+                     (string-prefix-p "Sugestão" (buffer-substring (line-beginning-position) (point))))
+                (progn (should-not task)
+                       (search-forward title)
+                       (setq task (get-text-property (line-beginning-position) 'me/decide-task))
+                       (should (equal (car task) title)))
+              (should (equal (car task) title)))
+            (should (equal (org-with-point-at (cdr task) (org-get-heading t t t t)) title))))))))
+
+(ert-deftest me-day-decide-week-project-without-a-balance-says-the-closed ()
+  "A short history and a file of two companies give only the closed count."
+  (me-day-decide-tests--panel
+      `(("inbox.org" . "")
+        ("loja.org" . ,(concat "* TODO A1\n* DONE Feita\nCLOSED: [2026-12-18 Fri 10:00]\n"
+                               "* DONE Antiga\nCLOSED: [2026-12-16 Wed 10:00]\n")))
+    (let ((me/dashboard-history-file "agenda/history.csv"))
+      (me-day-decide-tests--history root "2026-12-21,loja,0,8")
+      (me/week-review)
+      (should (equal (car (me-day-decide-tests--body)) "desde 17/12: 1 fechada"))))
+  (me-day-decide-tests--panel
+      `(("inbox.org" . "")
+        ("mista.org" . ,(concat "* TODO Da casa\n* TODO Da firma\n:PROPERTIES:\n:TASK_PROFILE: acme\n:END:\n"
+                                "* DONE Feita\n:PROPERTIES:\n:TASK_PROFILE: acme\n:END:\n")))
+    (let ((me/dashboard-history-file "agenda/history.csv")
+          (me/panel-scope "acme"))
+      (me-day-decide-tests--history root "2026-12-17,mista,0,8")
+      (me/week-review)
+      (should (equal (car (me-day-decide-tests--body)) "desde 17/12: 0 fechadas")))))
+
+(ert-deftest me-day-decide-week-project-suggestion-goes-by-the-rules ()
+  "Due, under a late milestone, priority A, then the file; none put off or in NEXT."
+  (me-day-decide-tests--with
+      `(("inbox.org" . "")
+        ("loja.org" . ,(concat "* NEXT N :milestone:\n* NEXT Agora\nSCHEDULED: <2026-12-20 Sun>\n"
+                               "* TODO Primeira\n* TODO [#A] Importante\n"
+                               "* TODO Marco :milestone:\nDEADLINE: <2026-12-10 Thu>\n** TODO Do marco\n"
+                               "* TODO Vencida\nDEADLINE: <2026-12-23 Wed>\n* TODO Antes\nSCHEDULED: <2026-12-22 Tue>\n")))
+    (let ((suggestion (lambda ()
+                        (let* ((project (plist-get (car (me/day-week-items)) :item))
+                               (next (me/decide--project-next project)))
+                          (and next (cons (plist-get (car next) :title) (cdr next))))))
+          (off (lambda (title)
+                 (me/day--hide (concat (expand-file-name "loja.org" root) "::"
+                                       (if (equal title "Do marco") "Marco::" "") title)))))
+      (should (equal (funcall suggestion) '("Antes" . "agendada há 2 dias")))
+      (funcall off "Antes")
+      (should (equal (funcall suggestion) '("Vencida" . "venceu ontem")))
+      (funcall off "Vencida")
+      (should (equal (funcall suggestion) '("Do marco" . "marco venceu há 14 dias")))
+      (funcall off "Do marco")
+      (should (equal (funcall suggestion) '("Importante" . "prioridade A")))
+      (funcall off "Importante")
+      (should (equal (funcall suggestion) '("Primeira" . "próxima de loja")))
+      (funcall off "Primeira")
+      (should-not (funcall suggestion)))))
+
+(ert-deftest me-day-decide-week-project-with-only-future-tasks-suggests-none ()
+  (me-day-decide-tests--panel '(("inbox.org" . "") ("loja.org" . "* TODO Depois\nSCHEDULED: <2999-01-01 Tue>\n"))
+    (me/week-review)
+    (should-not (string-search "Sugestão" (me-day-decide-tests--text)))
+    (me-day-decide-tests--has "TODO  Depois  agendada 2999-01-01")))
+
+(ert-deftest me-day-decide-week-project-shows-all-its-tasks ()
+  (me-day-decide-tests--panel
+      `(("inbox.org" . "")
+        ("loja.org" . ,(mapconcat (lambda (i) (format "* TODO T%02d\n" i)) (number-sequence 1 25) "")))
+    (me/week-review)
+    (dotimes (i 25)
+      (me-day-decide-tests--has (format "TODO  T%02d" (1+ i))))))
+
+;;; The keys on a project
+
+(defconst me-day-decide-tests--two
+  `(("inbox.org" . "")
+    ("loja.org" . ,(concat "* TODO A1\n* TODO A2\n* TODO A3\n* TODO A4\n* WAIT Espera\n"
+                           me-day-decide-tests--closed))
+    ("casa.org" . ,(concat "* TODO B1\n* TODO B2\n" me-day-decide-tests--closed))
+    ("destino.org" . "* Estacionadas\n"))
+  "Two projects that only miss a NEXT, and a place to refile to.")
+
+(defun me-day-decide-tests--on-line (string)
+  "Put point on the first line of *Zerar* below the title that has STRING."
+  (switch-to-buffer "*Zerar*")
+  (goto-char (point-min))
+  (forward-line 3)
+  (search-forward string)
+  (forward-line 0))
+
+(defun me-day-decide-tests--line ()
+  "Return the text of the line of point in *Zerar*."
+  (with-current-buffer "*Zerar*"
+    (buffer-substring-no-properties (line-beginning-position) (line-end-position))))
+
+(defun me-day-decide-tests--date (date)
+  "Return a stand-in for `org-read-date' that answers DATE."
+  (lambda (&rest _) (org-time-string-to-time date)))
+
+(defmacro me-day-decide-tests--week-round (files &rest body)
+  "Run BODY in the round of the week of FILES."
+  (declare (indent 1))
+  `(me-day-decide-tests--panel ,files
+     (me/week-review)
+     ,@body))
+
+(ert-deftest me-day-decide-week-y-sets-the-suggestion-and-u-takes-it-back ()
+  (me-day-decide-tests--week-round me-day-decide-tests--two
+    (me-day-decide-tests--keys "y")
+    (should (equal (me-day-decide-tests--next root) '("A1")))
+    (should (equal (me-day-decide-tests--shown) "casa"))
+    (me-day-decide-tests--has "1 decididos")
+    (me-day-decide-tests--keys "u")
+    (should-not (me-day-decide-tests--next root))
+    (should (equal (me-day-decide-tests--shown) "loja"))))
+
+(ert-deftest me-day-decide-week-y-writes-nothing-with-a-next-or-without-a-suggestion ()
+  (me-day-decide-tests--week-round
+      `(("inbox.org" . "") ("loja.org" . "* NEXT A1\n* TODO A2\n"))
+    (let ((before (me-day-decide-tests--files-text root)))
+      (should (string-search "Já tem NEXT; e escolhe mais"
+                             (cadr (should-error (me-day-decide-tests--keys "y") :type 'user-error))))
+      (should (equal before (me-day-decide-tests--files-text root)))))
+  (me-day-decide-tests--week-round
+      '(("inbox.org" . "") ("loja.org" . "* TODO Depois\nSCHEDULED: <2999-01-01 Tue>\n"))
+    (let ((before (me-day-decide-tests--files-text root)))
+      (should (string-search "Sem sugestão"
+                             (cadr (should-error (me-day-decide-tests--keys "y") :type 'user-error))))
+      (should (equal before (me-day-decide-tests--files-text root)))
+      (me-day-decide-tests--picking '("Depois ")
+        (me-day-decide-tests--keys "e"))
+      (should (equal (me-day-decide-tests--next root) '("Depois"))))))
+
+(ert-deftest me-day-decide-week-e-takes-two-tasks-of-the-project-with-one-undo ()
+  (me-day-decide-tests--week-round me-day-decide-tests--two
+    (me-day-decide-tests--picking '("A3 " "A2 ")
+      (me-day-decide-tests--keys "e")
+      (should (equal offered '("A1 · loja" "A2 · loja" "A3 · loja" "A4 · loja"))))
+    (should (equal (me-day-decide-tests--next root) '("A2" "A3")))
+    (me-day-decide-tests--keys "u")
+    (should-not (me-day-decide-tests--next root))))
+
+(ert-deftest me-day-decide-week-a-project-stays-while-a-reason-is-left ()
+  "A late milestone and no NEXT: y leaves the milestone, a deadline solves it."
+  (me-day-decide-tests--week-round
+      `(("inbox.org" . "")
+        ("loja.org" . ,(concat "* Entrega :milestone:\nDEADLINE: <2026-12-10 Thu>\n** TODO A1\n"
+                               me-day-decide-tests--closed))
+        ("casa.org" . ,(concat "* TODO B1\n" me-day-decide-tests--closed)))
+    (me-day-decide-tests--has "Projeto · 1 marco atrasado · sem NEXT")
+    (me-day-decide-tests--keys "y")
+    (should (equal (me-day-decide-tests--shown) "loja"))
+    (me-day-decide-tests--has "Projeto · 1 marco atrasado · 1 de 2")
+    (me-day-decide-tests--on-line "⚑ Entrega")
+    (cl-letf (((symbol-function 'org-read-date) (me-day-decide-tests--date "2027-06-01"))
+              ((symbol-function 'completing-read) (lambda (&rest _) (error "Asked"))))
+      (me-day-decide-tests--keys "d"))
+    (should (string-search "DEADLINE: <2027-06-01" (me-day-decide-tests--read (expand-file-name "loja.org" root))))
+    (should (equal (me-day-decide-tests--shown) "casa"))
+    (me-day-decide-tests--keys "u")
+    (should (equal (me-day-decide-tests--shown) "loja"))))
+
+(ert-deftest me-day-decide-week-a-task-key-on-the-title-asks-which ()
+  (me-day-decide-tests--week-round me-day-decide-tests--two
+    (let (offered)
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (_prompt choices &rest _)
+                   (setq offered (mapcar #'car choices))
+                   "A2"))
+                ((symbol-function 'org-read-date) (me-day-decide-tests--date "2027-01-05")))
+        (me-day-decide-tests--keys "s"))
+      (should (equal offered '("A1" "A2" "A3" "A4" "Espera")))
+      (me-day-decide-tests--has "A2  agendada 2027-01-05"))))
+
+(ert-deftest me-day-decide-week-m-marks-lines-and-w-moves-them-together ()
+  (me-day-decide-tests--week-round me-day-decide-tests--two
+    (should (string-search "Nada para marcar"
+                           (cadr (should-error (me-day-decide-tests--keys "m") :type 'user-error))))
+    (me-day-decide-tests--keys "n m m m")
+    (me-day-decide-tests--has "● 3 marcadas" "● TODO  A1" "● TODO  A2" "● TODO  A3")
+    (should (equal (me-day-decide-tests--line) "TODO  A4"))
+    (let ((asked 0))
+      (cl-letf (((symbol-function 'org-refile-get-location)
+                 (lambda (&rest _)
+                   (cl-incf asked)
+                   (list "Estacionadas" (expand-file-name "destino.org" root) nil 1))))
+        (me-day-decide-tests--keys "w"))
+      (should (= asked 1)))
+    (let ((target (me-day-decide-tests--read (expand-file-name "destino.org" root))))
+      (dolist (title '("A1" "A2" "A3"))
+        (should (string-search title target))))
+    (should (equal (me-day-decide-tests--shown) "loja"))
+    (should (equal (me-day-decide-tests--line) "TODO  A4"))
+    (should-not (string-search "marcada" (me-day-decide-tests--text)))))
+
+(ert-deftest me-day-decide-week-marks-of-two-projects-are-kept ()
+  (me-day-decide-tests--week-round me-day-decide-tests--two
+    (me-day-decide-tests--keys "n m")
+    (me-day-decide-tests--keys "x x")
+    (should (equal (me-day-decide-tests--shown) "casa"))
+    (me-day-decide-tests--keys "n m")
+    (me-day-decide-tests--has "● 2 marcadas" "● TODO  B1")))
+
+(ert-deftest me-day-decide-week-n-and-p-go-through-the-lines ()
+  (me-day-decide-tests--week-round me-day-decide-tests--two
+    (should (equal (me-day-decide-tests--line) "loja"))
+    (me-day-decide-tests--keys "n")
+    (should (equal (me-day-decide-tests--line) "TODO  A1"))
+    (me-day-decide-tests--keys "p")
+    (should (equal (me-day-decide-tests--line) "loja"))
+    (me-day-decide-tests--keys "p")
+    (should (equal (me-day-decide-tests--shown) "casa"))
+    (should (equal (me-day-decide-tests--line) "casa"))
+    (me-day-decide-tests--keys "n n n")
+    (should (equal (me-day-decide-tests--shown) "loja"))
+    (should (equal (me-day-decide-tests--line) "loja")))
+  (me-day-decide-tests--week-round '(("inbox.org" . "") ("loja.org" . "* TODO A1\n"))
+    (me-day-decide-tests--keys "n n")
+    (should (equal (me-day-decide-tests--line) "loja"))))
+
+(ert-deftest me-day-decide-week-point-stays-on-the-task-or-on-its-line ()
+  (me-day-decide-tests--week-round me-day-decide-tests--two
+    (me-day-decide-tests--on-line "TODO  A3")
+    (cl-letf (((symbol-function 'read-char-exclusive) (lambda (&rest _) ?A)))
+      (me-day-decide-tests--keys ","))
+    (should (equal (me-day-decide-tests--line) "TODO  [#A] A3"))
+    (let ((at (with-current-buffer "*Zerar*" (line-number-at-pos))))
+      (cl-letf (((symbol-function 'org-refile-get-location)
+                 (lambda (&rest _)
+                   (list "Estacionadas" (expand-file-name "destino.org" root) nil 1))))
+        (me-day-decide-tests--keys "w"))
+      (should (equal (me-day-decide-tests--shown) "loja"))
+      (should (= at (with-current-buffer "*Zerar*" (line-number-at-pos)))))))
+
+(ert-deftest me-day-decide-week-ret-opens-the-task-or-the-file ()
+  (me-day-decide-tests--week-round me-day-decide-tests--two
+    (me-day-decide-tests--on-line "TODO  A2")
+    (me-day-decide-tests--keys "RET")
+    (should (equal (buffer-file-name) (expand-file-name "loja.org" root)))
+    (should (looking-at-p "\\* TODO A2"))
+    (delete-other-windows)
+    (switch-to-buffer "*Zerar*")
+    (goto-char (point-min))
+    (with-current-buffer (find-file-noselect (expand-file-name "loja.org" root))
+      (goto-char (point-min)))
+    (me-day-decide-tests--keys "RET")
+    (should (equal (buffer-file-name) (expand-file-name "loja.org" root)))
+    (should (= (point) 1))))
+
+;;; The page of the week
+
+(defconst me-day-decide-tests--page
+  `(("inbox.org" . "* TODO Sem data\n* TODO Outra sem data\n")
+    ("loja.org" . ,(concat "* TODO A1\n" me-day-decide-tests--closed me-day-decide-tests--closed))
+    ("casa.org" . ,(concat "* TODO B1\n" me-day-decide-tests--closed))
+    ("obra.org" . ,(concat "* NEXT C1\n" me-day-decide-tests--closed))
+    ("mar.org" . "* WAIT Espera\n* DONE Velha\nCLOSED: [2026-12-15 Tue 10:00]\n"))
+  "Two projects to review, one in order and one that only waits.")
+
+(defun me-day-decide-tests--page-text ()
+  "Return what *Zerar* shows below its header."
+  (with-current-buffer "*Zerar*"
+    (buffer-substring-no-properties (point-min) (point-max))))
+
+(ert-deftest me-day-decide-week-page-opens-at-once-with-nothing-to-review ()
+  (me-day-decide-tests--week-round
+      `(("inbox.org" . "") ("obra.org" . ,(concat "* NEXT C1\n" me-day-decide-tests--closed)))
+    (should (string-prefix-p "Semana\n" (me-day-decide-tests--page-text)))
+    (me-day-decide-tests--has "Fechadas desde 17/12 (1)\n  obra  1\n" "Em NEXT (1)\n  C1 · obra\n"
+                              "Deixados como estão (0)\n  nada\n"
+                              "Ainda esperam\n  inbox 0 · atrasadas 0 · WAIT 0\n"
+                              "c fila inteira · v d dashboard · u desfazer")))
+
+(ert-deftest me-day-decide-week-page-ends-the-round-with-every-part ()
+  "Two solved and one left: the closed by project add up to those of the balance."
+  (me-day-decide-tests--panel
+      (append me-day-decide-tests--page
+              `(("sul.org" . ,(concat "* TODO S1\n" me-day-decide-tests--closed))))
+    (let ((me/dashboard-history-file "agenda/history.csv"))
+      (apply #'me-day-decide-tests--history root
+             (mapcar (lambda (name) (format "2026-12-17,%s,0,1" name))
+                     '("loja" "casa" "obra" "mar" "sul")))
+      (me/week-review)
+      (me-day-decide-tests--keys "y y x x")
+      (me-day-decide-tests--has
+       "saldo desde 17/12  " "fechadas 5"
+       "Fechadas desde 17/12 (5)\n  loja  2\n  casa  1\n  obra  1\n  sul  1\n"
+       "Em NEXT (3)\n" "  A1 · loja\n" "  B1 · casa\n"
+       "Deixados como estão (1)\n  sul · sem NEXT\n"
+       "Ainda esperam\n  inbox 2 · atrasadas 0 · WAIT 1\n")
+      (should-not (string-search "previsão" (me-day-decide-tests--page-text))))))
+
+(ert-deftest me-day-decide-week-page-counts-from-the-first-day-there-is ()
+  (me-day-decide-tests--panel me-day-decide-tests--page
+    (let ((me/dashboard-history-file "agenda/history.csv"))
+      (me-day-decide-tests--history root "2026-12-22,loja,0,1")
+      (me/week-review)
+      (me-day-decide-tests--keys "x x x x")
+      (me-day-decide-tests--has "saldo desde 22/12  " "Fechadas desde 22/12 (4)"))))
+
+(ert-deftest me-day-decide-week-page-shows-no-balance-without-a-history ()
+  (dolist (file (list "agenda/history.csv" nil))
+    (me-day-decide-tests--panel me-day-decide-tests--page
+      (let ((me/dashboard-history-file file))
+        (setq me/dashboard--rows-cache nil)
+        (me/week-review)
+        (me-day-decide-tests--keys "x x x x")
+        (should-not (string-search "saldo" (me-day-decide-tests--page-text)))
+        (me-day-decide-tests--has "Fechadas desde 17/12 (4)" "Deixados como estão (2)")))))
+
+(ert-deftest me-day-decide-week-page-keys-write-nothing-and-u-brings-a-project-back ()
+  (me-day-decide-tests--week-round me-day-decide-tests--page
+    (me-day-decide-tests--keys "x x y")
+    (should (equal (car (split-string (me-day-decide-tests--page-text) "\n")) "Semana"))
+    (let ((before (me-day-decide-tests--files-text root)))
+      (dolist (key '("y" "e" "RET"))
+        (should (string-search "Nada para fazer nesta página"
+                               (cadr (should-error (me-day-decide-tests--keys key) :type 'user-error)))))
+      (should (equal before (me-day-decide-tests--files-text root))))
+    (me-day-decide-tests--keys "u")
+    (should (equal (me-day-decide-tests--shown) "casa"))))
+
 (provide 'me-day-decide-tests)
 ;;; me-day-decide-tests.el ends here

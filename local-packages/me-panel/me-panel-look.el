@@ -39,7 +39,8 @@
     (change . ?\U000f062c) ;. nf-md-source_branch
     (merge-request . ?\U000f062d) ;. nf-md-source_merge
     (event . ?\U000f00ed) ;. nf-md-calendar
-    (inbox . ?\U000f0687)) ;. nf-md-inbox
+    (inbox . ?\U000f0687) ;. nf-md-inbox
+    (project . ?\U000f0256)) ;. nf-md-folder_outline
   "Alist from a type of item to the character of its icon.
 `me/panel-icon' draws one, where the display can.")
 

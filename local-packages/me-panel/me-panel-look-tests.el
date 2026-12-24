@@ -28,10 +28,10 @@
 
 (ert-deftest me-panel-look-type-icons ()
   (should (equal (mapcar #'car me/panel-type-icons)
-                 '(task milestone agent run question change merge-request event inbox)))
+                 '(task milestone agent run question change merge-request event inbox project)))
   (dolist (pair me/panel-type-icons)
     (should (characterp (cdr pair))))
-  (should (= 9 (length (seq-uniq (mapcar #'cdr me/panel-type-icons))))))
+  (should (= 10 (length (seq-uniq (mapcar #'cdr me/panel-type-icons))))))
 
 (ert-deftest me-panel-look-faces ()
   (should (eq (face-attribute 'me/panel-section :inherit) 'bold))

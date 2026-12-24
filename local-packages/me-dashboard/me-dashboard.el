@@ -415,10 +415,11 @@ used: the files are scanned once more, and only when today has no row."
 
 ;; ---- the balance: what came in against what went out, from the history and the CLOSED lines
 
-(defun me/dashboard--base-day () ;> day the balance counts from: last history day 14 days ago or more, else the first before today
-  "Return the base day of the balance, or nil without a row before today."
+(defun me/dashboard--base-day (&optional days) ;> day the balance counts from: last history day DAYS (14) ago or more, else the first before today
+  "Return the base day of the balance, or nil without a row before today.
+DAYS is how far back it looks, 14 when nil."
   (let* ((today (me/dashboard--today))
-         (limit (me/dashboard--day-string (- (me/dashboard--day-number today) 14)))
+         (limit (me/dashboard--day-string (- (me/dashboard--day-number today) (or days 14))))
          (days (mapcar #'car (me/dashboard--history-rows)))
          (old (seq-filter (lambda (day) (not (string< limit day))) days)))
     (car (if old
@@ -447,11 +448,12 @@ none: its history counts every scope.  :in may be negative here."
           (list :from from :before before :open open :closed closed :cancelled cancelled
                 :in (+ (- open before) closed cancelled)))))))
 
-(defun me/dashboard--balance (projects) ;> the balances of PROJECTS summed, :in cut at zero after the sum; nil when none has one
+(defun me/dashboard--balance (projects &optional days) ;> the balances of PROJECTS summed, :in cut at zero after the sum; nil when none has one
   "Return the balance of PROJECTS since the base day, or nil.
 The keys are those of `me/dashboard--project-balance', :from being the
-base day, plus :left-out, the number of files of more than one scope."
-  (when-let* ((base (me/dashboard--base-day))
+base day, plus :left-out, the number of files of more than one scope.
+DAYS is that of `me/dashboard--base-day'."
+  (when-let* ((base (me/dashboard--base-day days))
               (balances (delq nil (mapcar (lambda (p) (me/dashboard--project-balance p base))
                                           projects))))
     (let ((sum (lambda (key) (me/dashboard--sum balances key))))
@@ -1052,9 +1054,10 @@ CELLS is the list `me/dashboard--heatmap-svg' returns with SVG."
                                   ,text (help-echo ,text)))
                               cells)))
 
-(defun me/dashboard--insert-balance (balance) ;> the two lines of the BALANCE: what came in and out, and when the debt ends
+(defun me/dashboard--insert-balance (balance &optional no-forecast) ;> the two lines of the BALANCE: what came in and out, and when the debt ends
   "Insert the lines of BALANCE, from `me/dashboard--balance'.
-A part that does not fit the window goes to the next line."
+A part that does not fit the window goes to the next line.
+With NO-FORECAST, the line of the forecast is left out."
   (let* ((cancelled (plist-get balance :cancelled))
          (mixed (plist-get balance :left-out))
          (label (format "  saldo desde %s  " (me/dashboard--short-day (plist-get balance :from))))
@@ -1075,7 +1078,8 @@ A part that does not fit the window goes to the next line."
         (insert "\n" (make-string column ?\s) part) ;. a narrow window: under the numbers
         (setq width (+ column (string-width part)))))
     (insert "\n")
-    (when-let* ((forecast (me/dashboard--debt-forecast balance)))
+    (when-let* (((not no-forecast))
+                (forecast (me/dashboard--debt-forecast balance)))
       (insert (propertize "  previsão           " 'face 'shadow) forecast "\n"))))
 
 (defun me/dashboard--insert-activity (data) ;> heatmap of the tasks closed per day, the count of each of the last sprints and the balance

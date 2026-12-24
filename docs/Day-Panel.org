@@ -44,6 +44,7 @@ The day panel has the [[file:Dashboard-and-Board.org::*Panel keys][keys of every
 | =1= … =5=    | Open that task of the queue                                 |
 | =x x=        | Hide a task of the queue until tomorrow                     |
 | =x f=        | Close the day in [[file:Decisions.org::*Closing the day][Zerar]]                              |
+| =x r=        | Review the week in [[file:Decisions.org::*Reviewing the week][Zerar]]                          |
 
 A click on an event, a clocked stretch, a closed task, a queue task, a session or a milestone opens it, one on a row with a count opens [[file:Decisions.org][Zerar]] on that kind, and the tooltip has its whole title.
 
