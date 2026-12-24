@@ -49,38 +49,45 @@ When Claude or the supervisor cites =D27=, =Q14= or a task such as =3.2=, put po
 
 The header's =questions= and =yours= are what waits for you, and the [[file:Day-Panel.org][day panel]] says the same two numbers (~me/spec-cockpit-waiting~, active scope). =yours= counts every change whose open tasks are all =(user)=, those of the current worktree too, which stay under Changes and are left out of Waiting for you.
 
-A merge request line follows a feature (whose =goal.md= names a worktree and a branch) and a delivery (whose change belongs to such a feature or has the worktree =w= made): =MR !5235 open · pipeline success · ready to merge · 10 notes=, or =no MR=, plus =N commits not pushed=. It is read in the background with =glab= every 5 minutes (~me/spec-cockpit-mr-interval~; =g= reads at once), only for GitLab remotes. A goal-met feature with commits to push, no merge request or an open one stays under Features.
+A merge request line follows a feature (whose =goal.md= names a worktree and a branch) and a delivery (whose change belongs to such a feature or has the worktree =x w= made): =MR !5235 open · pipeline success · ready to merge · 10 notes=, or =no MR=, plus =N commits not pushed=. It is read in the background with =glab= every 5 minutes (~me/spec-cockpit-mr-interval~; =g= reads at once), only for GitLab remotes. A goal-met feature with commits to push, no merge request or an open one stays under Features.
 
 ** Keys
 
-| Key        | On                    | Does                                                                                                       |
-|------------+-----------------------+------------------------------------------------------------------------------------------------------------|
-| =?=        | anywhere              | Menu of every key; keys that do not apply at point are dimmed                                              |
-| =RET=      | any line              | Show the entry rendered beside the window (question or task like =C-c s=; feature, goal item or deferred line: its =goal.md=; change: its =tasks.md=); on an agent switch to the session; on an autopilot line or finding open the report; on a decision the =design.md= |
-| =g=        | anywhere              | Read the store again                                                                                       |
-| =TAB=      | section               | Fold                                                                                                       |
-| =F=        | anywhere              | Focus view: only what waits for you, unfolded (agents waiting or finished, deliveries late or due within 3 days, features with a question or an autopilot report with something unfixed or a merge request to push, changes with a =you= task). =F= again shows all |
-| =s=        | Deliveries            | Limit to a sprint window, 14 days by default (~me/spec-cockpit-sprint-days~; =C-u 7 s= for another length); =s= again shows all. A delivery without a date stays out |
-| =t=        | change or delivery    | Create its Org task (an =INBOX= heading with =CREATED= and =OPENSPEC=, appended to ~me/spec-org-task-file~); if one exists, go there |
-| =D=        | delivery or Org task  | Set the task's deadline, so the delivery enters the sprint window                                          |
-| =e=        | question or task      | Open =decisions.md= after =- Answer:= to write your answer (a task: its line in =tasks.md=); saving redraws |
-| =y=        | question marked =review= | Accept the supervisor's decision: the =- Answer:= line becomes =accepted by the user (YYYY-MM-DD)=        |
-| =f=        | deferred line         | Type =/opsx-supervisor <feature>: redija o texto de /openspec-propose para o DFn (<title>)= into a session |
-| =r=        | feature               | Type =/opsx-supervisor <feature>= into a session (pick one opened in the feature's worktree)               |
-| =k=        | feature               | Stop its running supervisor unit (asks first)                                                              |
-| =h=        | feature               | Show its =handback.md=: what its last stop left for you                                                    |
-| =a=        | change or open task   | Type =/openspec-apply-change <change>= (or only a task: =... (só a task 3.2: <title>)=). Applies run in a Sonnet session |
-| =A=        | change                | Type =/openspec-archive-change <change>=; with marked changes (=m= marks, =U= unmarks all) one request for all |
-| =w=        | change                | Work on it in its own git worktree, with a tab and a Claude session                                        |
-| =d=        | change                | Diff of the worktree against the commit where it branched, uncommitted work included; =C-c m= on a hunk comments to a session |
-| =l=        | agent                 | The session's last answer rendered as Org                                                                  |
-| =R=        | agent, change, project | Resume a past Claude session (=claude --resume <id>=) in a new terminal; sessions come from Claude Code's own store, newest first |
-| =N=        | change, delivery, Org task | Type a request for the =org-task= skill to send that task to Notion or update it there              |
-| =o=        | with an MR            | Open the merge request in the browser                                                                      |
-| =P=        | with an MR line       | Type the request to push the branch and open the merge request with the linked task's description (or only push when it is open) |
-| =C=        | change or delivery    | Close it after the merge: asks first, marks the change's open Org tasks =DONE=, then types =/openspec-archive-change …= |
-| =S=        | anywhere              | Pick the [[*Scope][scope]] of all panels (empty shows all)                                                  |
-| =q=        | anywhere              | Quit                                                                                                       |
+The cockpit has the [[file:Dashboard-and-Board.org::*Panel keys][keys of every panel]]. On its items:
+
+- =RET= shows the entry rendered (question or task like =C-c s=; feature, goal item or deferred line: its =goal.md=; change: its =tasks.md=); on an agent it goes to the session, on an autopilot line or finding to the report, on a decision to the =design.md=. =o= does the same in another window and =SPC= without leaving the cockpit.
+- =g= reads the store and the merge requests again.
+- =y= on a question marked =review= accepts the supervisor's decision: the =- Answer:= line becomes =accepted by the user (YYYY-MM-DD)=.
+- =e= on a question or task opens =decisions.md= after =- Answer:= to write your answer (a task: its line in =tasks.md=); saving redraws.
+- =m= marks a change for the archive and =U= unmarks all.
+
+Filters (=c= removes both):
+
+| Key    | Does                                                                                                       |
+|--------+------------------------------------------------------------------------------------------------------------|
+| =/ F=  | Focus view: only what waits for you, unfolded (agents waiting or finished, deliveries late or due within 3 days, features with a question or an autopilot report with something unfixed or a merge request to push, changes with a =you= task). =/ F= again shows all |
+| =/ s=  | Deliveries limited to a sprint window, 14 days by default (~me/spec-cockpit-sprint-days~; =C-u 7 / s= for another length); =/ s= again shows all. A delivery without a date stays out |
+
+Commands (=x=):
+
+| Key    | On                    | Does                                                                                                       |
+|--------+-----------------------+------------------------------------------------------------------------------------------------------------|
+| =x t=  | change or delivery    | Create its Org task (an =INBOX= heading with =CREATED= and =OPENSPEC=, appended to ~me/spec-org-task-file~); if one exists, go there |
+| =x D=  | delivery or Org task  | Set the task's deadline, so the delivery enters the sprint window                                          |
+| =x f=  | deferred line         | Type =/opsx-supervisor <feature>: redija o texto de /openspec-propose para o DFn (<title>)= into a session |
+| =x r=  | feature               | Type =/opsx-supervisor <feature>= into a session (pick one opened in the feature's worktree)               |
+| =x k=  | feature               | Stop its running supervisor unit (asks first)                                                              |
+| =x h=  | feature               | Show its =handback.md=: what its last stop left for you                                                    |
+| =x a=  | change or open task   | Type =/openspec-apply-change <change>= (or only a task: =... (só a task 3.2: <title>)=). Applies run in a Sonnet session |
+| =x A=  | change                | Type =/openspec-archive-change <change>=; with marked changes (=m= marks) one request for all              |
+| =x w=  | change                | Work on it in its own git worktree, with a tab and a Claude session                                        |
+| =x d=  | change                | Diff of the worktree against the commit where it branched, uncommitted work included; =C-c m= on a hunk comments to a session |
+| =x l=  | agent                 | The session's last answer rendered as Org                                                                  |
+| =x R=  | agent, change, project | Resume a past Claude session (=claude --resume <id>=) in a new terminal; sessions come from Claude Code's own store, newest first |
+| =x N=  | change, delivery, Org task | Type a request for the =org-task= skill to send that task to Notion or update it there              |
+| =x o=  | with an MR            | Open the merge request in the browser                                                                      |
+| =x P=  | with an MR line       | Type the request to push the branch and open the merge request with the linked task's description (or only push when it is open) |
+| =x C=  | change or delivery    | Close it after the merge: asks first, marks the change's open Org tasks =DONE=, then types =/openspec-archive-change …= |
 
 While the cockpit is shown, it redraws itself within 2 seconds when a session changes state or a =tasks.md=, =goal.md=, =decisions.md=, =state= or autopilot report file changes (~me/spec-cockpit-watch-interval~). Five seconds after Emacs first goes idle, ~me/spec-cockpit-prewarm~ loads the package, the agenda files and the store in separate idle steps, so the first =C-c O= takes 0.1 s instead of 0.9 s.
 
@@ -88,12 +95,12 @@ The context gauge on an agent (=70k/250k 28%=) is orange from 75 % and red from 
 
 ** Scope
 
-With a [[file:Dashboard-and-Board.org::*Panel keys][scope]] picked (=S=), the cockpit shows only the items of that scope, and every total is over them. =F= and =s= filter what is left. Marks on changes that the scope hides are dropped.
+With a [[file:Dashboard-and-Board.org::*Panel keys][scope]] picked (=S=), the cockpit shows only the items of that scope, and every total is over them. =/ F= and =/ s= filter what is left. Marks on changes that the scope hides are dropped.
 
 The scope of a change is the first of these that answers:
 
 1. The scope of an Org heading that links it (its =OPENSPEC= property).
-2. Its worktree (from the feature's =goal.md=, or the one =w= made), under a directory of ~me/panel-scope-paths~.
+2. Its worktree (from the feature's =goal.md=, or the one =x w= made), under a directory of ~me/panel-scope-paths~.
 3. Its name, against the patterns of ~me/panel-scope-change-patterns~.
 4. ~me/panel-scope-default~ (=pessoal=).
 

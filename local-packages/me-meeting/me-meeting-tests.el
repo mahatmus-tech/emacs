@@ -213,8 +213,106 @@ the root, the template is in place and the TODO keywords are the real ones."
               (should (string-search "scope: acme" header-line-format))
               (should (string-search "Da empresa" (buffer-string)))
               (should-not (string-search "Minha" (buffer-string)))
-              (should view-mode)))
+              (should buffer-read-only)))
         (when (get-buffer "*Daily*") (kill-buffer "*Daily*"))))))
+
+;;; The daily buffer
+
+(defmacro me-meeting-tests--with-daily (&rest body)
+  "Run BODY with the buffer of a daily that has one row of each kind."
+  (declare (indent 0))
+  `(let* ((stamp (let ((system-time-locale "C")) (format-time-string "%Y-%m-%d %a")))
+          (me/panel-scope nil))
+     (me-meeting-tests--with-root
+         `(("work.org" . ,(concat "#+PROPERTY: TASK_PROFILE acme\n\n* Inbox\n"
+                                  "** DONE Fechada hoje\nCLOSED: [" stamp " 09:00]\n"
+                                  "** NEXT Em andamento\n:PROPERTIES:\n:TASK_FILE: roam/t.org\n:END:\n"
+                                  "** WAIT Bloqueada\n"))
+           ("work.org_archive" . ,(concat "* DONE Arquivada hoje\nCLOSED: [" stamp " 08:00]\n"))
+           ("gcal.org" . ,(concat "#+PROPERTY: TASK_PROFILE acme\n\n"
+                                  "* Planning\n:PROPERTIES:\n:entry-id: e1\n:END:\n:org-gcal:\n<" stamp " 14:00-15:00>\n:END:\n")))
+       (with-temp-file (expand-file-name "roam/t.org" root)
+         (insert "* Log\n- [" stamp "] Abri o MR.\n"))
+       (unwind-protect
+           (save-window-excursion ,@body)
+         (when (get-buffer "*Daily*") (kill-buffer "*Daily*"))))))
+
+(defun me-meeting-tests--line ()
+  "Return the line at point, without properties."
+  (buffer-substring-no-properties (line-beginning-position) (line-end-position)))
+
+(ert-deftest me-daily-moves-across-the-rows-of-every-section ()
+  (me-meeting-tests--with-daily
+    (me/daily)
+    (switch-to-buffer "*Daily*")
+    (should (derived-mode-p 'me/daily-mode))
+    (should buffer-read-only)
+    (let (rows)
+      (while (let ((from (point)))
+               (me/panel-next-item)
+               (/= from (point))) ;. the last row stays
+        (push (me-meeting-tests--line) rows))
+      (should (equal (nreverse rows)
+                     '("- DONE Fechada hoje" "- DONE Arquivada hoje" "- Em andamento"
+                       "- Em andamento" "- 14:00-15:00 Planning" "- Bloqueada"))))
+    (me/panel-previous-item)
+    (should (equal (me-meeting-tests--line) "- 14:00-15:00 Planning"))))
+
+(ert-deftest me-daily-rows-open-their-source ()
+  "A closed task, an archived one, a row of the log, an event and a waiting task."
+  (me-meeting-tests--with-daily
+    (pcase-dolist (`(,row . ,heading) '(("- DONE Fechada hoje" . "** DONE Fechada hoje")
+                                        ("- DONE Arquivada hoje" . "* DONE Arquivada hoje")
+                                        ("  - Abri o MR." . "** NEXT Em andamento")
+                                        ("- 14:00-15:00 Planning" . "* Planning")
+                                        ("- Bloqueada" . "** WAIT Bloqueada")))
+      (me/daily)
+      (switch-to-buffer "*Daily*")
+      (goto-char (point-min))
+      (search-forward row)
+      (me/panel-visit)
+      (should (equal (me-meeting-tests--line) heading)))
+    (switch-to-buffer "*Daily*")
+    (goto-char (point-min))
+    (should-error (me/panel-visit) :type 'user-error)))
+
+(ert-deftest me-daily-refresh-keeps-the-first-day ()
+  (me-meeting-tests--with-daily
+    (cl-letf (((symbol-function 'org-read-date)
+               (lambda (&rest _) (org-time-string-to-time "2020-01-01"))))
+      (me/daily)
+      (switch-to-buffer "*Daily*")
+      (should (eq me/panel-verb-menu 'me/daily-verbs))
+      (should (transient-get-suffix 'me/daily-verbs "d"))
+      (me/daily-choose-start))
+    (switch-to-buffer "*Daily*")
+    (me/panel-refresh)
+    (should (string-search "Desde 2020-01-01" (buffer-string)))))
+
+(ert-deftest me-daily-shows-without-me-panel ()
+  "In an Emacs that cannot find me-panel the package loads and shows the daily."
+  (me-meeting-tests--with-daily
+    (let* ((program `(progn
+                       (setq org-agenda-files ',org-agenda-files
+                             org-todo-keywords ',org-todo-keywords)
+                       (defun me/org-file (name)
+                         (expand-file-name name ,root))
+                       (me/daily)
+                       (with-current-buffer "*Daily*"
+                         (princ (list (derived-mode-p 'org-mode)
+                                      buffer-read-only
+                                      (featurep 'me-panel)
+                                      (and (string-search "Bloqueada" (buffer-string)) t))))))
+           (args (list "-Q" "--batch"
+                       "-L" (file-name-directory (locate-library "me-meeting"))
+                       "-L" (file-name-directory (locate-library "me-task"))
+                       "-l" "me-meeting"
+                       "--eval" (prin1-to-string program))))
+      (with-temp-buffer
+        (should (equal 0 (apply #'call-process
+                                (expand-file-name invocation-name invocation-directory)
+                                nil t nil args)))
+        (should (string-suffix-p "(org-mode t nil t)" (string-trim (buffer-string))))))))
 
 ;;; Inbox count
 

@@ -35,13 +35,13 @@
 ;;
 ;; A feature with a worktree and branch, and a delivery of its change,
 ;; show their merge request (read with glab in the background) and the
-;; commits not pushed; `o' opens it, `P' asks a session to push and open
-;; it, and `C' closes a delivery: Org tasks DONE, then archive and Notion.
+;; commits not pushed; `x o' opens it, `x P' asks a session to push and
+;; open it, and `x C' closes a delivery: Org tasks DONE, then archive and Notion.
 ;;
-;; `RET' on an entry shows its rendered source with the me-spec view.  The
-;; package only reads the store; `g' reads it again, and the buffer is
-;; drawn again by itself when a session changes state or a store file
-;; changes.
+;; `RET', `o' and `SPC' on an entry show its rendered source with the
+;; me-spec view.  The package only reads the store; `g' reads it again,
+;; and the buffer is drawn again by itself when a session changes state or
+;; a store file changes.
 
 ;;; Code:
 
@@ -438,7 +438,7 @@ merge request; nil when nothing is known."
 
 (defun me/spec-cockpit--insert-mr (target)
   "Insert the merge request row of TARGET, a (DIR . BRANCH), when known.
-o opens the merge request, P asks a session to push and open it."
+\\`x o' opens the merge request, \\`x P' asks a session to push and open it."
   (when-let* ((target)
               (text (me/spec-cockpit--mr-text (me/spec-cockpit--mr target))))
     (magit-insert-section (mr target)
@@ -450,7 +450,7 @@ o opens the merge request, P asks a session to push and open it."
 (defconst me/spec-cockpit-buffer-name "*OpenSpec Cockpit*"
   "Name of the cockpit buffer.")
 
-(defvar me/spec-cockpit-sprint-days 14 ;> length of the sprint window `s' opens when given no number
+(defvar me/spec-cockpit-sprint-days 14 ;> length of the sprint window `/ s' opens when given no number
   "Days ahead that `me/spec-cockpit-sprint' shows when called without a number.")
 
 (defvar-local me/spec-cockpit--sprint-end nil
@@ -498,10 +498,10 @@ The order inside each group is kept."
   "Text column where every progress bar starts in a wide window.")
 
 (defvar-local me/spec-cockpit--focus nil
-  "Non-nil while the cockpit shows only what waits for the user (F).")
+  "Non-nil while the cockpit shows only what waits for the user (`/ F').")
 
 (defvar-local me/spec-cockpit--marked nil
-  "Names of the changes marked with `m' for `A'.")
+  "Names of the changes marked with `m' for `x A'.")
 
 (defvar me/spec-cockpit--draw-width nil
   "Width of the cockpit window during a redraw, measured once.")
@@ -614,7 +614,7 @@ TITLE gets its icon of `me/spec-cockpit-icons' where one can be drawn."
   "Return the scope of the change NAME.
 The first rule that gives one decides: the scope of the first heading
 that links it in LINKED, the result of `me/spec-org-linked'; its
-worktree, from FEATURES or `w', under `me/panel-scope-paths'; its name
+worktree, from FEATURES or `x w', under `me/panel-scope-paths'; its name
 in `me/panel-scope-change-patterns'; else `me/panel-scope-default'."
   (or (when-let* ((marker (cdr (cadr (assoc name linked)))))
         (org-with-point-at marker (me/panel-scope-of-heading)))
@@ -893,7 +893,7 @@ the focus view only the tasks that wait for the user are listed."
       (magit-insert-heading
         (let ((row (me/spec-cockpit--row 2 name (if complete 'shadow 'default) done total
                                          (alist-get (if complete 'done 'ok) me/spec-cockpit-colors))))
-          (if (member name me/spec-cockpit--marked) ;. marked with m, for A
+          (if (member name me/spec-cockpit--marked) ;. marked with m, for x A
               (concat (me/spec-cockpit--face "*" 'warning) (substring row 1))
             row)))
       (dolist (item (if me/spec-cockpit--focus
@@ -1398,7 +1398,7 @@ whose tasks all moved to tasks.done.md) signal a `user-error'."
          (unless (file-readable-p file)
            (user-error "No tasks.md for %s" value))
          (me/spec--show-file (format "%s/tasks.md" value) file)))
-      (_ (user-error "Nothing to open here")))))
+      (_ (user-error "Nada para abrir aqui")))))
 
 (defun me/spec-cockpit-sprint (&optional days)
   "Show only the Deliveries due within DAYS from today, or all of them again.
@@ -1425,6 +1425,15 @@ rows, unfolded.  The totals of the header line still count everything."
   (setq magit-section-visibility-cache nil) ;. each view starts with its own folds: the cache wins over HIDE
   (me/spec-cockpit-refresh))
 
+(defun me/spec-cockpit-clear ()
+  "Show everything again: end the focus view and the sprint window."
+  (interactive)
+  (when me/spec-cockpit--focus
+    (setq magit-section-visibility-cache nil)) ;. as `me/spec-cockpit-focus': each view starts with its own folds
+  (setq me/spec-cockpit--focus nil
+        me/spec-cockpit--sprint-end nil)
+  (me/spec-cockpit-refresh))
+
 (defun me/spec-cockpit-create-task ()
   "Create the Org task of the change or delivery at point, then redraw.
 See `me/spec-org-create-task'; a change that already has a task shows
@@ -1438,36 +1447,10 @@ it instead.  Elsewhere signal a `user-error'."
     (when (derived-mode-p 'me/spec-cockpit-mode)
       (me/spec-cockpit-refresh))))
 
-(defvar me/spec-cockpit-mode-map
-  (let ((map (make-sparse-keymap)))
-    (define-key map (kbd "RET") #'me/spec-cockpit-visit)
-    (define-key map "g" #'me/spec-cockpit-refresh)
-    (define-key map "s" #'me/spec-cockpit-sprint)
-    (define-key map "F" #'me/spec-cockpit-focus)
-    (define-key map "t" #'me/spec-cockpit-create-task)
-    (define-key map "a" #'me/spec-cockpit-apply)
-    (define-key map "w" #'me/spec-cockpit-worktree)
-    (define-key map "d" #'me/spec-cockpit-diff)
-    (define-key map "A" #'me/spec-cockpit-archive)
-    (define-key map "e" #'me/spec-cockpit-edit)
-    (define-key map "m" #'me/spec-cockpit-mark)
-    (define-key map "U" #'me/spec-cockpit-unmark-all)
-    (define-key map "r" #'me/spec-cockpit-supervise)
-    (define-key map "k" #'me/spec-cockpit-stop-supervisor)
-    (define-key map "h" #'me/spec-cockpit-handback)
-    (define-key map "R" #'me/spec-cockpit-resume)
-    (define-key map "l" #'me/spec-cockpit-last-reply)
-    (define-key map "?" #'me/spec-cockpit-menu)
-    (define-key map "D" #'me/spec-cockpit-deadline)
-    (define-key map "N" #'me/spec-cockpit-notion)
-    (define-key map "y" #'me/spec-cockpit-accept)
-    (define-key map "f" #'me/spec-cockpit-propose-deferred) ;. f for deferred: p stays the previous section, as n is the next
-    (define-key map "o" #'me/spec-cockpit-open-mr)
-    (define-key map "P" #'me/spec-cockpit-push)
-    (define-key map "C" #'me/spec-cockpit-close)
-    (define-key map "q" #'quit-window)
-    map)
-  "Keymap of `me/spec-cockpit-mode'.")
+(defvar me/spec-cockpit-mode-map (make-sparse-keymap)
+  "Keymap of `me/spec-cockpit-mode'.
+The keys are those of `me/panel-mode-map'; what only the cockpit does is
+in `me/spec-cockpit-verbs' and `me/spec-cockpit-filters'.")
 
 (defun me/spec-cockpit-apply ()
   "Type /openspec-apply-change for the change or task at point into a session.
@@ -1665,7 +1648,7 @@ On a task the change is its own.  The session is read with
 (defun me/spec-cockpit--change-target (change features)
   "Return the (DIR . BRANCH) of CHANGE's merge request, or nil.
 The feature among FEATURES whose goal.md lists CHANGE gives its worktree
-and branch; else the worktree `w' made for CHANGE, whose branch has the
+and branch; else the worktree `x w' made for CHANGE, whose branch has the
 change's name."
   (or (plist-get (seq-find (lambda (feature) (member change (plist-get feature :changes))) features)
                  :target)
@@ -1686,7 +1669,7 @@ A merge request row, a feature or a change, or a line inside one."
                                :target))
           ((or 'change 'delivery)
            (me/spec-cockpit--change-target (oref section value) me/spec-cockpit--features)))
-        (user-error "No branch here: a feature's goal.md names one, w makes one for a change"))))
+        (user-error "No branch here: a feature's goal.md names one, x w makes one for a change"))))
 
 (defun me/spec-cockpit-open-mr ()
   "Open in the browser the merge request of the entry at point."
@@ -1819,7 +1802,7 @@ See `me/spec-agents-last-reply'."
 (defun me/spec-cockpit-resume ()
   "Resume a past Claude session of the directory at point, in claude-code-ide.
 The directory is the agent's on an agent row, the worktree of the change
-at point when `w' made one, else one you pick.  See `me/spec-agents-resume'."
+at point when `x w' made one, else one you pick.  See `me/spec-agents-resume'."
   (interactive)
   (let* ((section (magit-current-section))
          (type (and section (oref section type))))
@@ -1833,7 +1816,7 @@ at point when `w' made one, else one you pick.  See `me/spec-agents-resume'."
 (declare-function magit-diff-range "magit-diff" (rev-or-range &optional args files))
 
 (defun me/spec-cockpit--worktree-dir (change)
-  "Return the known project directory named CHANGE, the worktree `w' made."
+  "Return the known project directory named CHANGE, the worktree `x w' made."
   (seq-find (lambda (root) (equal (file-name-nondirectory (directory-file-name root)) change))
             (project-known-project-roots)))
 
@@ -1855,11 +1838,11 @@ That is the merge base of DIR's HEAD and the HEAD of the first worktree
 
 (defun me/spec-cockpit-diff (change)
   "Show the diff of CHANGE's worktree since it branched, uncommitted work included.
-The worktree is the known project named CHANGE (`w' makes and remembers
+The worktree is the known project named CHANGE (`x w' makes and remembers
 it).  In the diff, `C-c m' on a hunk comments to a session."
   (interactive (list (me/spec-cockpit--change-at-point)))
   (let ((dir (or (me/spec-cockpit--worktree-dir change)
-                 (user-error "No worktree for %s; w makes one" change))))
+                 (user-error "No worktree for %s; x w makes one" change))))
     (let ((default-directory dir))
       (magit-diff-range (me/spec-cockpit--diff-base dir)))))
 
@@ -1928,93 +1911,68 @@ existing worktree there is reused."
   "Return non-nil when the entry at point has a branch for a merge request."
   (ignore-errors (me/spec-cockpit--target-at-point)))
 
-(transient-define-prefix me/spec-cockpit-menu ()
-  "Show the keys of the cockpit; those that do not apply at point are dimmed."
+(transient-define-prefix me/spec-cockpit-filters ()
+  "Filtros do cockpit."
+  [["Filtros"
+    ("F" "foco: só o que espera por você" me/spec-cockpit-focus)
+    ("s" "janela de sprint das Deliveries" me/spec-cockpit-sprint)]])
+
+(transient-define-prefix me/spec-cockpit-verbs ()
+  "Comandos que só o cockpit tem; os que não valem aqui ficam apagados."
   [["Change"
     ("a" "apply" me/spec-cockpit-apply :inapt-if-not me/spec-cockpit--change-p)
-    ("d" "diff of its worktree" me/spec-cockpit-diff :inapt-if-not me/spec-cockpit--change-p)
-    ("w" "worktree, tab and session" me/spec-cockpit-worktree :inapt-if-not me/spec-cockpit--change-p)
-    ("t" "Org task" me/spec-cockpit-create-task
+    ("d" "diff da worktree" me/spec-cockpit-diff :inapt-if-not me/spec-cockpit--change-p)
+    ("w" "worktree, aba e sessão" me/spec-cockpit-worktree :inapt-if-not me/spec-cockpit--change-p)
+    ("t" "task no Org" me/spec-cockpit-create-task
      :inapt-if-not (lambda () (me/spec-cockpit--on-p 'change 'delivery)))
-    ("m" "mark" me/spec-cockpit-mark :inapt-if-not me/spec-cockpit--change-p)
-    ("U" "unmark all" me/spec-cockpit-unmark-all
-     :inapt-if-not (lambda () me/spec-cockpit--marked))
-    ("A" "archive (the marked ones)" me/spec-cockpit-archive
+    ("A" "arquivar (as marcadas)" me/spec-cockpit-archive
      :inapt-if-not (lambda () (or me/spec-cockpit--marked (me/spec-cockpit--change-p))))
-    ("C" "close after the merge" me/spec-cockpit-close :inapt-if-not me/spec-cockpit--change-p)]
+    ("C" "fechar depois do merge" me/spec-cockpit-close :inapt-if-not me/spec-cockpit--change-p)]
    ["Feature"
-    ("r" "supervise" me/spec-cockpit-supervise :inapt-if-not me/spec-cockpit--feature-p)
-    ("k" "stop the supervisor" me/spec-cockpit-stop-supervisor :inapt-if-not me/spec-cockpit--feature-p)
+    ("r" "supervisionar" me/spec-cockpit-supervise :inapt-if-not me/spec-cockpit--feature-p)
+    ("k" "parar o supervisor" me/spec-cockpit-stop-supervisor :inapt-if-not me/spec-cockpit--feature-p)
     ("h" "handback.md" me/spec-cockpit-handback :inapt-if-not me/spec-cockpit--feature-p)
-    ("f" "propose a deferred item" me/spec-cockpit-propose-deferred
+    ("f" "propor um item adiado" me/spec-cockpit-propose-deferred
      :inapt-if-not (lambda () (me/spec-cockpit--on-p 'deferred)))
     ""
     "Merge request"
-    ("o" "open in the browser" me/spec-cockpit-open-mr :inapt-if-not me/spec-cockpit--target-p)
+    ("o" "abrir no navegador" me/spec-cockpit-open-mr :inapt-if-not me/spec-cockpit--target-p)
     ("P" "push" me/spec-cockpit-push :inapt-if-not me/spec-cockpit--target-p)]
-   ["Question, task"
-    ("e" "edit: answer it" me/spec-cockpit-edit
-     :inapt-if-not (lambda () (me/spec-cockpit--on-p 'question 'task)))
-    ("y" "accept the decision" me/spec-cockpit-accept
-     :inapt-if-not (lambda () (me/spec-cockpit--on-p 'question)))
-    ("D" "deadline of the Org task" me/spec-cockpit-deadline
+   ["Task"
+    ("D" "prazo da task no Org" me/spec-cockpit-deadline
      :inapt-if-not (lambda () (me/spec-cockpit--on-p 'delivery 'orgtask)))
-    ("N" "send to Notion" me/spec-cockpit-notion
+    ("N" "enviar ao Notion" me/spec-cockpit-notion
      :inapt-if-not (lambda () (or (me/spec-cockpit--on-p 'orgtask) (me/spec-cockpit--change-p))))
     ""
-    "Session"
-    ("R" "resume a past session" me/spec-cockpit-resume)
-    ("l" "last answer, rendered" me/spec-cockpit-last-reply
-     :inapt-if-not (lambda () (me/spec-cockpit--on-p 'agent)))]
-   ["Panel"
-    ("RET" "open" me/spec-cockpit-visit)
-    ("g" "refresh" me/spec-cockpit-refresh)
-    ("s" "sprint window of Deliveries" me/spec-cockpit-sprint)
-    ("F" "focus: only what waits for you" me/spec-cockpit-focus)
-    ("S" "scope (all panels)" me/panel-scope-set)
-    ("j" "jump to a section" me/panel-jump)
-    ("v" "next panel" me/panel-next)
-    ("n" "next entry" magit-section-forward)
-    ("p" "previous entry" magit-section-backward)
-    ("^" "parent" magit-section-up)
-    ("TAB" "fold" magit-section-toggle)
-    ("<backtab>" "fold all" magit-section-cycle-global)]]) ;. no q row: in a menu q closes the menu, as in Magit
+    "Sessão"
+    ("R" "retomar uma sessão antiga" me/spec-cockpit-resume)
+    ("l" "última resposta, renderizada" me/spec-cockpit-last-reply
+     :inapt-if-not (lambda () (me/spec-cockpit--on-p 'agent)))]])
 
 (define-derived-mode me/spec-cockpit-mode magit-section-mode "Cockpit"
   "Major mode of the OpenSpec cockpit buffer.
-TAB folds the section at point, RET shows its source, g reads the store
-again, s limits Deliveries to a sprint window (`me/spec-cockpit-sprint'),
-F shows only what waits for you (`me/spec-cockpit-focus'),
-S limits every panel to one scope (`me/panel-scope-set'),
-t creates the Org task of the change at point, a types
-/openspec-apply-change for the change or task at point into a Claude
-session (`me/spec-cockpit-apply'), w opens the change in its own git
-worktree, tab and Claude session (`me/spec-cockpit-worktree'), d shows
-the diff of that worktree (`me/spec-cockpit-diff'), A types
-/openspec-archive-change for the change at point (`me/spec-cockpit-archive')
-e visits the question or task at point to answer it (`me/spec-cockpit-edit'),
-D sets the deadline of an Org task (`me/spec-cockpit-deadline'), m marks
-changes for A (U unmarks all), r types /opsx-supervisor for the feature at
-point, k stops its supervisor unit, h shows its handback.md, R resumes a
-past Claude session (`me/spec-cockpit-resume'), l shows the last
-answer of the agent session at point (`me/spec-cockpit-last-reply'),
-N types a request to send
-the Org task to Notion (`me/spec-cockpit-notion'), y accepts the decision
-the supervisor took on a question marked review (`me/spec-cockpit-accept'),
-f asks /opsx-supervisor for the propose text of a deferred item
-\(`me/spec-cockpit-propose-deferred'), ? shows the keys in a menu, those
-that do not apply at point dimmed (`me/spec-cockpit-menu'), and q quits
-the window.  n and p go to the next and the previous entry, j to a
-section and v to the next panel (`me/panel-mode').  The totals stay in
-the header line.
+The keys are those of every panel (`me/panel-mode'); \\`y' accepts the
+decision the supervisor took on a question marked review, \\`e' visits a
+question or a task to answer it, and \\`m' marks changes for the archive.
+\\`/' filters: the focus view (`me/spec-cockpit-focus') and the sprint
+window of Deliveries (`me/spec-cockpit-sprint').  \\`x' opens what only
+the cockpit does on the change, feature or session at point, listed in
+`me/spec-cockpit-verbs'.  The totals stay in the header line.
 A running feature shows its phase and, in the run phase, the change the
 autopilot works on with its task bar; each change of the last round has
 an autopilot line with its open questions, findings outside the diff and
 decisions taken without you.
-The buffer never writes to the store; t writes only the Org task file.
+The buffer never writes to the store; \\`x t' writes only the Org task file.
 It is drawn again when its window gets wider or narrower or its font
 another size, so the rows keep fitting (`me/panel-mode'), and when a
 session changes state or a store file changes (`me/spec-cockpit--watch')."
+  (setq-local me/panel-visit-function #'me/spec-cockpit-visit
+              me/panel-filter-menu 'me/spec-cockpit-filters
+              me/panel-clear-function #'me/spec-cockpit-clear
+              me/panel-verb-menu 'me/spec-cockpit-verbs
+              me/panel-decide-functions
+              (list :accept #'me/spec-cockpit-accept :answer #'me/spec-cockpit-edit
+                    :mark #'me/spec-cockpit-mark :unmark #'me/spec-cockpit-unmark-all))
   (setq-local me/panel-redraw-function #'me/spec-cockpit-refresh) ;. the rows are cut and the bars scaled for one width and one font
   (me/panel-mode 1)
   (unless (timerp me/spec-cockpit--watch-timer)

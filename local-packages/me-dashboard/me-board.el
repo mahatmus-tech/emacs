@@ -14,8 +14,8 @@
 
 ;; The second view of the me-dashboard package: a read-only board of the
 ;; work tasks, grouped by TODO keyword.  It reuses the sprint, the colours,
-;; the faces and the section buffer of the dashboard (`b' there opens the
-;; board, `D' here goes back).  Two forms fed by one model
+;; the faces and the section buffer of the dashboard (`v b' there opens
+;; the board, `v d' here goes back).  Two forms fed by one model
 ;; (`me/board-cards'):
 ;;
 ;;   - `me/board': a section buffer with one lane per keyword and, inside
@@ -684,12 +684,12 @@ answer leaves that side open."
       (user-error "No task on this line")))
 
 (defun me/board-visit ()
-  "Open the task file of the card at point, or its heading when it has none."
+  "Show the task file of the card at point, or its heading when it has none."
   (interactive)
   (let ((card (me/board--card-at-point)))
     (if (and (plist-get card :task-file) (file-exists-p (me/org-file (plist-get card :task-file))))
-        (find-file (me/org-file (plist-get card :task-file)))
-      (find-file (plist-get card :file))
+        (pop-to-buffer (find-file-noselect (me/org-file (plist-get card :task-file)))) ;. `find-file' does not go through `display-buffer'
+      (pop-to-buffer (find-file-noselect (plist-get card :file)))
       (goto-char (plist-get card :pos))
       (org-fold-show-context))))
 
@@ -703,64 +703,44 @@ answer leaves that side open."
                          (plist-get card :profile))))))
 
 (defvar me/board-mode-map
-  (let ((map (make-sparse-keymap)))
-    (define-key map (kbd "RET") #'me/board-visit)
-    (define-key map "h" #'me/board-task-html)
-    (define-key map "e" #'me/board-export)
-    (define-key map "g" #'me/board-refresh)
-    (define-key map "s" #'me/board-filter-sprint)
+  (let ((map (make-sparse-keymap))) ;. the shared keys are those of `me/panel-mode-map'
     (define-key map "[" #'me/board-sprint-previous)
     (define-key map "]" #'me/board-sprint-next)
-    (define-key map "k" #'me/board-filter-state)
-    (define-key map "t" #'me/board-filter-tag)
-    (define-key map "d" #'me/board-filter-period)
-    (define-key map "/" #'me/board-filter-text)
-    (define-key map "c" #'me/board-filter-clear)
-    (define-key map "D" #'me/dashboard)
-    (define-key map "?" #'me/board-menu)
     map)
-  "Keymap of `me/board-mode'.")
+  "Keymap of `me/board-mode': the steps from sprint to sprint.")
 
 (defun me/board--card-p ()
   "Return non-nil when the current line is a task."
   (get-text-property (line-beginning-position) 'me-board-card))
 
-(transient-define-prefix me/board-menu ()
-  "Show the keys of the board; those that need a task are dimmed off one."
+(transient-define-prefix me/board-filters ()
+  "Filtros do board."
   [["Filtros"
-    ("s" "sprint" me/board-filter-sprint)
-    ("[" "sprint anterior" me/board-sprint-previous)
-    ("]" "sprint seguinte" me/board-sprint-next)
+    ("/" "texto" me/board-filter-text)
     ("k" "estado" me/board-filter-state)
     ("t" "tag" me/board-filter-tag)
+    ("s" "sprint" me/board-filter-sprint)
     ("d" "período" me/board-filter-period)
-    ("/" "texto" me/board-filter-text)
-    ("c" "limpar os filtros" me/board-filter-clear)]
-   ["Task"
-    ("RET" "abrir" me/board-visit :inapt-if-not me/board--card-p)
-    ("h" "página HTML" me/board-task-html :inapt-if-not me/board--card-p)
-    ""
-    "Board"
-    ("e" "exportar o board em HTML" me/board-export)
-    ("g" "reler" me/board-refresh)
-    ("D" "dashboard" me/dashboard)]
-   ["Painel"
-    ("j" "ir a uma seção" me/panel-jump)
-    ("v" "próximo painel" me/panel-next)
-    ("S" "scope (all panels)" me/panel-scope-set)
-    ("n" "próxima linha" magit-section-forward)
-    ("p" "linha anterior" magit-section-backward)
-    ("^" "seção acima" magit-section-up)
-    ("TAB" "dobrar" magit-section-toggle)
-    ("<backtab>" "dobrar tudo" magit-section-cycle-global)]]) ;. no q row: in a menu q closes the menu, as in Magit
+    ("[" "sprint anterior" me/board-sprint-previous)
+    ("]" "sprint seguinte" me/board-sprint-next)]])
+
+(transient-define-prefix me/board-verbs ()
+  "Comandos que só o board tem; os de uma task ficam apagados fora de uma."
+  [["Board"
+    ("h" "página HTML da task" me/board-task-html :inapt-if-not me/board--card-p)
+    ("e" "exportar o board em HTML" me/board-export)]])
 
 (define-derived-mode me/board-mode magit-section-mode "Board"
   "Major mode of the task board buffer.
-TAB folds the section at point: a keyword or a project.  ? shows the
-keys in a menu (`me/board-menu'); the totals and the active filters stay
-in the header line.  n and p go to the next and the previous line, j to
-a keyword and v to the next panel (`me/panel-mode')."
-  (setq-local me/panel-redraw-function #'me/board-refresh) ;. the columns are placed for one width and one font
+TAB folds the section at point: a keyword or a project.  The keys are
+those of every panel (`me/panel-mode').  Of its own it has the filters,
+behind \\`/', the sprint steps \\`[' and \\`]', and the pages, behind \\`x'.
+The totals and the active filters stay in the header line."
+  (setq-local me/panel-visit-function #'me/board-visit
+              me/panel-filter-menu 'me/board-filters
+              me/panel-clear-function #'me/board-filter-clear
+              me/panel-verb-menu 'me/board-verbs
+              me/panel-redraw-function #'me/board-refresh) ;. the columns are placed for one width and one font
   (me/panel-mode 1))
 
 ;;;###autoload

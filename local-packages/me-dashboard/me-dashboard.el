@@ -919,7 +919,7 @@ CELLS is the list `me/dashboard--heatmap-svg' returns with SVG."
     (when-let* ((section (and ident (magit-get-section ident))))
       (goto-char (oref section start)))))
 
-(defun me/dashboard-filter-area () ;> a: show only some areas (hide Home before sharing the screen), as the checkboxes of the HTML page do
+(defun me/dashboard-filter-area () ;> / a: show only some areas (hide Home before sharing the screen), as the checkboxes of the HTML page do
   "Ask for the areas to show, separated by commas; an empty answer shows all.
 The totals, the timeline and the tag sections follow the areas shown."
   (interactive)
@@ -931,8 +931,14 @@ The totals, the timeline and the tag sections follow the areas shown."
            nil t))
     (me/dashboard-refresh data)))
 
-(defun me/dashboard-visit () ;> RET: open the org heading (or file) behind the row in the other window
-  "Show the org heading of the dashboard row at point in another window."
+(defun me/dashboard-clear () ;> c: every area again; the scope stays
+  "Show every area of the dashboard again."
+  (interactive)
+  (setq me/dashboard--areas nil)
+  (me/dashboard-refresh))
+
+(defun me/dashboard-visit () ;> the visit function: RET, o and SPC choose the window
+  "Show the org heading, or the file, behind the dashboard row at point."
   (interactive)
   (let* ((section (magit-current-section))
          (target (and section (gethash (oref section value) me/dashboard--targets))))
@@ -942,46 +948,33 @@ The totals, the timeline and the tag sections follow the areas shown."
            (goto-char target)
            (org-fold-show-context 'agenda)
            (recenter))
-          ((stringp target) (find-file-other-window target))
-          (t (user-error "Nothing to visit here")))))
+          ((stringp target) (pop-to-buffer (find-file-noselect target)))
+          (t (user-error "Nada para abrir aqui")))))
 
-(transient-define-prefix me/dashboard-menu () ;> ? in the dashboard: its keys in a menu
-  "Show the keys of the dashboard."
+(transient-define-prefix me/dashboard-filters () ;> / in the dashboard
+  "Filtros do dashboard."
+  [["Filtros"
+    ("a" "áreas a mostrar" me/dashboard-filter-area)]])
+
+(transient-define-prefix me/dashboard-verbs () ;> x in the dashboard
+  "Comandos que só o dashboard tem."
   [["Dashboard"
-    ("RET" "open the heading" me/dashboard-visit)
-    ("g" "refresh" me/dashboard-refresh)
-    ("a" "areas to show" me/dashboard-filter-area)
-    ("S" "scope (all panels)" me/panel-scope-set)
-    ("e" "export to HTML" me/dashboard-export)
-    ("b" "task board" me/board)]
-   ["Panel"
-    ("j" "jump to a section" me/panel-jump)
-    ("v" "next panel" me/panel-next)
-    ("n" "next entry" magit-section-forward)
-    ("p" "previous entry" magit-section-backward)
-    ("^" "parent" magit-section-up)
-    ("TAB" "fold" magit-section-toggle)
-    ("<backtab>" "fold all" magit-section-cycle-global)]]) ;. no q row: in a menu q closes the menu, as in Magit
+    ("e" "exportar em HTML" me/dashboard-export)]])
 
 (define-derived-mode me/dashboard-mode magit-section-mode "Dashboard" ;> read-only panel of projects, milestones and risk
   "Major mode of the `*Dashboard*' buffer.
-? shows the keys in a menu (`me/dashboard-menu'); the totals stay in the
-header line.  a shows only some areas (`me/dashboard-filter-area') and S
-one company or context, in every panel (`me/panel-scope-set').
-n and p go to the next and the previous entry, j to an area and v to
-the next panel (`me/panel-mode')."
+The keys are those of every panel (`me/panel-mode').  Of its own it has
+the areas to show, \\`/ a' (`me/dashboard-filter-area'), and the export,
+\\`x e' (`me/dashboard-export').  The totals stay in the header line."
   (setq-local me/dashboard--targets (make-hash-table :test 'equal)
+              me/panel-visit-function #'me/dashboard-visit
+              me/panel-filter-menu 'me/dashboard-filters
+              me/panel-clear-function #'me/dashboard-clear
+              me/panel-verb-menu 'me/dashboard-verbs
               me/panel-redraw-function #'me/dashboard-refresh) ;. the bars are scaled for one font and the timeline made for one width
   (me/panel-mode 1))
 
-(keymap-set me/dashboard-mode-map "g" #'me/dashboard-refresh)
-(keymap-set me/dashboard-mode-map "RET" #'me/dashboard-visit)
-(keymap-set me/dashboard-mode-map "e" #'me/dashboard-export)
-(keymap-set me/dashboard-mode-map "a" #'me/dashboard-filter-area)
-(keymap-set me/dashboard-mode-map "q" #'quit-window)
-(keymap-set me/dashboard-mode-map "?" #'me/dashboard-menu)
-(autoload 'me/board "me-board" nil t) ;> the task board lives in me-board.el of this package
-(keymap-set me/dashboard-mode-map "b" #'me/board) ;. D in the board comes back here
+(autoload 'me/board "me-board" nil t) ;> the task board lives in me-board.el of this package; v b opens it
 
 ;;;###autoload
 (defun me/dashboard () ;> open (or refresh) the *Dashboard* buffer

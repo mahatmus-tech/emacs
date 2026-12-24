@@ -76,7 +76,7 @@ Back to [[file:Home.org][Home]]. =C-h B= opens a searchable list of every bindin
 |----------+----------------------------+------------------------------------------------------------|
 | =C-c c=  | ~org-capture~              | Capture dispatcher                                         |
 | =C-c a=  | ~org-agenda~               | Agenda dispatcher                                          |
-| =C-c h=  | ~me/day~                   | Day panel (=1= … =5= open a queue task, =x= hide it)       |
+| =C-c h=  | ~me/day~                   | Day panel (=1= … =5= open a queue task, =x x= hide one)       |
 | =C-c D=  | ~me/dashboard~             | Project dashboard                                          |
 | =C-c C=  | ~me/calendar~              | Week calendar in time blocks                               |
 | =C-c g=  | ~org-gcal-sync~            | Pull/push Google Calendar events                           |
@@ -206,24 +206,42 @@ Paredit does not start in a file with a git conflict marker (=<<<<<<<=).
 | =t= / =M-g= / =TAB=    | Today / go to date / next item                               |
 | =g=, =q=               | Refresh, bury                                                |
 
-** Panels (dashboard, board, cockpit, daily)
+** Panels (day, dashboard, board, cockpit, daily)
 
-| Key               | Does                                                           |
-|-------------------+----------------------------------------------------------------|
-| =?=               | Menu of the panel's keys                                       |
-| =v= (=C-u v=)     | Next (previous) panel in the same window                       |
-| =n= =p=           | Next / previous entry                                          |
-| =M-n= =M-p=       | Next / previous sibling                                        |
-| =^=               | Parent                                                         |
-| =1= … =4=         | Show that many levels                                          |
-| =j=               | Jump to a top-level section                                    |
-| =TAB=             | Fold or unfold                                                 |
-| =RET=             | Open the entry                                                 |
-| =g=               | Rebuild (point stays on its entry)                             |
-| =q=               | Bury                                                           |
-| =C-x C-+= =C-x C--= =C-wheel= | Zoom one panel; its columns and charts scale with it |
+One key has one meaning in the five panels.
 
-Per-panel keys: [[file:Dashboard-and-Board.org][Dashboard and Board]] and [[file:OpenSpec.org][OpenSpec]]. The day panel is one drawing without sections, so it has its own keys: [[file:Day-Panel.org][Day Panel]].
+| Key                  | Does                                                              |
+|----------------------+-------------------------------------------------------------------|
+| =n= =p=              | Next / previous item                                              |
+| =j=                  | Jump to a section (day panel: to an item, by title)               |
+| =RET=                | Open the item in the window of the panel                          |
+| =o=                  | Open it in another window and go there                            |
+| =SPC=                | Show it in another window and stay in the panel                   |
+| =v h=                | Day panel                                                         |
+| =v d=                | Dashboard                                                         |
+| =v b=                | Board                                                             |
+| =v o=                | OpenSpec cockpit                                                  |
+| =v y=                | Daily                                                             |
+| =v v= (=C-u v v=)    | Next (previous) panel                                             |
+| =/=                  | Menu of the filters of this panel                                 |
+| =c=                  | Remove the filters of this panel (the scope stays)                |
+| =S=                  | Pick the scope of all panels                                      |
+| =y= =e= =m= =U=      | Accept, answer, mark, unmark all (cockpit)                        |
+| =x=                  | Menu of what only this panel does; what does not apply is dimmed  |
+| =g=                  | Read and draw again                                               |
+| =q=                  | Close                                                             |
+| =?=                  | Menu of these keys, the same in every panel                       |
+| =TAB=                | Fold or unfold                                                    |
+| =M-n= =M-p=          | Next / previous sibling                                           |
+| =^=                  | Parent                                                            |
+| =1= … =4=            | Show that many levels (day panel: =1= … =5= open a queue task)    |
+| =C-x C-+= =C-x C--= =C-wheel= | Zoom one panel; its columns and charts scale with it     |
+
+A panel without filters or commands of its own says so. =t= =s= =d= =,= =z= =w= =i= =+= are reserved for actions on tasks and do nothing yet. A former key of a command says where the command is now (=d: agora é x d, diff da worktree=). =SPC= no longer scrolls a panel; =C-v= does.
+
+=RET= replaces the panel with the item, and an Org buffer does not close with =q=: come back with =C-c h=, =C-c D=, =C-c n b=, =C-c O= or =C-c n d=, or open with =o= or =SPC= to keep the panel in sight.
+
+Per-panel keys: [[file:Day-Panel.org][Day Panel]], [[file:Dashboard-and-Board.org][Dashboard and Board]], [[file:OpenSpec.org][OpenSpec]] and [[file:Task-Files-and-Meetings.org][Task Files and Meetings]].
 
 ** Org buffers
 

@@ -218,13 +218,56 @@ Bind `root'.  The second sprint starts today, so yesterday is the previous one.
       (search-forward "Sem data")
       (should-error (me/task-html) :type 'user-error))))
 
-(ert-deftest me-board-keys-and-menu ()
-  "Every key of the board is in its menu, and a filter keeps point on its task."
+(ert-deftest me-board-keys-follow-the-grammar ()
+  "The board takes no shared key and its own are behind x and /."
   (map-keymap-internal ;. the mode's own keys, not those of its parent
-   (lambda (_key command)
-     (unless (memq command '(me/board-menu quit-window)) ;. q closes the menu itself
-       (should (transient-get-suffix 'me/board-menu command))))
+   (lambda (event _command)
+     (should-not (keymap-lookup me/panel-mode-map (key-description (vector event)))))
    me/board-mode-map)
+  (dolist (key '("/" "k" "t" "s" "d" "[" "]")) ;. the filters, under the letter they had
+    (should (transient-get-suffix 'me/board-filters key)))
+  (dolist (key '("h" "e"))
+    (should (transient-get-suffix 'me/board-verbs key)))
+  (with-temp-buffer
+    (me/board-mode)
+    (pcase-dolist (`(,key . ,command)
+                   '(("RET" . me/panel-visit) ("g" . me/panel-refresh) ("q" . quit-window)
+                     ("?" . me/panel-menu) ("/" . me/panel-filter) ("x" . me/panel-verbs)
+                     ("c" . me/panel-clear) ("[" . me/board-sprint-previous)
+                     ("]" . me/board-sprint-next) ("h" . me/panel-free-key)
+                     ("e" . me/panel-answer) ("k" . me/panel-free-key)
+                     ("t" . me/panel-free-key) ("s" . me/panel-free-key)
+                     ("d" . me/panel-free-key) ("D" . me/panel-free-key))) ;. D is now v d
+      (should (equal (list key (key-binding (kbd key))) (list key command))))
+    (should (eq me/panel-filter-menu 'me/board-filters))
+    (should (eq me/panel-verb-menu 'me/board-verbs))
+    (should (eq me/panel-clear-function 'me/board-filter-clear))
+    (let ((last-command-event ?k))
+      (should (equal (cadr (should-error (me/panel-free-key) :type 'user-error))
+                     "k: agora é / k, estado")))))
+
+(ert-deftest me-board-opens-here-or-beside ()
+  "A card without a task file opens its heading with RET and with o."
+  (me-board-tests--with-root
+    (save-window-excursion
+      (delete-other-windows)
+      (me/board)
+      (switch-to-buffer "*Board*")
+      (goto-char (point-min))
+      (search-forward "Sem data")
+      (me/panel-visit)
+      (should (= (length (window-list)) 1))
+      (should (equal (file-name-nondirectory buffer-file-name) "work.org"))
+      (should (looking-at-p "\\*\\* TODO Sem data"))
+      (switch-to-buffer "*Board*")
+      (me/panel-visit-other)
+      (should (= (length (window-list)) 2))
+      (should (get-buffer-window "*Board*"))
+      (should (equal (file-name-nondirectory buffer-file-name) "work.org"))
+      (should (looking-at-p "\\*\\* TODO Sem data")))))
+
+(ert-deftest me-board-filter-keeps-point-on-its-task ()
+  "A filter that removes lines above point keeps point on its task."
   (me-board-tests--with-root
     (me/board)
     (set-buffer "*Board*")

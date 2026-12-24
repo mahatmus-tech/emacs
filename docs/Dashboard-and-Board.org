@@ -18,16 +18,12 @@ Five read-only buffers present the work: the *day panel* ([[file:Day-Panel.org][
 
 ** Keys
 
-| Key   | Does                                                                                          |
-|-------+-----------------------------------------------------------------------------------------------|
-| =TAB= | Fold a section (folds survive a refresh)                                                      |
-| =RET= | Open the heading in the other window                                                          |
-| =g=   | Rebuild                                                                                       |
-| =a=   | Show only the areas you name (comma-separated; empty shows all); totals, timeline and tag sections follow; the header line names the filter |
-| =S=   | Pick the [[*Panel keys][scope]] of all panels (empty shows all)                                                  |
-| =b=   | The board                                                                                     |
-| =e=   | Export =agenda/dashboard.org= to HTML                                                         |
-| =q=   | Bury                                                                                          |
+The dashboard has the [[*Panel keys][keys of every panel]]. Its own:
+
+| Key     | Does                                                                                          |
+|---------+-----------------------------------------------------------------------------------------------|
+| =/ a=   | Show only the areas you name (comma-separated; empty shows all); totals, timeline and tag sections follow; the header line names the filter. =c= shows all again |
+| =x e=   | Export =agenda/dashboard.org= to HTML                                                         |
 
 ** Risk and sprints
 
@@ -40,7 +36,7 @@ Five read-only buffers present the work: the *day panel* ([[file:Day-Panel.org][
 
 ** HTML export
 
-=agenda/dashboard.org= holds one dynamic block, =#+BEGIN: me-dashboard=. Refresh it with =C-u C-c C-x C-u= (or =e= in the buffer) and export with =C-c C-e h h=. The result is one self-contained, themed HTML file with the same numbers, collapsible task lists per project and per front, and a checkbox per area that hides its cards and recomputes the totals (untick Home before sharing the screen). The filter is a few lines of inline JavaScript; everything else works with scripts off.
+=agenda/dashboard.org= holds one dynamic block, =#+BEGIN: me-dashboard=. Refresh it with =C-u C-c C-x C-u= (or =x e= in the buffer) and export with =C-c C-e h h=. The result is one self-contained, themed HTML file with the same numbers, collapsible task lists per project and per front, and a checkbox per area that hides its cards and recomputes the totals (untick Home before sharing the screen). The filter is a few lines of inline JavaScript; everything else works with scripts off.
 
 * Board (=C-c n b=)
 
@@ -53,33 +49,30 @@ Five read-only buffers present the work: the *day panel* ([[file:Day-Panel.org][
 - The board holds only work files, so the tasks of =agenda/inbox.org= are not cards. The header line says =N no Inbox= (open tasks of the scope, captures still in =INBOX= included, the same number as the day panel).
 - A =CANCELED= card is not counted in =fechadas=: when one is shown, the header says =canceladas N= apart.
 
+The board has the [[*Panel keys][keys of every panel]]. Its own:
+
 | Key        | Does                                                                                        |
 |------------+---------------------------------------------------------------------------------------------|
-| =TAB=      | Fold a keyword or a project                                                                 |
-| =D=        | Back to the dashboard                                                                       |
-| =s=        | Pick a sprint (days and task count shown; a past sprint shows what was closed; empty or =todas= shows all) |
+| =/ s=      | Pick a sprint (days and task count shown; a past sprint shows what was closed; empty or =todas= shows all) |
 | =[= =]=    | The nearest older / newer sprint that has tasks                                             |
-| =k= =t=    | One keyword / one tag                                                                       |
-| =d=        | A period; each end is typed as Org reads a date (=2026-12-01=, =12-01=, =-3d=, =+1w=; empty leaves the end open). A task without a day does not pass |
-| =/=        | Text in the ID or title                                                                     |
-| =c=        | Clear filters (the scope stays)                                                             |
-| =S=        | Pick the scope of all panels (empty shows all)                                              |
-| =g=        | Read the files again                                                                        |
-| =RET=      | The task file of the card, or its heading when it has none                                  |
-| =h=        | Export the task page of the card and open it in the browser                                 |
-| =e=        | Write the HTML board and open it: a full-width column per keyword in the dashboard colours, the same filters as controls, project, ticket, merge requests and task page on each card |
+| =/ k= =/ t= | One keyword / one tag                                                                      |
+| =/ d=      | A period; each end is typed as Org reads a date (=2026-12-01=, =12-01=, =-3d=, =+1w=; empty leaves the end open). A task without a day does not pass |
+| =/ /=      | Text in the ID or title                                                                     |
+| =x h=      | Export the task page of the card and open it in the browser                                 |
+| =x e=      | Write the HTML board and open it: a full-width column per keyword in the dashboard colours, the same filters as controls, project, ticket, merge requests and task page on each card |
+
+=RET= on a card opens its task file, or its heading when it has none.
 
 =C-c n h= (~me/task-html~) on a task heading, an agenda line or inside a task file exports that task file to an HTML page and opens it. The summary table is refreshed in the export only; the task file is not changed. Pages go to =var/board/= (~me/board-directory~), outside the Org tree; a task page keeps the folders of its task file (=tasks/roam/<subject>/tasks/YYYY/MM/<name>.html=), so two subjects can have files of the same name. Themes: ~me/board-html-theme~ (default ="default"=) for the board and ~me/board-task-html-themes~ (company → theme) for task pages, both in =local.el=.
 
 * Panel keys
 
-The panels share these ([[file:Keybindings.org][Keybindings]] has the table); the day panel, one drawing without rows, takes only the tab line, the scope and the redraw.
+The five panels share these; [[file:Keybindings.org][Keybindings]] has the table.
 
-- A *tab line* at the top has one tab per panel; a click or =v= (=C-u v= backwards) goes to the next panel in the same window.
-- *Scope*: =S= picks one company or context for all the panels; an empty answer shows all, and the header line names the scope. A heading's scope is its =TASK_PROFILE=, inherited from the headings above it or from the file's =#+PROPERTY:= line, else =pessoal=. The dashboard's export (=e=) follows the scope; the burn-up history always records every scope, so a project whose file holds more than one scope has no burn-up under one.
+- A *tab line* at the top has one tab per panel; a click or =v v= (=C-u v v= backwards) goes to the next panel in the same window, and =v= followed by =h=, =d=, =b=, =o= or =y= goes straight to one.
+- *Scope*: =S= picks one company or context for all the panels; an empty answer shows all, and the header line names the scope. A heading's scope is its =TASK_PROFILE=, inherited from the headings above it or from the file's =#+PROPERTY:= line, else =pessoal=. The dashboard's export (=x e=) follows the scope; the burn-up history always records every scope, so a project whose file holds more than one scope has no burn-up under one.
 - The *header line* keeps title, totals and active filters in view while the buffer scrolls.
-- =?= opens a transient menu of the panel's keys; in the cockpit and the board a key that does not apply at point is dimmed.
-- =n= =p= entry; =M-n= =M-p= sibling; =^= parent; =1= to =4= show that many levels; =j= jumps to a top-level section and unfolds it.
+- =?= opens the menu of the shared keys; =/= the filters and =x= the commands of the panel, where one that does not apply at point is dimmed.
 - =M-g i= lists every section under its path (=Features › <feature> › Q3 <title>=) and unfolds what hides the one you pick.
 - A text cut with =…= is whole in the echo area when point is on its line, and in the mouse tooltip.
 - =g= keeps point on its entry even when lines were added above; when the entry is gone, point stays on its line number.

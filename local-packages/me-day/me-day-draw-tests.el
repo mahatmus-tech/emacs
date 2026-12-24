@@ -6,6 +6,7 @@
 
 (require 'ert)
 (require 'cl-lib)
+(require 'dom)
 (require 'me-day-draw)
 (require 'me-day-sample)
 
@@ -191,6 +192,44 @@ Before Emacs 31 `svg-print' puts a space before each text, dropped here."
     (should-not (string-match-p (regexp-quote long) xml))
     (should (seq-find (lambda (a) (equal (nth 5 a) long))
                       (me-day-draw-tests--areas data 3840 2064)))))
+
+(defun me-day-draw-tests--outlines (data width height)
+  "Return the outlines of a selection in the drawing of DATA at WIDTH and HEIGHT."
+  (dom-by-class (car (me/day-draw data width height (me/day-colors))) "me-day-selected"))
+
+(ert-deftest me-day-draw-selected-item-is-outlined ()
+  "A row of each tile and an event: the outline is around it, inside the drawing."
+  (dolist (size '((3840 . 2064) (1280 . 1380))) ;. wide and narrow
+    (dolist (title '("Revisar MR do checkout" "relatorios" "Checkout novo" "Entrevista"))
+      (let* ((data (me-day-draw-tests--with :selected (cons nil title)))
+             (outlines (me-day-draw-tests--outlines data (car size) (cdr size)))
+             (layout (me/day--layout data (car size) (cdr size)))
+             (area (seq-find (lambda (a) (equal (nth 5 a) title))
+                             (me-day-draw-tests--areas data (car size) (cdr size)))))
+        (should (= (length outlines) 1))
+        (let* ((scale (/ (car size) (float (plist-get layout :vw))))
+               (x (dom-attr (car outlines) 'x))
+               (y (dom-attr (car outlines) 'y))
+               (w (dom-attr (car outlines) 'width))
+               (h (dom-attr (car outlines) 'height)))
+          (should (and (>= x 0) (>= y 0)
+                       (<= (+ x w) (plist-get layout :vw))
+                       (<= (+ y h) (plist-get layout :vh))))
+          (should (<= (* x scale) (nth 0 area)))
+          (should (<= (* y scale) (nth 1 area)))
+          (should (>= (* (+ x w) scale) (+ (nth 0 area) (nth 2 area))))
+          (should (>= (* (+ y h) scale) (+ (nth 1 area) (nth 3 area)))))))))
+
+(ert-deftest me-day-draw-selection-changes-nothing-else ()
+  (let ((selected (me-day-draw-tests--with :selected (cons nil "Checkout novo"))))
+    (should-not (me-day-draw-tests--outlines me/day-sample 3840 2064))
+    (should-not (me-day-draw-tests--outlines
+                 (me-day-draw-tests--with :selected (cons nil "nada disso")) 3840 2064))
+    (should (equal (me-day-draw-tests--areas selected 3840 2064)
+                   (me-day-draw-tests--areas me/day-sample 3840 2064)))
+    (should (equal (replace-regexp-in-string "<rect[^>]*me-day-selected[^>]*>\\(</rect>\\)?[ \n]*" ""
+                                             (me-day-draw-tests--xml selected))
+                   (me-day-draw-tests--xml me/day-sample)))))
 
 (ert-deftest me-day-draw-empty-day ()
   (dolist (size me-day-draw-tests--sizes)

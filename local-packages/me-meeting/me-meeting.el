@@ -38,6 +38,7 @@
 (require 'org-id)
 (require 'seq)
 (require 'subr-x)
+(require 'transient)
 (require 'me-task)
 
 (declare-function me/org-file "custom" (relative))
@@ -45,6 +46,10 @@
 (declare-function me/panel-header "me-panel" (&rest parts))
 (declare-function me/panel-scope-p "me-panel" (scope))
 (declare-function me/panel-scope-of-heading "me-panel" (&optional fallback))
+(declare-function org-fold-show-context "org-fold" (&optional key))
+(defvar me/panel-visit-function)
+(defvar me/panel-move-function)
+(defvar me/panel-verb-menu)
 (defvar me/panel-scope)
 (defvar me/panel-redraw-function)
 
@@ -268,8 +273,10 @@ processed do too, which the dashboard model leaves out."
   "Return the daily items since the time START, as a plist.
 The keys are :done, :log, :next, :waiting and :events; each value is a
 list of items without the list marker.  A :log item is a task title
-followed by its Log lines as a nested list.  With me-panel loaded,
-only the headings of the active `me/panel-scope' count."
+followed by its Log lines as a nested list.  Each item carries the
+property `me/daily-target', the (FILE . POS) of its heading.  With
+me-panel loaded, only the headings of the active `me/panel-scope'
+count."
   (let* ((scoped (require 'me-panel nil t)) ;. before the first read: a scope set in local.el holds on the first daily too
          (since (format-time-string "%Y-%m-%d" start))
          (today (format-time-string "%Y-%m-%d"))
@@ -290,24 +297,26 @@ only the headings of the active `me/panel-scope' count."
                     (due (seq-some (lambda (property)
                                      (when-let* ((stamp (org-entry-get nil property)))
                                        (not (string< today (substring stamp 1 11)))))
-                                   '("SCHEDULED" "DEADLINE"))))
+                                   '("SCHEDULED" "DEADLINE")))
+                    (target (cons file (point)))
+                    (item (lambda (text) (propertize text 'me/daily-target target))))
                (cond
                 ((org-entry-get nil "entry-id")
                  (save-excursion
                    (when (re-search-forward
                           (concat "<" today "[^>\n]*?\\([0-9]\\{1,2\\}:[0-9]\\{2\\}\\(?:-[0-9]\\{1,2\\}:[0-9]\\{2\\}\\)?\\)?>")
                           (save-excursion (outline-next-heading) (point)) t)
-                     (push (concat (or (match-string 1) "dia todo") " " title) events))))
+                     (push (funcall item (concat (or (match-string 1) "dia todo") " " title)) events))))
                 (t
                  (when (and closed (not (time-less-p (org-time-string-to-time closed) start)))
-                   (push (concat state " " title) done))
+                   (push (funcall item (concat state " " title)) done))
                  (when task-file
                    (when-let* ((lines (me/daily--log-lines (me/org-file task-file) since)))
-                     (push (concat title (mapconcat (lambda (line) (concat "\n  - " line)) lines "")) log)))
-                 (cond ((member state me/daily-waiting-keywords) (push title waiting))
+                     (push (funcall item (concat title (mapconcat (lambda (line) (concat "\n  - " line)) lines ""))) log)))
+                 (cond ((member state me/daily-waiting-keywords) (push (funcall item title) waiting))
                        ((and state (not (member state org-done-keywords))
                              (or due (member state me/daily-next-keywords)))
-                        (push title next)))))))))))
+                        (push (funcall item title) next)))))))))))
     (list :done (nreverse done) :log (nreverse log) :next (nreverse next)
           :waiting (nreverse waiting) :events (sort events #'string<))))
 
@@ -337,12 +346,68 @@ only the headings of the active `me/panel-scope' count."
 
 (defun me/daily--redraw ()
   "Write the daily of this buffer again, keeping point."
+  (interactive) ;. `g' calls it as a command
   (let ((inhibit-read-only t)
         (point (point)))
     (erase-buffer)
     (insert (me/daily--text me/daily--start))
     (goto-char (min point (point-max)))
     (me/daily--header)))
+
+;;; The rows of the daily buffer
+
+(defun me/daily--rows ()
+  "Return where each row of the lists starts, in the order of the buffer."
+  (let ((pos (point-min))
+        starts)
+    (while (setq pos (text-property-not-all pos (point-max) 'me/daily-target nil))
+      (push pos starts)
+      (setq pos (or (next-single-property-change pos 'me/daily-target) (point-max))))
+    (nreverse starts)))
+
+(defun me/daily--move (step)
+  "Go to the next row when STEP is 1, to the previous when -1."
+  (when-let* ((rows (me/daily--rows))
+              (to (if (> step 0)
+                      (seq-find (lambda (pos) (> pos (point))) rows)
+                    (car (last (seq-filter (lambda (pos) (< pos (point))) rows))))))
+    (goto-char to)))
+
+(defun me/daily--visit ()
+  "Show the heading of the task or event of the row at point."
+  (pcase-let* ((bol (line-beginning-position))
+               (from (text-property-not-all bol (line-end-position) 'me/daily-target nil))
+               (`(,file . ,pos) (or (and from (get-text-property from 'me/daily-target))
+                                    (user-error "Nada para abrir aqui"))))
+    (pop-to-buffer (find-file-noselect file))
+    (widen)
+    (goto-char pos)
+    (when (derived-mode-p 'org-mode) ;. an archive may be visited in another mode
+      (org-fold-show-context 'agenda))))
+
+(defun me/daily-choose-start ()
+  "Ask for the first day of the period and write the daily from it."
+  (interactive)
+  (me/daily t))
+
+(transient-define-prefix me/daily-verbs () ;> x in the daily
+  "Comandos que só o daily tem."
+  [["Daily"
+    ("d" "escolher o primeiro dia" me/daily-choose-start)]])
+
+(define-derived-mode me/daily-mode org-mode "Daily" ;> the daily: read-only Org, its rows open their source
+  "Major mode of the `*Daily*' buffer.
+With me-panel it has the keys of every panel (`me/panel-mode'): \\`n' and
+\\`p' go from one row to the next, \\`RET', \\`o' and \\`SPC' open its
+heading, \\`g' reads the files again for the same period and
+\\`x' \\`d' asks for another first day."
+  (setq buffer-read-only t)
+  (when (require 'me-panel nil t) ;. the tab line of the panels, v to the next one and S for the scope; optional, so the package stands alone
+    (setq-local me/panel-redraw-function #'me/daily--redraw
+                me/panel-visit-function #'me/daily--visit
+                me/panel-move-function #'me/daily--move
+                me/panel-verb-menu 'me/daily-verbs)
+    (me/panel-mode 1)))
 
 ;;;###autoload
 (defun me/daily (&optional ask)
@@ -359,14 +424,11 @@ argument ASK, ask for the first day of the period."
             (text (me/daily--text start)))
         (erase-buffer)
         (insert text)
-        (org-mode)
-        (goto-char (point-min))
-        (view-mode 1))
+        (me/daily-mode)
+        (goto-char (point-min)))
+      (setq me/daily--start start)
       (pop-to-buffer (current-buffer))
-      (when (require 'me-panel nil t) ;. the tab line of the panels, v to the next one and S for the scope; optional, so the package stands alone
-        (me/panel-mode 1)
-        (setq me/daily--start start)
-        (setq-local me/panel-redraw-function #'me/daily--redraw)
+      (when (bound-and-true-p me/panel-mode)
         (me/daily--header))))) ;. after the buffer is shown, so it notes the width of its window
 
 (provide 'me-meeting)

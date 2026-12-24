@@ -45,4 +45,4 @@ A meeting is a calendar event: a heading that org-gcal keeps in =agenda/gcal-*.o
 
 The daily follows the active scope, picked with =S= (empty shows all): it lists only the headings of that scope, meetings included, and the header line names it.
 
-=C-u C-c n d= asks for the first day of the period, for the return from a holiday. The panel keys are in [[file:Dashboard-and-Board.org][Dashboard and Board]].
+=C-u C-c n d= asks for the first day of the period, for the return from a holiday; so does =x d= in the buffer. =n= and =p= go from one row to the next, =RET=, =o= and =SPC= open the heading of its task or event, and =g= reads the files again for the same period. The other keys are those of every panel ([[file:Dashboard-and-Board.org::*Panel keys][Dashboard and Board]]).

@@ -2,7 +2,7 @@
 
 ;; Author: Mahatmus
 ;; Version: 0.1.0
-;; Package-Requires: ((emacs "29.1") (magit-section "3.3"))
+;; Package-Requires: ((emacs "29.1") (magit-section "3.3") (transient "0.3.7"))
 ;; Keywords: tools, convenience
 ;; URL: https://github.com/mahatmus-tech/emacs
 
@@ -15,10 +15,11 @@
 ;; (me-spec) and the daily (me-meeting) are read-only panels.  This
 ;; package holds what they share, so a panel only draws its own rows:
 ;;
-;; - `me/panel-mode', a minor mode every panel turns on: a tab line with
-;;   one tab per panel (`me/panel-list'), v to go to the next panel, j to
-;;   jump to a top-level section, an imenu index of every section, and the
-;;   whole text of a cut row in the echo area and in a tooltip;
+;; - `me/panel-mode', a minor mode every panel turns on: the keys every
+;;   panel shares (`me/panel-mode-map'), with their menu on ?
+;;   (`me/panel-menu'), a tab line with one tab per panel
+;;   (`me/panel-list'), an imenu index of every section, and the whole text
+;;   of a cut row in the echo area and in a tooltip;
 ;; - `me/panel-header', the totals of a panel in its header line, which
 ;;   stays in place while the buffer scrolls;
 ;; - the scope, the company or context of an item: `me/panel-scope', the
@@ -42,16 +43,20 @@
 (require 'eldoc)
 (require 'seq)
 (require 'subr-x)
+(require 'transient)
 
-(defvar me/panel-list ;> (NAME COMMAND BUFFER-NAME ICON) of each panel, in tab order; a panel whose command is not defined is left out
-  '(("Day" me/day "*Day*" ?\U000f00f0) ;. nf-md-calendar_clock
-    ("Dashboard" me/dashboard "*Dashboard*" ?\U000f056e) ;. nf-md-view_dashboard
-    ("Board" me/board "*Board*" ?\U000f056d) ;. nf-md-view_column
-    ("Cockpit" me/spec-cockpit "*OpenSpec Cockpit*" ?\U000f029a) ;. nf-md-gauge
-    ("Daily" me/daily "*Daily*" ?\U000f00f6)) ;. nf-md-calendar_today
-  "The panels: a list of (NAME COMMAND BUFFER-NAME ICON), in tab order.
-COMMAND opens the panel, BUFFER-NAME is the buffer it shows and ICON,
-optional, the Nerd Font character of its tab.")
+;; (NAME COMMAND BUFFER-NAME ICON LETTER) of each panel.  The letters follow
+;; the global keys where they can: h as C-c h, b as C-c n b, o as C-c O.
+(defvar me/panel-list ;> the panels, in tab order; one whose command is not defined is left out
+  '(("Day" me/day "*Day*" ?\U000f00f0 "h") ;. nf-md-calendar_clock
+    ("Dashboard" me/dashboard "*Dashboard*" ?\U000f056e "d") ;. nf-md-view_dashboard
+    ("Board" me/board "*Board*" ?\U000f056d "b") ;. nf-md-view_column
+    ("Cockpit" me/spec-cockpit "*OpenSpec Cockpit*" ?\U000f029a "o") ;. nf-md-gauge
+    ("Daily" me/daily "*Daily*" ?\U000f00f6 "y")) ;. nf-md-calendar_today; d is the dashboard
+  "The panels: a list of (NAME COMMAND BUFFER-NAME ICON LETTER), in tab order.
+COMMAND opens the panel, BUFFER-NAME is the buffer it shows, ICON,
+optional, the Nerd Font character of its tab and LETTER, optional,
+the key that opens the panel after \\`v' (`me/panel-go-map').")
 
 ;;; Scope
 
@@ -227,12 +232,20 @@ An entry reads \"Features › name › Q3 title\"."
         (magit-section-show section))
       (setq section (oref section parent)))))
 
+(defvar-local me/panel-jump-function nil
+  "Command of \\`j' in the panel of the current buffer, or nil.
+Without one, `me/panel-jump' picks a section.")
+
 (defun me/panel-jump ()
   "Go to a top-level section of the panel, chosen by name, and unfold it.
-In a panel without sections, such as the daily, ask `imenu' instead."
+In a panel without sections ask `imenu' instead, and in one that sets
+`me/panel-jump-function' run that."
   (interactive)
-  (if (not (and (derived-mode-p 'magit-section-mode) magit-root-section))
-      (call-interactively #'imenu)
+  (cond
+   (me/panel-jump-function (call-interactively me/panel-jump-function))
+   ((not (and (derived-mode-p 'magit-section-mode) magit-root-section))
+    (call-interactively #'imenu))
+   (t
     (let* ((sections (mapcar (lambda (section) (cons (me/panel--label section) section))
                              (oref magit-root-section children)))
            (name (completing-read
@@ -248,7 +261,7 @@ In a panel without sections, such as the daily, ask `imenu' instead."
       (goto-char (oref section start))
       (magit-section-show section)
       (when (eq (window-buffer) (current-buffer)) ;. the heading at the top, its rows below
-        (recenter 0)))))
+        (recenter 0))))))
 
 (defmacro me/panel-keeping-point (&rest body)
   "Run BODY, which draws the panel again, and put point back on its row.
@@ -421,19 +434,275 @@ An empty answer shows every scope."
                   ((buffer-local-value 'me/panel-redraw-function buffer)))
         (me/panel--redraw buffer)))))
 
+;;; Open
+
+;; The key chooses the window, not the panel: RET opens here, `o' beside
+;; and SPC beside without leaving.  So a panel only shows its item, with
+;; a call that goes through `display-buffer', and the commands below
+;; override what that call asks for.
+
+(defvar-local me/panel-visit-function nil
+  "Function that shows the item at point of the panel, or nil.
+It shows the item with a call that goes through `display-buffer', such
+as `pop-to-buffer', and either returns the window of the item or leaves
+it selected.  It signals a `user-error' when there is nothing to open.")
+
+(defconst me/panel--display-here
+  '((display-buffer-reuse-window display-buffer-same-window)
+    (inhibit-same-window . nil))
+  "Display action of RET: a window that shows the buffer, else this one.")
+
+(defconst me/panel--display-other
+  '((display-buffer-reuse-window display-buffer-use-some-window
+                                 display-buffer-pop-up-window me/panel--display-in-selected)
+    (inhibit-same-window . t))
+  "Display action of `o' and SPC: another window, never a new frame.")
+
+(defun me/panel--display-in-selected (buffer alist)
+  "Display BUFFER in the selected window, the last resort of `o' and SPC.
+That is when every other window is a dedicated side window and this one
+is too small to split.  ALIST is the action alist."
+  (window--display-buffer buffer (selected-window) 'reuse alist)) ;. `display-buffer-same-window' obeys `inhibit-same-window', and a new frame would be next
+
+(defun me/panel--visit (action)
+  "Show the item at point with the display ACTION and select its window."
+  (unless me/panel-visit-function
+    (user-error "Nada para abrir aqui"))
+  (let* ((display-buffer-overriding-action action)
+         (window (funcall me/panel-visit-function)))
+    (when (window-live-p window)
+      (select-window window))))
+
+(defun me/panel-visit ()
+  "Open the item at point in the window of the panel."
+  (interactive)
+  (me/panel--visit me/panel--display-here))
+
+(defun me/panel-visit-other ()
+  "Open the item at point in another window and select it."
+  (interactive)
+  (me/panel--visit me/panel--display-other))
+
+(defun me/panel-preview ()
+  "Show the item at point in another window and stay in the panel."
+  (interactive)
+  (save-selected-window
+    (me/panel--visit me/panel--display-other)))
+
+;;; Keys
+
+;; One meaning per key in every panel.  The commands are generic: a panel
+;; only declares, in the variables below, what its items are and what it
+;; alone can do.
+
+(defvar-local me/panel-move-function nil
+  "Function of \\`n' and \\`p', called with 1 or -1, or nil.
+Without one, they go to the next and the previous section.")
+
+(defvar-local me/panel-refresh-function nil
+  "Command of \\`g' in the panel of the current buffer, or nil.
+Without one, `me/panel-redraw-function' draws the panel again.")
+
+(defvar-local me/panel-filter-menu nil
+  "Transient of the filters of the panel, opened by \\`/', or nil.")
+
+(defvar-local me/panel-clear-function nil
+  "Function of \\`c', which removes every filter of the panel, or nil.")
+
+(defvar-local me/panel-verb-menu nil
+  "Transient of what only this panel does, opened by \\`x', or nil.")
+
+(defvar-local me/panel-decide-functions nil
+  "Plist of the commands that decide on an item of the panel, or nil.
+Its keys are :accept, :answer, :mark and :unmark, for \\`y', \\`e',
+\\`m' and \\`U'.")
+
+(defconst me/panel--no-filters "Este painel não tem filtros próprios; S muda o escopo"
+  "What \\`/' and \\`c' say in a panel without filters of its own.")
+
+(defun me/panel--move (step)
+  "Go to the next item of the panel when STEP is 1, to the previous when -1."
+  (cond (me/panel-move-function (funcall me/panel-move-function step))
+        ((> step 0) (magit-section-forward))
+        (t (magit-section-backward))))
+
+(defun me/panel-next-item ()
+  "Go to the next item of the panel."
+  (interactive)
+  (me/panel--move 1))
+
+(defun me/panel-previous-item ()
+  "Go to the previous item of the panel."
+  (interactive)
+  (me/panel--move -1))
+
+(defun me/panel--run (command otherwise)
+  "Call COMMAND as a key would, or signal the `user-error' OTHERWISE."
+  (unless command
+    (user-error "%s" otherwise))
+  (call-interactively command)) ;. a refresh asks whether it was called for a key
+
+(defun me/panel--open-menu (menu otherwise)
+  "Open the transient MENU, or signal the `user-error' OTHERWISE."
+  (me/panel--run menu otherwise)
+  (setq prefix-arg current-prefix-arg)) ;. a number typed before the menu is for the command picked in it
+
+(defun me/panel-refresh ()
+  "Read and draw the panel again."
+  (interactive)
+  (me/panel--run (or me/panel-refresh-function me/panel-redraw-function)
+                 "Nada para reler aqui"))
+
+(defun me/panel-filter ()
+  "Open the menu of the filters of this panel."
+  (interactive)
+  (me/panel--open-menu me/panel-filter-menu me/panel--no-filters))
+
+(defun me/panel-clear ()
+  "Remove every filter of this panel; the scope stays."
+  (interactive)
+  (me/panel--run me/panel-clear-function me/panel--no-filters))
+
+(defun me/panel-verbs ()
+  "Open the menu of the commands that only this panel has."
+  (interactive)
+  (me/panel--open-menu me/panel-verb-menu "Este painel não tem comandos próprios"))
+
+(defun me/panel--decide (action)
+  "Run the command this panel gives ACTION in `me/panel-decide-functions'."
+  (me/panel--run (plist-get me/panel-decide-functions action)
+                 "Nada para decidir neste painel"))
+
+(defun me/panel-accept ()
+  "Accept the decision on the item at point."
+  (interactive)
+  (me/panel--decide :accept))
+
+(defun me/panel-answer ()
+  "Answer the item at point."
+  (interactive)
+  (me/panel--decide :answer))
+
+(defun me/panel-mark ()
+  "Mark or unmark the item at point."
+  (interactive)
+  (me/panel--decide :mark))
+
+(defun me/panel-unmark-all ()
+  "Unmark every item."
+  (interactive)
+  (me/panel--decide :unmark))
+
+(declare-function transient-get-suffix "transient" (prefix loc))
+
+(defun me/panel--menu-row (menu key)
+  "Return the description of the row of KEY in the transient MENU, or nil."
+  (when-let* (((and menu t))
+              (row (ignore-errors (transient-get-suffix menu key)))) ;. it signals on a key the menu has not
+    (plist-get (if (numberp (car row)) (nth 2 row) (cdr row)) ;. [fix]: the transient of Emacs 29 puts a level before the class
+               :description)))
+
+(defun me/panel-free-key ()
+  "Say where the command of the key typed is now, or that `?' lists the keys.
+The menus of the panel are asked, so no list of moved keys can grow old."
+  (interactive)
+  (let ((key (key-description (vector last-command-event))))
+    (pcase-dolist (`(,prefix . ,menu) `(("x" . ,me/panel-verb-menu)
+                                        ("/" . ,me/panel-filter-menu)))
+      (when-let* ((row (me/panel--menu-row menu key)))
+        (user-error "%s: agora é %s %s, %s" key prefix key row)))
+    (user-error "%s não tem função aqui; ? mostra as teclas" key)))
+
+(defun me/panel--go-command (name)
+  "Return the command that shows the panel NAME."
+  (intern (concat "me/panel-go-" (downcase name))))
+
+(defun me/panel--make-go-map ()
+  "Return the map of the keys after \\`v': one letter per panel of `me/panel-list'.
+\\`v' itself goes to the next panel.  The key of a panel whose command is
+not defined does nothing."
+  (let ((map (make-sparse-keymap)))
+    (keymap-set map "v" #'me/panel-next)
+    (dolist (panel me/panel-list map)
+      (pcase-let ((`(,name ,command ,_ ,_ ,letter) panel))
+        (when letter
+          (let ((go (me/panel--go-command name))) ;. a named command, for which-key and `describe-key'
+            (defalias go (lambda () (interactive) (me/panel--open command)))
+            (put go 'function-documentation (format "Show the %s panel." name))
+            (keymap-set map letter
+                        `(menu-item ,name ,go
+                                    :filter ,(lambda (binding) (and (fboundp command) binding))))))))))
+
+(defvar me/panel-go-map (me/panel--make-go-map) ;> the keys after v
+  "Keymap of the keys after \\`v', made from `me/panel-list'.")
+
+;;; Menu
+
+(transient-define-prefix me/panel-menu ()
+  "Mostra as teclas que valem em todos os painéis."
+  [["Mover"
+    ("n" "próximo item" me/panel-next-item)
+    ("p" "item anterior" me/panel-previous-item)
+    ("j" "ir para" me/panel-jump)]
+   ["Abrir"
+    ("RET" "aqui" me/panel-visit)
+    ("o" "em outra janela" me/panel-visit-other)
+    ("SPC" "ver sem sair do painel" me/panel-preview)]
+   ["Ir"
+    ("v v" "próximo painel" me/panel-next)]
+   ["Filtrar"
+    ("/" "filtros deste painel" me/panel-filter)
+    ("c" "limpar os filtros" me/panel-clear)
+    ("S" "escopo (todos os painéis)" me/panel-scope-set)]
+   ["Decidir"
+    ("y" "aceitar" me/panel-accept)
+    ("e" "responder" me/panel-answer)
+    ("m" "marcar" me/panel-mark)
+    ("U" "desmarcar tudo" me/panel-unmark-all)]
+   ["Painel"
+    ("x" "comandos deste painel" me/panel-verbs)
+    ("g" "reler" me/panel-refresh)]]) ;. no q row: in a menu q closes the menu, as in Magit
+
+(let ((after "v v")) ;> one row per panel of `me/panel-list', in its order
+  (dolist (panel me/panel-list)
+    (pcase-let ((`(,name ,command ,_ ,_ ,letter) panel))
+      (when letter
+        (let ((key (concat "v " letter)))
+          (transient-append-suffix 'me/panel-menu after
+            (list key name (me/panel--go-command name)
+                  :if (lambda () (fboundp command))))
+          (setq after key))))))
+
 ;;; Mode
 
 (defvar-keymap me/panel-mode-map
-  :doc "Keymap of `me/panel-mode'."
+  :doc "Keymap of `me/panel-mode': the keys every panel shares."
+  "n" #'me/panel-next-item
+  "p" #'me/panel-previous-item
   "j" #'me/panel-jump
-  "v" #'me/panel-next
-  "S" #'me/panel-scope-set)
+  "RET" #'me/panel-visit
+  "o" #'me/panel-visit-other
+  "SPC" #'me/panel-preview
+  "v" me/panel-go-map
+  "/" #'me/panel-filter
+  "c" #'me/panel-clear
+  "S" #'me/panel-scope-set
+  "y" #'me/panel-accept
+  "e" #'me/panel-answer
+  "m" #'me/panel-mark
+  "U" #'me/panel-unmark-all
+  "x" #'me/panel-verbs
+  "g" #'me/panel-refresh
+  "q" #'quit-window
+  "?" #'me/panel-menu
+  "h" #'me/panel-free-key ;. `special-mode' gives it `describe-mode', which the remaps miss
+  "<remap> <self-insert-command>" #'me/panel-free-key
+  "<remap> <undefined>" #'me/panel-free-key)
 
 (define-minor-mode me/panel-mode
-  "Tabs, keys, index and echo text shared by the panel buffers.
-The tab line has one tab per panel of `me/panel-list'; \\`v' goes to the
-next panel, \\`j' to a top-level section and \\`S' picks the scope all
-panels show.  In a panel made of
+  "Keys, tabs, index and echo text shared by the panel buffers.
+The keys in `me/panel-mode-map' mean the same in every panel, and the
+tab line has one tab per panel of `me/panel-list'.  In a panel made of
 sections, imenu lists every section and the echo area shows the whole
 text of a row that is cut.  A panel that sets `me/panel-redraw-function'
 is drawn again when the size of its font, the width of its window or
@@ -460,7 +729,8 @@ the theme changes."
 
 (eldoc-add-command 'magit-section-forward 'magit-section-backward ;. eldoc only speaks after a command it knows
                    'magit-section-forward-sibling 'magit-section-backward-sibling
-                   'magit-section-up 'me/panel-jump)
+                   'magit-section-up 'me/panel-jump
+                   'me/panel-next-item 'me/panel-previous-item)
 
 (provide 'me-panel)
 ;;; me-panel.el ends here

@@ -8,6 +8,7 @@
 
 (require 'ert)
 (require 'me-panel)
+(require 'transient)
 (require 'org)
 (require 'svg)
 
@@ -256,6 +257,255 @@
             (me/panel-header "Panel")
             (should-not (string-search "scope:" header-line-format)))
         (kill-buffer)))))
+
+;;; Open
+
+(defmacro me-panel-tests--with-views (&rest body)
+  "Run BODY with one window showing the panel buffer and an item to open.
+The visit function of the panel shows the buffer `item' with
+`pop-to-buffer', as the panels do."
+  (declare (indent 0))
+  `(let ((panel (generate-new-buffer "*me-panel-views*"))
+         (item (generate-new-buffer "*me-panel-item*")))
+     (unwind-protect
+         (save-window-excursion
+           (delete-other-windows)
+           (switch-to-buffer panel)
+           (setq me/panel-visit-function (lambda () (pop-to-buffer item)))
+           ,@body)
+       (kill-buffer panel)
+       (kill-buffer item))))
+
+(defun me-panel-tests--shown ()
+  "Return the buffers of the windows, the selected one first."
+  (mapcar #'window-buffer (window-list nil 'no-minibuffer)))
+
+(ert-deftest me-panel-visit-opens-in-this-window ()
+  "RET shows the item in the panel's window: one window stays one."
+  (me-panel-tests--with-views
+    (me/panel-visit)
+    (should (equal (me-panel-tests--shown) (list item)))
+    (should (eq (current-buffer) item))))
+
+(ert-deftest me-panel-visit-other-selects-another-window ()
+  "O shows the item beside the panel and selects it."
+  (me-panel-tests--with-views
+    (me/panel-visit-other)
+    (should (equal (me-panel-tests--shown) (list item panel)))
+    (should (eq (window-buffer (selected-window)) item))))
+
+(ert-deftest me-panel-preview-stays-in-the-panel ()
+  "SPC shows the item and keeps the panel selected; the window is reused."
+  (me-panel-tests--with-views
+    (let ((window (selected-window)))
+      (me/panel-preview)
+      (should (eq (selected-window) window))
+      (should (equal (me-panel-tests--shown) (list panel item)))
+      (me/panel-preview)
+      (should (eq (selected-window) window))
+      (should (equal (me-panel-tests--shown) (list panel item))))))
+
+(ert-deftest me-panel-visit-shows-a-shown-buffer-there ()
+  "An item already in a window is shown in that window."
+  (me-panel-tests--with-views
+    (let ((other (split-window)))
+      (set-window-buffer other item)
+      (me/panel-visit)
+      (should (eq (selected-window) other))
+      (should (= (length (window-list)) 2)))))
+
+(ert-deftest me-panel-visit-without-a-function-says-so ()
+  "A panel with nothing to open says so and changes no window."
+  (me-panel-tests--with-views
+    (setq me/panel-visit-function nil)
+    (dolist (command '(me/panel-visit me/panel-visit-other me/panel-preview))
+      (should (equal (should-error (funcall command) :type 'user-error)
+                     '(user-error "Nada para abrir aqui"))))
+    (should (equal (me-panel-tests--shown) (list panel)))))
+
+(ert-deftest me-panel-the-key-chooses-the-window ()
+  "A display call that forbids the same window still obeys RET."
+  (me-panel-tests--with-views
+    (setq me/panel-visit-function ;. what `me/spec--show' does: it returns the window and selects nothing
+          (lambda () (display-buffer item '(nil (inhibit-same-window . t)))))
+    (me/panel-visit)
+    (should (equal (me-panel-tests--shown) (list item)))
+    (switch-to-buffer panel)
+    (me/panel-visit-other)
+    (should (eq (window-buffer (selected-window)) item))
+    (should (equal (me-panel-tests--shown) (list item panel)))))
+
+(ert-deftest me-panel-visit-never-opens-a-frame ()
+  "With only dedicated side windows beside it, `o' takes the panel's window."
+  (me-panel-tests--with-views
+    (let ((chat (generate-new-buffer "*me-panel-chat*")))
+      (unwind-protect
+          (let ((side (display-buffer-in-side-window chat '((side . right))))
+                (split-height-threshold nil)
+                (split-width-threshold nil))
+            (set-window-dedicated-p side t)
+            (cl-letf (((symbol-function 'display-buffer-pop-up-window) #'ignore) ;. a frame too small to split
+                      ((symbol-function 'make-frame) (lambda (&rest _) (error "A new frame"))))
+              (let ((pop-up-frames t))
+                (me/panel-visit-other))
+              (should (equal (me-panel-tests--shown) (list item chat)))))
+        (let ((window (get-buffer-window chat)))
+          (when window (delete-window window)))
+        (kill-buffer chat)))))
+
+;;; The grammar
+
+(defconst me-panel-tests--keys
+  '(("n" . me/panel-next-item) ("p" . me/panel-previous-item) ("j" . me/panel-jump)
+    ("RET" . me/panel-visit) ("o" . me/panel-visit-other) ("SPC" . me/panel-preview)
+    ("v v" . me/panel-next) ("/" . me/panel-filter) ("c" . me/panel-clear)
+    ("S" . me/panel-scope-set) ("y" . me/panel-accept) ("e" . me/panel-answer)
+    ("m" . me/panel-mark) ("U" . me/panel-unmark-all) ("x" . me/panel-verbs)
+    ("g" . me/panel-refresh) ("q" . quit-window))
+  "The shared keys and their commands.")
+
+(defconst me-panel-tests--free '("t" "s" "d" "," "z" "w" "i" "+" "h" "a" "D")
+  "Keys with no function: those kept for the task actions among them.")
+
+(ert-deftest me-panel-keys-in-every-kind-of-buffer ()
+  "The shared keys and the free ones win over the maps a panel inherits."
+  (dolist (mode '(magit-section-mode org-mode special-mode))
+    (with-temp-buffer
+      (let ((org-inhibit-startup t))
+        (funcall mode))
+      (setq buffer-read-only t)
+      (me/panel-mode 1)
+      (pcase-dolist (`(,key . ,command) me-panel-tests--keys)
+        (should (equal (list mode key (key-binding (kbd key))) (list mode key command))))
+      (dolist (key me-panel-tests--free)
+        (should (equal (list mode key (key-binding (kbd key)))
+                       (list mode key 'me/panel-free-key)))))))
+
+(defun me-panel-tests--says (command)
+  "Return the message of the `user-error' that COMMAND signals."
+  (cadr (should-error (funcall command) :type 'user-error)))
+
+(ert-deftest me-panel-without-a-function-each-key-says-why ()
+  "A panel that declares nothing answers every shared key."
+  (with-temp-buffer
+    (pcase-dolist (`(,command . ,text)
+                   '((me/panel-visit . "Nada para abrir aqui")
+                     (me/panel-filter . "Este painel não tem filtros próprios; S muda o escopo")
+                     (me/panel-clear . "Este painel não tem filtros próprios; S muda o escopo")
+                     (me/panel-verbs . "Este painel não tem comandos próprios")
+                     (me/panel-accept . "Nada para decidir neste painel")
+                     (me/panel-answer . "Nada para decidir neste painel")
+                     (me/panel-mark . "Nada para decidir neste painel")
+                     (me/panel-unmark-all . "Nada para decidir neste painel")
+                     (me/panel-refresh . "Nada para reler aqui")))
+      (should (equal (me-panel-tests--says command) text)))))
+
+(ert-deftest me-panel-commands-call-what-the-panel-declares ()
+  "Each generic command calls the function of the panel."
+  (with-temp-buffer
+    (let (called)
+      (cl-flet ((note (name) (lambda () (interactive) (push name called))))
+        (setq me/panel-move-function (lambda (step) (push step called))
+              me/panel-jump-function (note 'jump)
+              me/panel-redraw-function (note 'redraw)
+              me/panel-filter-menu (note 'filter)
+              me/panel-clear-function (note 'clear)
+              me/panel-verb-menu (note 'verbs)
+              me/panel-decide-functions (list :accept (note 'accept) :answer (note 'answer)
+                                              :mark (note 'mark) :unmark (note 'unmark)))
+        (mapc #'funcall '(me/panel-next-item me/panel-previous-item me/panel-jump
+                          me/panel-refresh me/panel-filter me/panel-clear me/panel-verbs
+                          me/panel-accept me/panel-answer me/panel-mark me/panel-unmark-all))
+        (setq me/panel-refresh-function (note 'refresh))
+        (me/panel-refresh)
+        (should (equal (reverse called)
+                       '(1 -1 jump redraw filter clear verbs accept answer mark unmark
+                           refresh)))))))
+
+(ert-deftest me-panel-items-are-sections-by-default ()
+  "Without a move function, n and p go from section to section."
+  (me-panel-tests--with-panel
+    (me/panel-next-item)
+    (should (looking-at-p "  a1"))
+    (me/panel-previous-item)
+    (should (looking-at-p "Alpha"))))
+
+(ert-deftest me-panel-go-map-comes-from-the-list ()
+  "V and a letter opens that panel; a panel without a command has no key."
+  (let (opened)
+    (cl-letf (((symbol-function 'me-panel-tests-one) (lambda () (push 'one opened))))
+      (let* ((me/panel-list '(("Uno" me-panel-tests-one "*one*" nil "1")
+                              ("Gone" me-panel-tests-no-such-command "*gone*" nil "2")))
+             (map (me/panel--make-go-map)))
+        (should (eq (keymap-lookup map "v") 'me/panel-next))
+        (should-not (keymap-lookup map "2"))
+        (should (eq (keymap-lookup map "1") 'me/panel-go-uno))
+        (funcall (keymap-lookup map "1"))
+        (should (equal opened '(one))))))
+  (should (equal (mapcar (lambda (panel) (cons (car panel) (nth 4 panel))) me/panel-list)
+                 '(("Day" . "h") ("Dashboard" . "d") ("Board" . "b")
+                   ("Cockpit" . "o") ("Daily" . "y"))))
+  (should (eq (keymap-lookup me/panel-mode-map "v") me/panel-go-map)))
+
+(transient-define-prefix me-panel-tests-verbs () "Verbs." [["A" ("d" "diff" ignore)]])
+(transient-define-prefix me-panel-tests-filters () "Filters." [["F" ("k" "estado" ignore)]])
+
+(ert-deftest me-panel-free-key-says-where-it-went ()
+  "A free key names its place in the x or / menu of the panel, else `?'."
+  (with-temp-buffer
+    (setq me/panel-verb-menu 'me-panel-tests-verbs
+          me/panel-filter-menu 'me-panel-tests-filters)
+    (pcase-dolist (`(,key . ,text)
+                   '((?d . "d: agora é x d, diff")
+                     (?k . "k: agora é / k, estado")
+                     (?z . "z não tem função aqui; ? mostra as teclas")))
+      (let ((last-command-event key))
+        (should (equal (me-panel-tests--says #'me/panel-free-key) text))))))
+
+(ert-deftest me-panel-menu-has-every-shared-key ()
+  "Every key of `me/panel-mode-map' is in the menu ? opens."
+  (should (eq (keymap-lookup me/panel-mode-map "?") 'me/panel-menu))
+  (let ((keys (list "v v")))
+    (map-keymap
+     (lambda (event binding)
+       (unless (or (eq event 'remap) (keymapp binding)
+                   (memq binding '(me/panel-menu quit-window me/panel-free-key))) ;. q closes the menu itself
+         (push (key-description (vector event)) keys)))
+     me/panel-mode-map)
+    (dolist (panel me/panel-list)
+      (push (concat "v " (nth 4 panel)) keys))
+    (should (member "RET" keys))
+    (dolist (key keys)
+      (should (equal (list key (and (transient-get-suffix 'me/panel-menu key) t))
+                     (list key t))))))
+
+;;; Number typed before a menu
+
+(defvar me-panel-tests--number nil "The number the row of the invented menu got.")
+
+(defun me-panel-tests--take-number (number)
+  "Keep NUMBER, the raw prefix argument."
+  (interactive "P")
+  (setq me-panel-tests--number number))
+
+(transient-define-prefix me-panel-tests--number-menu ()
+  "An invented menu."
+  [["Menu" ("s" "número" me-panel-tests--take-number)]])
+
+(ert-deftest me-panel-number-reaches-the-row-of-a-menu ()
+  "A number typed before / or x is for the command picked in the menu."
+  (dolist (key '("/" "x"))
+    (save-window-excursion
+      (with-temp-buffer
+        (switch-to-buffer (current-buffer))
+        (me/panel-mode 1)
+        (setq me/panel-filter-menu 'me-panel-tests--number-menu
+              me/panel-verb-menu 'me-panel-tests--number-menu
+              me-panel-tests--number nil)
+        (execute-kbd-macro (kbd (concat "C-u 7 " key " s")))
+        (should (equal me-panel-tests--number 7))
+        (execute-kbd-macro (kbd (concat key " s")))
+        (should-not me-panel-tests--number)))))
 
 (provide 'me-panel-tests)
 ;;; me-panel-tests.el ends here

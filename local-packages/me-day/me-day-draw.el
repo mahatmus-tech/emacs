@@ -35,6 +35,7 @@
 ;;   :milestones (:title :done :total :detail :alert :target)
 ;;   :sprint     (:day N :closed N) or nil
 ;;   :heat       84 numbers from a Monday, nil for a day after today
+;;   :selected   (TARGET . TITLE) of the area to outline, or nil
 
 ;;; Code:
 
@@ -612,6 +613,17 @@ LAYOUT is from `me/day--layout' and COLORS from `me/day-colors'."
 
 ;;; The drawing
 
+(defun me/day--outline (svg areas selected colors)
+  "Draw on SVG an outline around the area of AREAS that SELECTED names.
+SELECTED is (TARGET . TITLE) or nil, and COLORS from `me/day-colors'."
+  (when-let* ((area (seq-find (lambda (a) (and (equal (nth 4 a) (car selected))
+                                               (equal (nth 5 a) (cdr selected))))
+                              areas)))
+    (pcase-let ((`(,x ,y ,w ,h . ,_) area))
+      (me/day--box svg (- x 8) (- y 8) (+ w 16) (+ h 16) "none"
+                   :class "me-day-selected" :rx 14
+                   :stroke (plist-get colors :focus) :stroke-width 6))))
+
 (defun me/day-draw (data width height colors)
   "Return (SVG . AREAS), the drawing of the day DATA.
 WIDTH and HEIGHT are the pixels of the SVG and COLORS the plist of
@@ -628,6 +640,8 @@ WIDTH and HEIGHT are the pixels of the SVG and COLORS the plist of
            (milestones (me/day--draw-milestones svg data layout colors))
            (scale (/ width vw)))
       (me/day--draw-sprint svg data layout colors)
+      (me/day--outline svg (append queue needs milestones timeline top) ;. TOP last: it repeats a row below
+                       (plist-get data :selected) colors)
       (cons svg
             ;; the tiles first: the cut to 40 drops events, not tasks
             (mapcar (pcase-lambda (`(,x ,y ,w ,h ,target ,title))

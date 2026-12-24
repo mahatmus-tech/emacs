@@ -654,33 +654,37 @@ is 2026-12-24 and it is 10:42.  The variable `root' is the directory."
   "Return the line at point of the selected window."
   (buffer-substring-no-properties (line-beginning-position) (line-end-position)))
 
-(ert-deftest me-day-keys-have-their-commands ()
+(ert-deftest me-day-keys-follow-the-grammar ()
   (me-day-tests--with-panel me-day-tests--three
     (me/day)
     (with-current-buffer "*Day*"
       (should me/panel-mode)
-      (dolist (key '(("RET" . me/day-open-current) ("1" . me/day-open-queue)
-                     ("5" . me/day-open-queue) ("x" . me/day-hide) ("g" . me/day-refresh)
-                     ("S" . me/panel-scope-set) ("v" . me/panel-next) ("q" . quit-window)
-                     ("?" . me/day-menu) ("j" . ignore)))
-        (should (eq (cdr key) (key-binding (kbd (car key))))))
+      (dolist (key '(("RET" . me/panel-visit) ("o" . me/panel-visit-other)
+                     ("SPC" . me/panel-preview) ("n" . me/panel-next-item)
+                     ("p" . me/panel-previous-item) ("j" . me/panel-jump)
+                     ("1" . me/day-open-queue) ("5" . me/day-open-queue)
+                     ("x" . me/panel-verbs) ("g" . me/panel-refresh)
+                     ("S" . me/panel-scope-set) ("q" . quit-window)
+                     ("?" . me/panel-menu) ("d" . me/panel-free-key)))
+        (should (equal (list (car key) (cdr key))
+                       (list (car key) (key-binding (kbd (car key)))))))
       (should (eq 'me/day-open-mouse (key-binding [me-day-39 mouse-1])))
-      (should (eq 'ignore (key-binding [me-day-39 down-mouse-1]))))))
-
-(ert-deftest me-day-menu-has-a-row-for-each-queue-key ()
-  (dolist (key '("1" "2" "3" "4" "5"))
-    (should (transient-get-suffix 'me/day-menu key))))
+      (should (eq 'ignore (key-binding [me-day-39 down-mouse-1])))
+      (should (eq me/panel-verb-menu 'me/day-verbs))
+      (should (transient-get-suffix 'me/day-verbs "x"))
+      (let ((last-command-event ?d)) ;. a key of no panel command here
+        (should-error (me/panel-free-key) :type 'user-error)))))
 
 (ert-deftest me-day-return-opens-the-first-of-the-queue ()
   (me-day-tests--with-panel me-day-tests--three
     (me/day)
-    (me/day-open-current)
+    (me/panel-visit)
     (should (string-suffix-p "Segunda" (me-day-tests--here)))))
 
 (ert-deftest me-day-return-opens-the-event-in-progress ()
   (me-day-tests--with-panel `(("acme.org" . ,(me-day-tests--company "acme")))
     (me/day)
-    (me/day-open-current)
+    (me/panel-visit)
     (should (string-suffix-p "Daily acme" (me-day-tests--here)))))
 
 (ert-deftest me-day-number-opens-that-task ()
@@ -716,6 +720,100 @@ is 2026-12-24 and it is 10:42.  The variable `root' is the directory."
       (with-temp-buffer
         (insert-file-contents file)
         (should (equal (cdr (assoc "loja.org" me-day-tests--three)) (buffer-string)))))))
+
+;;; Selected item
+
+(defconst me-day-tests--delivery ;> two tasks in the queue, one delivery, nothing that needs the user
+  '(("loja.org" . "* Marco :milestone:\nDEADLINE: <2026-12-30 Wed>\n** TODO Primeira\n** TODO Segunda\n"))
+  "Files of a queue of two and one delivery.")
+
+(defun me-day-tests--selected ()
+  "Return the title of the selected item of the panel, or nil."
+  (cdr (buffer-local-value 'me/day--selected (get-buffer "*Day*"))))
+
+(defun me-day-tests--marked ()
+  "Return the rows of the text of the panel marked with `>'."
+  (with-current-buffer "*Day*"
+    (seq-filter (lambda (line) (string-prefix-p "> " line))
+                (split-string (buffer-substring-no-properties (point-min) (point-max)) "\n"))))
+
+(ert-deftest me-day-n-goes-from-the-queue-to-the-deliveries ()
+  (me-day-tests--with-panel me-day-tests--delivery
+    (me/day)
+    (cl-letf (((symbol-function 'me/day-data)
+               (lambda (&rest _) (error "Moving must not read the files"))))
+      (dotimes (_ 3) (me/panel-next-item)))
+    (should (equal "Marco" (me-day-tests--selected)))
+    (should (string-prefix-p "> Marco" (car (me-day-tests--marked))))
+    (should (= 1 (length (me-day-tests--marked))))
+    (me/panel-visit)
+    (should (string-search "Marco" (me-day-tests--here)))))
+
+(ert-deftest me-day-selection-goes-round ()
+  (me-day-tests--with-panel me-day-tests--delivery
+    (me/day)
+    (me/panel-previous-item)
+    (should (equal "Marco" (me-day-tests--selected)))
+    (me/panel-next-item)
+    (should (equal "Primeira" (me-day-tests--selected)))
+    (me/panel-previous-item)
+    (should (equal "Marco" (me-day-tests--selected)))))
+
+(ert-deftest me-day-jumps-to-an-item-by-its-title ()
+  (me-day-tests--with-panel me-day-tests--delivery
+    (me/day)
+    (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) "Segunda")))
+      (me/panel-jump))
+    (should (equal "Segunda" (me-day-tests--selected)))))
+
+(ert-deftest me-day-opens-the-selected-item-else-the-current-one ()
+  (me-day-tests--with-panel me-day-tests--delivery
+    (me/day)
+    (let ((panel (selected-window)))
+      (me/panel-preview)
+      (should (eq (selected-window) panel))
+      (should (= 2 (length (window-list))))
+      (me/panel-next-item)
+      (me/panel-next-item)
+      (me/panel-visit-other)
+      (should-not (eq (selected-window) panel))
+      (should (string-suffix-p "Segunda" (me-day-tests--here))))))
+
+(ert-deftest me-day-selection-stays-when-the-minute-turns ()
+  (me-day-tests--with-panel me-day-tests--delivery
+    (me/day)
+    (me/panel-next-item)
+    (me/panel-next-item)
+    (let ((me/day-now "10:43"))
+      (me/day-refresh)
+      (should (equal "Segunda" (me-day-tests--selected)))
+      (me/day-refresh t)
+      (should (equal "Segunda" (me-day-tests--selected))))))
+
+(ert-deftest me-day-selection-drops-with-its-item ()
+  (me-day-tests--with-panel me-day-tests--delivery
+    (me/day)
+    (me/panel-next-item)
+    (with-current-buffer (find-file-noselect (expand-file-name "loja.org" root))
+      (goto-char (point-min))
+      (search-forward "TODO Primeira")
+      (replace-match "DONE Primeira\nCLOSED: [2026-12-24 Thu 10:00]")
+      (let ((inhibit-message t)) (save-buffer)))
+    (me/panel-refresh)
+    (should-not (me-day-tests--selected))
+    (should-not (me-day-tests--marked))
+    (me/panel-visit)
+    (should (string-suffix-p "Segunda" (me-day-tests--here)))))
+
+(ert-deftest me-day-hide-offers-the-selected-task ()
+  (me-day-tests--with-panel me-day-tests--three
+    (me/day)
+    (dotimes (_ 3) (me/panel-next-item))
+    (let (offered)
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (_prompt _choices &rest rest) (setq offered (nth 4 rest)))))
+        (me/day-hide))
+      (should (equal "3. Terceira" offered)))))
 
 ;;; Timer
 

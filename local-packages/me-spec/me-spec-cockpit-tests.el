@@ -776,15 +776,114 @@ fb has the state phase=stop with reason cap.  Each change has one open task."
                                           (abbreviate-file-name org))))))
         (kill-buffer buffer)))))
 
-(ert-deftest me-spec-cockpit-keys-and-menu ()
-  "Every key of the cockpit is in its menu, and p is left to the sections."
-  (should (eq (lookup-key me/spec-cockpit-mode-map "p") 'magit-section-backward)) ;. the previous entry, as n is the next
-  (should (eq (lookup-key me/spec-cockpit-mode-map "?") 'me/spec-cockpit-menu))
+(ert-deftest me-spec-cockpit-keys-follow-the-grammar ()
+  "The cockpit takes no shared key and its own are behind x, / and the decisions."
   (map-keymap-internal ;. the mode's own keys, not those of its parent
-   (lambda (_key command)
-     (unless (memq command '(me/spec-cockpit-menu quit-window)) ;. q closes the menu itself
-       (should (transient-get-suffix 'me/spec-cockpit-menu command))))
-   me/spec-cockpit-mode-map))
+   (lambda (event _command)
+     (should-not (keymap-lookup me/panel-mode-map (key-description (vector event)))))
+   me/spec-cockpit-mode-map)
+  (pcase-dolist (`(,key . ,command) ;. under the letter each had
+                 '(("a" . me/spec-cockpit-apply) ("d" . me/spec-cockpit-diff)
+                   ("w" . me/spec-cockpit-worktree) ("t" . me/spec-cockpit-create-task)
+                   ("A" . me/spec-cockpit-archive) ("C" . me/spec-cockpit-close)
+                   ("r" . me/spec-cockpit-supervise) ("k" . me/spec-cockpit-stop-supervisor)
+                   ("h" . me/spec-cockpit-handback) ("f" . me/spec-cockpit-propose-deferred)
+                   ("o" . me/spec-cockpit-open-mr) ("P" . me/spec-cockpit-push)
+                   ("D" . me/spec-cockpit-deadline) ("N" . me/spec-cockpit-notion)
+                   ("R" . me/spec-cockpit-resume) ("l" . me/spec-cockpit-last-reply)))
+    (let ((row (transient-get-suffix 'me/spec-cockpit-verbs key)))
+      (should (eq (plist-get (if (numberp (car row)) (nth 2 row) (cdr row)) :command)
+                  command))))
+  (dolist (key '("F" "s"))
+    (should (transient-get-suffix 'me/spec-cockpit-filters key)))
+  (with-temp-buffer
+    (me/spec-cockpit-mode)
+    (pcase-dolist (`(,key . ,command)
+                   '(("RET" . me/panel-visit) ("o" . me/panel-visit-other)
+                     ("SPC" . me/panel-preview) ("g" . me/panel-refresh) ("q" . quit-window)
+                     ("?" . me/panel-menu) ("/" . me/panel-filter) ("c" . me/panel-clear)
+                     ("x" . me/panel-verbs) ("y" . me/panel-accept) ("e" . me/panel-answer)
+                     ("m" . me/panel-mark) ("U" . me/panel-unmark-all)
+                     ("d" . me/panel-free-key) ("s" . me/panel-free-key)
+                     ("t" . me/panel-free-key) ("w" . me/panel-free-key)
+                     ("h" . me/panel-free-key) ("p" . me/panel-previous-item)))
+      (should (equal (list key (key-binding (kbd key))) (list key command))))
+    (should (equal me/panel-decide-functions
+                   '(:accept me/spec-cockpit-accept :answer me/spec-cockpit-edit
+                             :mark me/spec-cockpit-mark :unmark me/spec-cockpit-unmark-all)))
+    (let ((last-command-event ?d))
+      (should (string-prefix-p "d: agora é x d, diff"
+                               (cadr (should-error (me/panel-free-key) :type 'user-error)))))))
+
+(ert-deftest me-spec-cockpit-clear-shows-every-item ()
+  "C ends the focus view and the sprint window and keeps the scope."
+  (me-spec-cockpit-tests--with-store store
+    (me-spec-cockpit-tests--populate store)
+    (cl-letf (((symbol-function 'me/spec-agents) #'ignore)
+              ((symbol-function 'me/spec-runs) #'ignore)
+              ((symbol-function 'me/spec-org-deliveries) #'ignore)
+              ((symbol-function 'me/spec-org-linked) #'ignore))
+      (with-temp-buffer
+        (me/spec-cockpit-mode)
+        (let ((me/panel-scope "pessoal"))
+          (setq me/spec-cockpit--focus t
+                me/spec-cockpit--sprint-end (current-time))
+          (me/spec-cockpit-refresh)
+          (me/panel-clear)
+          (should-not me/spec-cockpit--focus)
+          (should-not me/spec-cockpit--sprint-end)
+          (should (equal me/panel-scope "pessoal"))
+          (should (string-match-p "^      G1    Open one$" (buffer-string))))))))
+
+(ert-deftest me-spec-cockpit-opens-here-beside-and-preview ()
+  "RET, o and SPC open a question; an agent already shown stays in its window."
+  (me-spec-cockpit-tests--with-store store
+    (me-spec-cockpit-tests--populate store)
+    (let ((session (generate-new-buffer "*cockpit-session*"))
+          (panel (generate-new-buffer "*cockpit-test*")))
+      (unwind-protect
+          (cl-letf (((symbol-function 'me/spec-agents) (lambda () nil))
+                    ((symbol-function 'me/spec-runs) (lambda () nil))
+                    ((symbol-function 'me/spec-org-deliveries) (lambda () nil))
+                    ((symbol-function 'me/spec-org-linked) (lambda () nil)))
+            (save-window-excursion
+              (delete-other-windows)
+              (switch-to-buffer panel)
+              (me/spec-cockpit-mode)
+              (me/spec-cockpit-refresh)
+              (goto-char (point-min))
+              (re-search-forward "^ +Q1 ")
+              (let ((window (selected-window)))
+                (me/panel-preview)
+                (should (eq (selected-window) window))
+                (should (eq (window-buffer window) panel))
+                (should (= (length (window-list)) 2))
+                (me/panel-preview)
+                (should (= (length (window-list)) 2))
+                (me/panel-visit-other)
+                (should-not (eq (selected-window) window))
+                (should (string-search "Pending thing" (buffer-string)))
+                (delete-other-windows window)
+                (select-window window)
+                (me/panel-visit)
+                (should (= (length (window-list)) 1))
+                (should (string-search "Pending thing" (buffer-string))))
+              (switch-to-buffer panel)
+              (let ((inhibit-read-only t))
+                (erase-buffer)
+                (magit-insert-section (root)
+                  (magit-insert-section (agent session) (insert "session\n"))))
+              (goto-char (point-min))
+              (let ((window (selected-window))
+                    (other (split-window)))
+                (set-window-buffer other session)
+                (me/panel-preview)
+                (should (eq (selected-window) window))
+                (me/panel-visit)
+                (should (eq (selected-window) other))
+                (should (= (length (window-list)) 2)))))
+        (kill-buffer session)
+        (kill-buffer panel)))))
 
 (ert-deftest me-spec-cockpit-refresh-follows-the-entry ()
   "After a redraw point is on the same change, though a line was added above it."

@@ -502,16 +502,30 @@ Its keys are listed in the commentary of me-day-draw.el."
 ;;; The text under the drawing
 
 (defun me/day--section (title lines)
-  "Return TITLE over the indented LINES, or nil when there is no line."
+  "Return TITLE over the indented LINES, or nil when there is no line.
+A line with the property `me/day-selected' is marked with `>'."
   (when lines
-    (concat "\n" title "\n" (mapconcat (lambda (line) (concat "  " line)) lines "\n") "\n")))
+    (concat "\n" title "\n"
+            (mapconcat (lambda (line)
+                         (concat (if (and (> (length line) 0)
+                                          (get-text-property 0 'me/day-selected line))
+                                     "> "
+                                   "  ")
+                                 line))
+                       lines "\n")
+            "\n")))
 
-(defun me/day--text (data)
-  "Return the day of DATA as text, with every item the drawing may leave out."
+(defun me/day--text (data &optional selected)
+  "Return the day of DATA as text, with every item the drawing may leave out.
+The rows of the item SELECTED, a (TARGET . TITLE), are marked."
   (let* ((current (cdr (me/day--current data)))
          (next (me/day--next-event data))
          (sprint (plist-get data :sprint))
-         (row (lambda (&rest parts) (string-join (delq nil parts) "  "))))
+         (row (lambda (&rest parts) (string-join (delq nil parts) "  ")))
+         (mark (lambda (item line)
+                 (if (equal selected (cons (plist-get item :target) (plist-get item :title)))
+                     (propertize line 'me/day-selected t)
+                   line))))
     (concat
      (format "%s  %s\n" (me/day--date-text (plist-get data :date))
              (me/day--clock (plist-get data :minute)))
@@ -524,9 +538,9 @@ Its keys are listed in the commentary of me-day-draw.el."
      (me/day--section
       "Agenda"
       (mapcar (lambda (e)
-                (funcall row (concat (me/day--clock (plist-get e :start)) "-"
-                                     (me/day--clock (plist-get e :end)))
-                         (plist-get e :title)))
+                (funcall mark e (funcall row (concat (me/day--clock (plist-get e :start)) "-"
+                                                     (me/day--clock (plist-get e :end)))
+                                         (plist-get e :title))))
               (plist-get data :events)))
      (me/day--section
       "Agentes"
@@ -535,26 +549,27 @@ Its keys are listed in the commentary of me-day-draw.el."
      (me/day--section
       "Fila"
       (seq-map-indexed (lambda (q i)
-                         (funcall row (format "%d." (1+ i)) (plist-get q :title)
-                                  (plist-get q :project) (plist-get q :reason)))
+                         (funcall mark q (funcall row (format "%d." (1+ i)) (plist-get q :title)
+                                                  (plist-get q :project) (plist-get q :reason))))
                        (plist-get data :queue)))
      (format "\nMais para hoje: %d  Inbox: %d%s\n"
              (plist-get data :more-today) (plist-get data :inbox)
              (if (plist-get data :no-next) "  sem NEXT" ""))
      (me/day--section
       "Precisa de você"
-      (mapcar (lambda (n) (funcall row (plist-get n :title) (plist-get n :detail)))
+      (mapcar (lambda (n) (funcall mark n (funcall row (plist-get n :title) (plist-get n :detail))))
               (plist-get data :needs)))
      (me/day--section
       "Entregas"
       (mapcar (lambda (m)
-                (funcall row (plist-get m :title)
-                         (format "%d/%d" (plist-get m :done) (plist-get m :total))
-                         (plist-get m :detail)))
+                (funcall mark m (funcall row (plist-get m :title)
+                                         (format "%d/%d" (plist-get m :done) (plist-get m :total))
+                                         (plist-get m :detail))))
               (plist-get data :milestones)))
      (me/day--section
       "Feitas hoje"
-      (mapcar (lambda (c) (funcall row (me/day--clock (plist-get c :minute)) (plist-get c :title)))
+      (mapcar (lambda (c) (funcall mark c (funcall row (me/day--clock (plist-get c :minute))
+                                                    (plist-get c :title))))
               (plist-get data :closed)))
      (when sprint
        (format "\nSprint: dia %d, %d fechadas\n"
@@ -573,6 +588,10 @@ Its keys are listed in the commentary of me-day-draw.el."
 
 (defvar-local me/day--data nil
   "The data the panel was last drawn from.")
+
+(defvar-local me/day--selected nil
+  "(TARGET . TITLE) of the selected item, or nil.
+Not the number of its area: the rows move from one drawing to the next.")
 
 (defvar-local me/day--height nil
   "The pixel height of the window the panel was drawn for, or nil.")
@@ -606,28 +625,80 @@ non-nil, as when called as a command, in any case."
     (user-error "Só o painel do dia pode ser redesenhado"))
   (when fresh
     (setq me/day--model nil))
-  (let* ((data (me/day-data me/panel-scope))
-         ;; the header before the size: on the first drawing it takes a line off the window
+  (me/day--render (me/day-data me/panel-scope)))
+
+(defun me/day--closed-p (item data)
+  "Non-nil when ITEM, a (TARGET . TITLE), is a task closed today in DATA."
+  (seq-some (lambda (task) (equal item (cons (plist-get task :target) (plist-get task :title))))
+            (plist-get data :closed)))
+
+(defun me/day--render (data)
+  "Draw DATA on the panel of the current buffer, keeping the selection."
+  (when (and me/day--selected ;. a task closed since the last drawing is gone, though its dot is drawn
+             (me/day--closed-p me/day--selected data)
+             (not (me/day--closed-p me/day--selected me/day--data)))
+    (setq me/day--selected nil))
+  (let* (;; the header before the size: on the first drawing it takes a line off the window
          (_ (me/panel-header (propertize "Dia" 'face 'bold) "   "
                              (me/day--date-text (plist-get data :date)) "   ? teclas"))
          (size (me/day--size))
-         (drawing (me/day-draw data (car size) (cdr size) (me/day-colors)))
+         (drawing (me/day-draw (append (list :selected me/day--selected) data)
+                               (car size) (cdr size) (me/day-colors)))
          (areas (cdr drawing))
          (display (get-text-property 0 'display (me/panel-image (car drawing) (me/day--map areas))))
          (inhibit-read-only t))
     (when me/day--image
       (ignore-errors (image-flush me/day--image t))) ;. [fix]: it signals on a frame without a window system
+    (setq me/day--areas areas)
+    (unless (member me/day--selected (me/day--items data))
+      (setq me/day--selected nil))
     (erase-buffer)
-    (insert (me/day--text data))
+    (insert (me/day--text data me/day--selected))
     (when display
       (put-text-property (point-min) (point-max) 'display display))
     (goto-char (point-min))
     (setq me/day--image display
           me/day--data data
-          me/day--areas areas
           me/day--targets (vconcat (mapcar (lambda (area) (nth 4 area)) areas))
           me/day--height (when-let* ((window (get-buffer-window nil t)))
                            (window-body-height window t)))))
+
+;;; The selected item
+
+(defun me/day--items (data)
+  "Return the items of the drawing of DATA that open, each (TARGET . TITLE).
+In the order of the areas: queue, what needs the user, deliveries, timeline."
+  (seq-uniq
+   (cl-loop for area in (nthcdr (if (me/day--current data) 1 0) me/day--areas) ;. the current item at the top repeats a row
+            when (nth 4 area) collect (cons (nth 4 area) (nth 5 area)))))
+
+(defun me/day--select (item)
+  "Select ITEM, mark it and show its whole title."
+  (setq me/day--selected item)
+  (me/day--render me/day--data) ;. from what was read: moving reads no file
+  (message "%s" (cdr item)))
+
+(defun me/day--move (step)
+  "Select the item STEP places from the selected one, going round."
+  (let* ((items (or (me/day--items me/day--data) (user-error "Nada para selecionar")))
+         (at (seq-position items me/day--selected)))
+    (me/day--select (nth (mod (cond (at (+ at step)) ((> step 0) 0) (t -1))
+                              (length items))
+                         items))))
+
+(defun me/day-jump ()
+  "Select an item of the panel, chosen by its title."
+  (interactive)
+  (let* ((items (or (me/day--items me/day--data) (user-error "Nada para selecionar")))
+         (choices nil))
+    (dolist (item items)
+      (let ((name (cdr item))
+            (n 1))
+        (while (assoc name choices) ;. two items of one title stay apart
+          (setq name (format "%s <%d>" (cdr item) (cl-incf n))))
+        (push (cons name item) choices)))
+    (setq choices (nreverse choices))
+    (me/day--select (cdr (assoc (completing-read "Ir para: " choices nil t) choices)))))
 
 (defun me/day--refit (window)
   "Draw the panel in WINDOW again when what is drawn no longer fits.
@@ -658,10 +729,11 @@ A command is called instead, to show what it shows."
         ((and (symbolp target) (commandp target)) (call-interactively target))
         (t (message "Nada para abrir aqui"))))
 
-(defun me/day-open-current ()
-  "Open the event in progress, else the first task of the queue."
-  (interactive)
-  (me/day--open (plist-get (cdr (me/day--current me/day--data)) :target)))
+(defun me/day--visit ()
+  "Show the selected item, else the event in progress or the first of the queue."
+  (me/day--open (if me/day--selected
+                    (car me/day--selected)
+                  (plist-get (cdr (me/day--current me/day--data)) :target))))
 
 (defun me/day-open-queue ()
   "Open the task of the queue whose number is the key typed."
@@ -689,38 +761,27 @@ A command is called instead, to show what it shows."
          (choices (seq-map-indexed (lambda (task i)
                                      (format "%d. %s" (1+ i) (plist-get task :title)))
                                    queue))
-         (choice (completing-read "Esconder até amanhã: " choices nil t nil nil (car choices))))
+         (selected (seq-position queue me/day--selected
+                                 (lambda (task item)
+                                   (equal item (cons (plist-get task :target) (plist-get task :title))))))
+         (choice (completing-read "Esconder até amanhã: " choices nil t nil nil
+                                  (nth (or selected 0) choices))))
     (me/day--hide (plist-get (nth (1- (string-to-number choice)) queue) :key))
     (me/day-refresh)))
 
-(transient-define-prefix me/day-menu () ;> ? in the day panel: its keys in a menu
-  "Show the keys of the day panel."
+(transient-define-prefix me/day-verbs () ;> x in the day panel
+  "Comandos que só o painel do dia tem."
   [["Dia"
-    ("RET" "abrir o item atual" me/day-open-current)
-    ("1" "abrir tarefa 1 da fila" me/day-open-queue)
-    ("2" "abrir tarefa 2 da fila" me/day-open-queue)
-    ("3" "abrir tarefa 3 da fila" me/day-open-queue)
-    ("4" "abrir tarefa 4 da fila" me/day-open-queue)
-    ("5" "abrir tarefa 5 da fila" me/day-open-queue)
-    ("x" "esconder até amanhã" me/day-hide)
-    ("g" "atualizar" me/day-refresh)]
-   ["Painel"
-    ("S" "escopo (todos os painéis)" me/panel-scope-set)
-    ("v" "próximo painel" me/panel-next)]]) ;. no q row: in a menu q closes the menu, as in Magit
+    ("x" "esconder até amanhã" me/day-hide)]])
 
 (defvar-keymap me/day-mode-map
-  :doc "Keymap of `me/day-mode'."
-  "RET" #'me/day-open-current
+  :doc "Keymap of `me/day-mode'.
+The other keys are those of `me/panel-mode-map'."
   "1" #'me/day-open-queue
   "2" #'me/day-open-queue
   "3" #'me/day-open-queue
   "4" #'me/day-open-queue
-  "5" #'me/day-open-queue
-  "x" #'me/day-hide
-  "g" #'me/day-refresh
-  "q" #'quit-window
-  "?" #'me/day-menu
-  "j" #'ignore)
+  "5" #'me/day-open-queue)
 
 (dotimes (i 40) ;> one click per area of the drawing, which has at most 40
   (let ((area (intern (format "me-day-%d" i))))
@@ -729,7 +790,9 @@ A command is called instead, to show what it shows."
 
 (define-derived-mode me/day-mode special-mode "Day" ;> the day as one drawing that fills the window
   "Major mode of the `*Day*' buffer.
-? shows the keys in a menu (`me/day-menu')."
+The keys are those of every panel (`me/panel-mode'): \\`n', \\`p' and
+\\`j' select an item, which \\`RET', \\`o' and \\`SPC' open.  \\`1' to
+\\`5' open a task of the queue and \\`x' hides one (`me/day-verbs')."
   (setq-local cursor-type nil
               mode-line-format nil
               truncate-lines t
@@ -737,14 +800,14 @@ A command is called instead, to show what it shows."
               right-fringe-width 0
               left-margin-width 0
               right-margin-width 0
-              me/panel-redraw-function #'me/day-refresh)
+              me/panel-redraw-function #'me/day-refresh
+              me/panel-visit-function #'me/day--visit
+              me/panel-move-function #'me/day--move
+              me/panel-jump-function #'me/day-jump
+              me/panel-verb-menu 'me/day-verbs)
   (display-line-numbers-mode -1) ;. the global mode takes `special-mode' too; its gutter would push the drawing out
   (add-hook 'window-size-change-functions #'me/day--refit nil t)
-  (me/panel-mode 1)
-  (setq-local minor-mode-overriding-map-alist ;. [fix]: the map of `me/panel-mode' wins over the mode's, and its j finds no section here
-              (list (cons 'me/panel-mode
-                          (make-composed-keymap (define-keymap "j" #'ignore)
-                                                me/panel-mode-map)))))
+  (me/panel-mode 1))
 
 ;;; Timer
 

@@ -102,13 +102,63 @@ backed by proj.org.  The history file is agenda/history.csv in the root."
   (should-not (me/dashboard--finished-p 0 0))
   (should-not (me/dashboard--finished-p 2 3)))
 
-(ert-deftest me-dashboard-keys-are-in-the-menu ()
-  "Every key of the dashboard is in the menu ? opens."
+(ert-deftest me-dashboard-keys-follow-the-grammar ()
+  "The dashboard takes no shared key and its own are behind x and /."
   (map-keymap-internal ;. the mode's own keys, not those of its parent
-   (lambda (_key command)
-     (unless (memq command '(me/dashboard-menu quit-window)) ;. q closes the menu itself
-       (should (transient-get-suffix 'me/dashboard-menu command))))
-   me/dashboard-mode-map))
+   (lambda (event _command)
+     (should-not (keymap-lookup me/panel-mode-map (key-description (vector event)))))
+   me/dashboard-mode-map)
+  (should (transient-get-suffix 'me/dashboard-filters "a")) ;. a was "a"
+  (should (transient-get-suffix 'me/dashboard-verbs "e")) ;. e was "e"
+  (me-dashboard-tests--with-config "* Front\n** TODO a\n"
+    (with-temp-buffer
+      (me/dashboard-mode)
+      (pcase-dolist (`(,key . ,command)
+                     '(("RET" . me/panel-visit) ("g" . me/panel-refresh) ("q" . quit-window)
+                       ("?" . me/panel-menu) ("/" . me/panel-filter) ("x" . me/panel-verbs)
+                       ("a" . me/panel-free-key) ("b" . me/panel-free-key)
+                       ("e" . me/panel-answer) ("v b" . me/panel-go-board))) ;. b is now v b
+        (when (equal key "v b")
+          (fset 'me/board (if (fboundp 'me/board) (symbol-function 'me/board) #'ignore)))
+        (should (equal (list key (key-binding (kbd key))) (list key command))))
+      (should (eq me/panel-filter-menu 'me/dashboard-filters))
+      (should (eq me/panel-verb-menu 'me/dashboard-verbs)))))
+
+(ert-deftest me-dashboard-opens-here-or-beside ()
+  "RET opens the heading in the dashboard's window, o in another one."
+  (me-dashboard-tests--with-config "* Front\n** TODO a\n"
+    (save-window-excursion
+      (delete-other-windows)
+      (unwind-protect
+          (progn
+            (me/dashboard)
+            (switch-to-buffer "*Dashboard*")
+            (goto-char (point-min))
+            (search-forward "Front")
+            (me/panel-visit)
+            (should (= (length (window-list)) 1))
+            (should (equal (buffer-file-name) proj))
+            (should (looking-at-p "\\* Front"))
+            (switch-to-buffer "*Dashboard*")
+            (me/panel-visit-other)
+            (should (= (length (window-list)) 2))
+            (should (equal (buffer-file-name) proj))
+            (should (get-buffer-window "*Dashboard*")))
+        (when (get-buffer "*Dashboard*") (kill-buffer "*Dashboard*"))))))
+
+(ert-deftest me-dashboard-clear-shows-every-area ()
+  "C removes the area filter and leaves the scope alone."
+  (me-dashboard-tests--with-config "* Front\n** TODO a\n"
+    (let ((me/panel-scope "pessoal"))
+      (with-temp-buffer
+        (me/dashboard-mode)
+        (setq me/dashboard--areas '("Home"))
+        (me/dashboard-refresh)
+        (should-not (string-search "Front" (buffer-string)))
+        (me/panel-clear)
+        (should-not me/dashboard--areas)
+        (should (string-search "Front" (buffer-string)))
+        (should (equal me/panel-scope "pessoal"))))))
 
 (ert-deftest me-dashboard-area-filter ()
   "The area filter keeps the named areas and leaves the data alone without one."

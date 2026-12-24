@@ -24,7 +24,7 @@ Each project gets its own session. =C-c= goes through to Emacs in the Claude buf
 ** Reading long answers
 
 - In the terminal: =C-c C-t= (copy mode).
-- Outside it: =l= on an agent in the cockpit, or =M-x me/spec-agents-last-reply= in a Claude buffer, shows the last answer rendered as Org to read and copy.
+- Outside it: =x l= on an agent in the cockpit, or =M-x me/spec-agents-last-reply= in a Claude buffer, shows the last answer rendered as Org to read and copy.
 
 * Tab marks: waiting and finished
 
