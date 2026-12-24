@@ -1054,7 +1054,41 @@ linked Org tasks with their dates."
                (me/spec-cockpit--fit (abbreviate-file-name (plist-get agent :dir))
                                      (+ (me/spec-cockpit--bar-column) 39))
                'shadow)
+              "\n"))
+    (dolist (sub (plist-get agent :subagents)) ;. siblings of the session's row, so RET and marks tell them apart
+      (me/spec-cockpit--insert-subagent (plist-get agent :buffer) sub))))
+
+(defun me/spec-cockpit--insert-subagent (buffer sub)
+  "Insert the row of SUB, a subagent of the session in BUFFER.
+SUB is a plist of `me/spec-agents--subagents'.  The row gives its name,
+indented under the session's, then its model, last tool call and time
+running."
+  (magit-insert-section (subagent (cons buffer (plist-get sub :id)))
+    (let* ((indent (+ 18 (string-width (me/panel-icon (alist-get 'agent me/panel-type-icons))))) ;. 4 past the name of the session
+           (ago (me/spec-cockpit--ago (plist-get sub :start))))
+      (insert (make-string indent ?\s)
+              (me/panel-fit (plist-get sub :name) (- (me/spec-cockpit--bar-column) indent 2))
+              (me/panel-align (me/spec-cockpit--bar-column))
+              (me/spec-cockpit--fit
+               (concat (if-let* ((model (plist-get sub :model)))
+                           (me/spec-cockpit--face (concat model " · ") 'shadow)
+                         "")
+                       (me/spec-cockpit--last-call sub (or (plist-get sub :tool) "iniciando")))
+               (+ (me/spec-cockpit--bar-column) 2 (length ago)))
+              "  " (me/spec-cockpit--face ago 'shadow)
               "\n"))))
+
+(defun me/spec-cockpit--progress (run)
+  "Return \"N/M tasks\" of the change the subagent of RUN applies, or nil.
+The change is read from the store, else from the openspec directory
+where the subagent works."
+  (let* ((change (plist-get run :change))
+         (dir (or (me/spec-org--change-dir change)
+                  (and (plist-get run :cwd)
+                       (expand-file-name (concat "openspec/changes/" change) (plist-get run :cwd))))))
+    (when (and dir (file-directory-p dir))
+      (let ((tasks (me/spec-cockpit--tasks dir change)))
+        (format "%d/%d tasks" (plist-get tasks :done) (plist-get tasks :total))))))
 
 (defun me/spec-cockpit--ago (time)
   "Return the time since TIME in minutes: \"<1m\", \"12m\" or \"1h05m\"."
@@ -1065,6 +1099,14 @@ linked Org tasks with their dates."
 
 (defvar me/spec-cockpit-run-quiet 10 ;> minutes without a tool call after which a run's last call shows in orange
   "Minutes after which the last tool call of a run is shown as a warning.")
+
+(defun me/spec-cockpit--last-call (run text)
+  "Return TEXT, about the last tool call of RUN, in the face of its age."
+  (let ((time (plist-get run :time)))
+    (me/spec-cockpit--face
+     text
+     (if (and time (> (float-time (time-since time)) (* 60 me/spec-cockpit-run-quiet)))
+         'warning 'shadow))))
 
 (defun me/spec-cockpit--trail (kind)
   "Return the pipeline of the run step KIND with the step marked, or nil.
@@ -1102,7 +1144,9 @@ second the next step, the last tool call and when it was made, and the
 feature's round with the change's place in it, read from FEATURES, the
 feature plists of the cockpit; the third the pipeline with the step
 marked (`me/spec-cockpit--trail').  RET, a, d and w act on the change as on
-any change; r, k and h on the feature when the run has no change."
+any change; r, k and h on the feature when the run has no change.  A
+subagent that applies a change has no next step nor pipeline, since
+nothing starts them by itself: its second row gives the tasks done."
   (let* ((step (alist-get (plist-get run :kind) me/spec-runs--steps))
          (change (plist-get run :change))
          (feature (plist-get run :feature))
@@ -1111,6 +1155,7 @@ any change; r, k and h on the feature when the run has no change."
          (round (plist-get (seq-find (lambda (data) (equal (plist-get data :name) feature)) features)
                            :round))
          (time (plist-get run :time))
+         (subagent (plist-get run :subagent))
          (model (string-join (delq nil (list (plist-get run :model) (plist-get run :effort)
                                              (and (plist-get run :advisor)
                                                   (concat "advisor " (plist-get run :advisor)))))
@@ -1130,19 +1175,20 @@ any change; r, k and h on the feature when the run has no change."
               "\n"
               "      "
               (me/spec-cockpit--fit
-               (concat (me/spec-cockpit--face (concat "depois: " (cadr step)) 'shadow)
-                       (me/spec-cockpit--face " · " 'shadow)
+               (concat (if-let* ((text (if subagent
+                                           (me/spec-cockpit--progress run)
+                                         (concat "depois: " (cadr step)))))
+                           (concat (me/spec-cockpit--face text 'shadow)
+                                   (me/spec-cockpit--face " · " 'shadow))
+                         "")
                        (cond ((not (plist-get run :tool))
                               (me/spec-cockpit--face (if (eq (plist-get run :kind) 'evidence)
                                                          "rodando o gate"
                                                        "iniciando")
                                                      'shadow))
-                             (t (me/spec-cockpit--face
-                                 (format "último %s há %s" (plist-get run :tool)
-                                         (if time (me/spec-cockpit--ago time) "?"))
-                                 (if (and time (> (float-time (time-since time))
-                                                  (* 60 me/spec-cockpit-run-quiet)))
-                                     'warning 'shadow))))
+                             (t (me/spec-cockpit--last-call
+                                 run (format "último %s há %s" (plist-get run :tool)
+                                             (if time (me/spec-cockpit--ago time) "?")))))
                        (if (and feature round) ;. a feature without a state file has no round to show
                            (me/spec-cockpit--face
                             (concat " · " (if change (concat feature " ") "")
@@ -1155,7 +1201,8 @@ any change; r, k and h on the feature when the run has no change."
                          ""))
                6)
               "\n")
-      (when-let* ((trail (me/spec-cockpit--trail (plist-get run :kind))))
+      (when-let* (((not subagent))
+                  (trail (me/spec-cockpit--trail (plist-get run :kind))))
         (insert "      " (me/spec-cockpit--fit trail 6) "\n")))))
 
 (defun me/spec-cockpit--compact (n)
@@ -1298,7 +1345,10 @@ SCOPE goes to the Complete section, folded."
         (insert "\n"))
       (when agents
         (magit-insert-section (agents nil nil)
-          (me/spec-cockpit--heading "Agentes" (length agents))
+          (me/spec-cockpit--heading
+           "Agentes" (length agents)
+           (let ((n (apply #'+ (mapcar (lambda (agent) (length (plist-get agent :subagents))) agents))))
+             (and (> n 0) (format "%d subagente%s" n (if (= n 1) "" "s")))))
           (mapc #'me/spec-cockpit--insert-agent agents))
         (insert "\n"))
       (when (or deliveries (and all me/spec-cockpit--sprint-end))
@@ -1368,7 +1418,8 @@ SCOPE goes to the Complete section, folded."
 
 (defun me/spec-cockpit--signature ()
   "Return what the cockpit shows that can change behind its back.
-The name and state of every agent session; the step, last tool call and
+The name and state of every agent session, with the id, last tool call
+and minutes running of each of its subagents; the step, last tool call and
 minutes of every run (so a run redraws at most once a minute when idle,
 and on each new call, seen within `me/spec-runs-interval' seconds); the
 count of merge request reads that ended; and
@@ -1378,10 +1429,16 @@ Reading it takes a few milliseconds; drawing the cockpit takes about 140."
   (let ((store (me/spec--store))
         (minutes (lambda (time) (and time (floor (float-time (time-since time)) 60)))))
     (list me/spec-cockpit--mr-tick
-          (mapcar (lambda (agent) (cons (plist-get agent :name) (plist-get agent :state)))
+          (mapcar (lambda (agent)
+                    (list (plist-get agent :name) (plist-get agent :state)
+                          (mapcar (lambda (sub)
+                                    (list (plist-get sub :id) (plist-get sub :tool)
+                                          (funcall minutes (plist-get sub :start))))
+                                  (plist-get agent :subagents))))
                   (me/spec-agents))
           (mapcar (lambda (run)
-                    (list (plist-get run :pid) (plist-get run :model) (plist-get run :effort)
+                    (list (plist-get run :pid) (plist-get run :subagent)
+                          (plist-get run :model) (plist-get run :effort)
                           (plist-get run :tool) (funcall minutes (plist-get run :start))
                           (funcall minutes (plist-get run :time))))
                   (me/spec-runs))
@@ -1417,7 +1474,8 @@ line number when the entry is gone.  Outside the cockpit buffer signal a
   (unless (derived-mode-p 'me/spec-cockpit-mode)
     (user-error "Fora do cockpit do OpenSpec"))
   (when (called-interactively-p 'interactive) ;. g reads every merge request again, in the background
-    (maphash (lambda (_target entry) (setcar entry 0)) me/spec-cockpit--mrs))
+    (maphash (lambda (_target entry) (setcar entry 0)) me/spec-cockpit--mrs)
+    (clrhash me/spec-agents--reads)) ;. and every session
   (setq me/spec-cockpit--signature (me/spec-cockpit--signature))
   (let ((inhibit-read-only t))
     (me/panel-keeping-point
@@ -1432,7 +1490,8 @@ A question or a task opens its own block; a feature, goal item or
 deferred line opens the feature's goal.md; a change or a delivery opens
 its tasks.md; an autopilot report line opens the report, a decision
 the change's design.md;
-an Org task goes to its heading; an agent switches to its buffer.
+an Org task goes to its heading; an agent switches to its buffer, and a
+subagent to that of its session.
 When that file does not exist (a feature with only a state file, a change
 whose tasks all moved to tasks.done.md) signal a `user-error'."
   (interactive)
@@ -1447,6 +1506,8 @@ whose tasks all moved to tasks.done.md) signal a `user-error'."
        (me/spec-org-goto value))
       ('agent
        (pop-to-buffer value))
+      ('subagent
+       (pop-to-buffer (car value)))
       ((or 'report 'report-item 'decision)
        (let ((file (if (eq type 'report)
                        (or (plist-get (plist-get value :report) :file)

@@ -12,7 +12,7 @@ In this order, for the active [[file:Dashboard-and-Board.org::*Panel keys][scope
 1. Claude sessions waiting for an answer.
 2. OpenSpec questions that are pending, or that the supervisor decided and you have not reviewed.
 3. OpenSpec changes whose open tasks are all =(user)=.
-4. Sessions that finished.
+4. Sessions that finished. A session with a subagent still at work is not one of them: it is busy until the subagent ends.
 5. Late tasks and milestones.
 6. Open tasks of the inbox file, late ones first.
 7. Tasks in =WAIT=.

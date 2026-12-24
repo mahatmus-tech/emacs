@@ -30,7 +30,7 @@ SPEC is a list of (NAME DIR STATE BUSY): STATE goes to
          (cl-letf (((symbol-function 'me/spec-agents--claude-buffers)
                     (lambda () (mapcar #'car made)))
                    ((symbol-function 'me/spec-agents--last)
-                    (lambda (buffer) (list :busy (nth 4 (assq buffer made))))))
+                    (lambda (buffer &rest _) (list :busy (nth 4 (assq buffer made))))))
            ,@body)
        (mapc (lambda (m) (kill-buffer (car m))) made))))
 
@@ -300,6 +300,370 @@ SPEC is a list of (NAME DIR STATE BUSY): STATE goes to
                                  (me/spec-agents--sessions "/tmp/wt.a/"))
                          '(("new" "Título \"novo\"") ("old" "Faz o teste")))))
       (delete-directory home t))))
+
+;;; Subagents
+
+(defun me-spec-agents-tests--json (object)
+  "Return OBJECT, an alist, as one line of JSON."
+  (json-serialize object))
+
+(defun me-spec-agents-tests--prompt (text &optional time)
+  "Return the line of a subagent's first prompt TEXT, sent at TIME."
+  (me-spec-agents-tests--json
+   `((type . "user") (cwd . "/tmp/w")
+     (timestamp . ,(or time "2026-12-24T10:00:00.000Z"))
+     (message . ((content . ,text))))))
+
+(defun me-spec-agents-tests--answer (stop &optional time)
+  "Return the line of an answer with stop reason STOP and a tool call at TIME."
+  (me-spec-agents-tests--json
+   `((type . "assistant")
+     (timestamp . ,(or time "2026-12-24T10:01:00.000Z"))
+     (message . ((model . "claude-sonnet-5-5") (stop_reason . ,stop)
+                 (content . ,(if (equal stop "tool_use")
+                                 (vector '((type . "tool_use") (name . "Bash")
+                                           (input . ((command . "make check")))))
+                               (vector '((type . "text") (text . "done"))))))))))
+
+(defun me-spec-agents-tests--result (text)
+  "Return the line of a user entry whose content is the part TEXT."
+  (me-spec-agents-tests--json
+   `((type . "user") (message . ((content . ,(vector `((type . "text") (text . ,text)))))))))
+
+(defun me-spec-agents-tests--subagent (session id meta &rest lines)
+  "Write subagent ID of the SESSION file with META and LINES.
+META is the text of its meta.json, nil for none."
+  (let ((base (expand-file-name (concat "subagents/agent-" id) (file-name-sans-extension session))))
+    (make-directory (file-name-directory base) t)
+    (when meta (with-temp-file (concat base ".meta.json") (insert meta)))
+    (with-temp-file (concat base ".jsonl")
+      (dolist (line lines) (insert line "\n")))
+    (concat base ".jsonl")))
+
+(defmacro me-spec-agents-tests--with-session (var &rest body)
+  "Run BODY with VAR bound to a session file in a temporary directory."
+  (declare (indent 1))
+  `(let* ((dir (make-temp-file "me-spec-sub" t))
+          (,var (expand-file-name "s1.jsonl" dir)))
+     (unwind-protect (progn ,@body)
+       (delete-directory dir t))))
+
+(defconst me-spec-agents-tests--meta "{\"description\":\"Apply c1\",\"agentType\":\"general-purpose\"}")
+
+(defun me-spec-agents-tests--ids (session &optional since)
+  "Return the ids of the running subagents of SESSION since SINCE."
+  (mapcar (lambda (sub) (plist-get sub :id)) (me/spec-agents--subagents session since)))
+
+(ert-deftest me-spec-agents-subagent-running ()
+  "A tool call or a tool result last, and no finished: the subagent runs."
+  (me-spec-agents-tests--with-session session
+    (me-spec-agents-tests--subagent session "call" me-spec-agents-tests--meta
+                                    (me-spec-agents-tests--prompt "go")
+                                    (me-spec-agents-tests--answer "tool_use"))
+    (me-spec-agents-tests--subagent session "result" me-spec-agents-tests--meta
+                                    (me-spec-agents-tests--prompt "go" "2026-12-24T10:00:01.000Z")
+                                    (me-spec-agents-tests--answer "tool_use")
+                                    (me-spec-agents-tests--result "ok"))
+    (me-spec-agents-tests--subagent session "new" me-spec-agents-tests--meta ;. no answer yet
+                                    (me-spec-agents-tests--prompt "go" "2026-12-24T10:00:02.000Z"))
+    (let ((subs (me/spec-agents--subagents session nil)))
+      (should (equal (mapcar (lambda (sub) (plist-get sub :id)) subs) '("call" "result" "new")))
+      (let ((sub (car subs)))
+        (should (equal (plist-get sub :name) "Apply c1"))
+        (should (equal (plist-get sub :model) "sonnet 5.5"))
+        (should (equal (plist-get sub :tool) "Bash make check"))
+        (should (equal (format-time-string "%T" (plist-get sub :time) t) "10:01:00"))
+        (should (equal (format-time-string "%T" (plist-get sub :start) t) "10:00:00"))
+        (should (equal (plist-get sub :prompt) "go"))
+        (should (equal (plist-get sub :cwd) "/tmp/w"))))))
+
+(ert-deftest me-spec-agents-subagent-ended ()
+  "Finished, interrupted, or answered with end_turn: it does not run."
+  (me-spec-agents-tests--with-session session
+    (me-spec-agents-tests--subagent session "finished" "{\"agentType\":\"x\",\"finished\":true}"
+                                    (me-spec-agents-tests--prompt "go")
+                                    (me-spec-agents-tests--result "ok"))
+    (me-spec-agents-tests--subagent session "interrupted" me-spec-agents-tests--meta
+                                    (me-spec-agents-tests--prompt "go")
+                                    (me-spec-agents-tests--answer "tool_use")
+                                    (me-spec-agents-tests--result "[Request interrupted by user]"))
+    (me-spec-agents-tests--subagent session "old" me-spec-agents-tests--meta
+                                    (me-spec-agents-tests--prompt "go")
+                                    (me-spec-agents-tests--answer "end_turn"))
+    (should-not (me/spec-agents--subagents session nil))))
+
+(ert-deftest me-spec-agents-subagent-before-the-session ()
+  "A file left by an earlier process of the session does not run."
+  (me-spec-agents-tests--with-session session
+    (let ((file (me-spec-agents-tests--subagent session "a" me-spec-agents-tests--meta
+                                                (me-spec-agents-tests--prompt "go")
+                                                (me-spec-agents-tests--answer "tool_use"))))
+      (set-file-times file (time-subtract nil 3600))
+      (should-not (me-spec-agents-tests--ids session (time-subtract nil 60)))
+      (should (equal (me-spec-agents-tests--ids session (time-subtract nil 7200)) '("a"))))))
+
+(ert-deftest me-spec-agents-subagent-broken-files ()
+  "A cut or missing meta.json leaves out only that subagent."
+  (me-spec-agents-tests--with-session session
+    (dolist (case `(("cut" . "{\"descr") ("none" . nil) ("good" . ,me-spec-agents-tests--meta)))
+      (me-spec-agents-tests--subagent session (car case) (cdr case)
+                                      (me-spec-agents-tests--prompt "go")
+                                      (me-spec-agents-tests--answer "tool_use")))
+    (should (equal (me-spec-agents-tests--ids session) '("good"))))
+  (should-not (me/spec-agents--subagents "/tmp/me-spec-no-such/s.jsonl" nil)))
+
+(ert-deftest me-spec-agents-subagent-name-order-and-prompt ()
+  "The type names one without description; oldest first; the prompt after attachments."
+  (me-spec-agents-tests--with-session session
+    (let ((attachment (me-spec-agents-tests--json '((type . "attachment")))))
+      (me-spec-agents-tests--subagent session "a" me-spec-agents-tests--meta
+                                      (me-spec-agents-tests--prompt "late" "2026-12-24T11:00:00.000Z")
+                                      (me-spec-agents-tests--answer "tool_use"))
+      (me-spec-agents-tests--subagent session "b" "{\"agentType\":\"Explore\"}"
+                                      attachment attachment attachment
+                                      (me-spec-agents-tests--prompt "early" "2026-12-24T09:00:00.000Z")
+                                      (me-spec-agents-tests--answer "tool_use"))
+      (let ((subs (me/spec-agents--subagents session nil)))
+        (should (equal (mapcar (lambda (sub) (list (plist-get sub :name) (plist-get sub :prompt))) subs)
+                       '(("Explore" "early") ("Apply c1" "late"))))))))
+
+(ert-deftest me-spec-agents-subagent-long-call ()
+  "A tool call 15 minutes old still runs."
+  (me-spec-agents-tests--with-session session
+    (let ((file (me-spec-agents-tests--subagent
+                 session "a" me-spec-agents-tests--meta
+                 (me-spec-agents-tests--prompt "go")
+                 (me-spec-agents-tests--answer
+                  "tool_use" (format-time-string "%FT%T.000Z" (time-subtract nil 900) t)))))
+      (set-file-times file (time-subtract nil 900))
+      (should (equal (me-spec-agents-tests--ids session (time-subtract nil 3600)) '("a"))))))
+
+(ert-deftest me-spec-agents-session-since ()
+  "The session file comes with the start of its process."
+  (let* ((home (make-temp-file "me-spec-home" t))
+         (process-environment (cons (concat "HOME=" home) process-environment))
+         (me/spec-agents-config-dirs (list (expand-file-name "config" home)))
+         (buffer (generate-new-buffer "claude: s")))
+    (unwind-protect
+        (progn
+          (make-directory (expand-file-name "config/sessions" home) t)
+          (with-temp-file (expand-file-name "config/sessions/7.json" home)
+            (insert "{\"sessionId\":\"main\",\"cwd\":\"/w\",\"startedAt\":1798000000000}"))
+          (cl-letf (((symbol-function 'me/spec-agents--ide-port) (lambda (_buffer) 1))
+                    ((symbol-function 'me/spec-agents--port-p) (lambda (_pid _port) t)))
+            (let ((session (me/spec-agents--session buffer)))
+              (should (string-suffix-p "/main.jsonl" (car session)))
+              (should (= (float-time (cdr session)) 1798000000.0))
+              (should (equal (me/spec-agents--session-file buffer) (car session))))))
+      (kill-buffer buffer)
+      (delete-directory home t))))
+
+;;; State of a session with subagents
+
+(defmacro me-spec-agents-tests--with-subagents (subs &rest body)
+  "Run BODY with SUBS, an alist of (BUFFER-NAME . SUBAGENTS), as what each session runs."
+  (declare (indent 1))
+  `(cl-letf (((symbol-function 'me/spec-agents--session)
+              (lambda (buffer) (cons (buffer-name buffer) nil)))
+             ((symbol-function 'me/spec-agents--subagents)
+              (lambda (file _since) (cdr (assoc file ,subs)))))
+     ,@body))
+
+(ert-deftest me-spec-agents-state-with-subagents ()
+  "A running subagent makes its session busy; a question to the user wins."
+  (me-spec-agents-tests--with-agents
+      '(("claude: done" "/tmp/a/" finished nil)
+        ("claude: asks" "/tmp/b/" waiting t)
+        ("claude: free" "/tmp/c/" nil nil)
+        ("claude: alone" "/tmp/d/" finished nil))
+    (me-spec-agents-tests--with-subagents
+        '(("claude: done" (:id "1")) ("claude: asks" (:id "2")) ("claude: free" (:id "3")))
+      (let ((agents (me/spec-agents)))
+        (should (equal (mapcar (lambda (a) (list (plist-get a :name) (plist-get a :state)
+                                                 (length (plist-get a :subagents))))
+                               agents)
+                       '(("claude: asks" waiting 1) ("claude: alone" finished 0)
+                         ("claude: done" busy 1) ("claude: free" busy 1))))))))
+
+(ert-deftest me-spec-agents-reading-kept-a-second ()
+  "A second call within the interval reads no session again; the marks still count."
+  (me-spec-agents-tests--with-agents '(("claude: a" "/tmp/a/" nil nil))
+    (let ((reads 0))
+      (cl-letf (((symbol-function 'me/spec-agents--session)
+                 (lambda (_buffer) (setq reads (1+ reads)) nil)))
+        (me/spec-agents)
+        (push (cons (get-buffer "claude: a") 'waiting) me/claude-attention-buffers)
+        (should (eq (plist-get (car (me/spec-agents)) :state) 'waiting))
+        (should (= reads 1))
+        (let ((me/spec-agents-interval 0))
+          (me/spec-agents))
+        (should (= reads 2))))))
+
+(ert-deftest me-spec-agents-prompts-forgotten ()
+  "The table of prompts keeps only the subagents that run."
+  (me-spec-agents-tests--with-agents '(("claude: a" "/tmp/a/" nil nil))
+    (me-spec-agents-tests--with-subagents '(("claude: a" (:id "1" :file "/tmp/live")))
+      (puthash "/tmp/live" t me/spec-agents--prompts)
+      (puthash "/tmp/gone" t me/spec-agents--prompts)
+      (me/spec-agents)
+      (should (gethash "/tmp/live" me/spec-agents--prompts))
+      (should-not (gethash "/tmp/gone" me/spec-agents--prompts))
+      (clrhash me/spec-agents--prompts))))
+
+;;; Runs of subagents
+
+(ert-deftest me-spec-runs-of-subagents ()
+  "A subagent that applies a change is a run; another one is not; it leaves at once."
+  (let* ((start (current-time))
+         (subs (list (list :id "1" :cwd "/tmp/w" :start start :model "sonnet 5.5" :tool "Edit a.el"
+                           :time start :prompt "/openspec-apply-change c1\n\nLoad the skills")
+                     (list :id "2" :start start :prompt "Search for /openspec-apply-change c2")
+                     (list :id "3" :start start :prompt "/code-review high a.el")))
+         (me/spec-runs--cache (cons (current-time) nil))) ;. a fresh scan with no headless step
+    (cl-letf (((symbol-function 'me/spec-agents) (lambda () (list (list :subagents subs)))))
+      (should (equal (me/spec-runs)
+                     (list (list :kind 'apply :change "c1" :subagent "1" :start start :cwd "/tmp/w"
+                                 :model "sonnet 5.5" :tool "Edit a.el" :time start))))
+      (setq subs nil)
+      (should-not (me/spec-runs)))))
+
+;;; Subagents in the cockpit
+
+(defun me-spec-agents-tests--columns (line)
+  "Return the columns LINE takes, its aligning spaces included."
+  (let ((column 0))
+    (dotimes (at (length line))
+      (let ((display (get-text-property at 'display line)))
+        (setq column (if (eq (car-safe display) 'space)
+                         (max column (car (plist-get (cdr display) :align-to)))
+                       (+ column (char-width (aref line at)))))))
+    column))
+
+(defmacro me-spec-agents-tests--with-cockpit (subs &rest body)
+  "Run BODY in a cockpit whose session \"claude: main\" runs the SUBS.
+The store has the change c1 with 7 of 12 tasks done, and no headless run."
+  (declare (indent 1))
+  `(let ((me/spec-store (make-temp-file "me-spec-agents" t))
+         (session (get-buffer-create "claude: main")))
+     (unwind-protect
+         (progn
+           (make-directory (expand-file-name "changes/c1" me/spec-store) t)
+           (with-temp-file (expand-file-name "changes/c1/tasks.md" me/spec-store)
+             (insert "## 1. T\n\n")
+             (dotimes (n 12)
+               (insert (format "- [%s] 1.%d Do it\n" (if (< n 7) "x" " ") (1+ n)))))
+           (cl-letf (((symbol-function 'me/spec-agents)
+                      (lambda ()
+                        (list (list :buffer session :name "claude: main" :dir "/tmp/main/"
+                                    :state (if ,subs 'busy 'idle) :subagents ,subs))))
+                     ((symbol-function 'me/spec-runs--processes) #'ignore)
+                     ((symbol-function 'me/spec-org-deliveries) #'ignore)
+                     ((symbol-function 'me/spec-org-linked) #'ignore)
+                     ((symbol-function 'me/spec-cockpit--running) #'ignore))
+             (with-temp-buffer
+               (me/spec-cockpit-mode)
+               (setq me/spec-cockpit--scope (list :matched nil))
+               (let ((me/spec-runs--cache nil))
+                 ,@body))))
+       (kill-buffer session)
+       (delete-directory me/spec-store t))))
+
+(defun me-spec-agents-tests--subs ()
+  "Return two running subagents: one applies c1, one searches."
+  (list (list :id "1" :name "Apply c1" :model "sonnet 5.5" :tool "Bash make check"
+              :time (current-time) :start (time-subtract nil 720)
+              :prompt "/openspec-apply-change c1")
+        (list :id "2" :name (make-string 90 ?n) :model "haiku 5.5"
+              :tool (concat "Grep " (make-string 90 ?x)) :time (time-subtract nil 900)
+              :start (time-subtract nil 60) :prompt "Search")))
+
+(ert-deftest me-spec-agents-cockpit-subagent-rows ()
+  "Each running subagent has a row under its session, and RET shows the session."
+  (let ((subs (me-spec-agents-tests--subs)))
+    (me-spec-agents-tests--with-cockpit subs
+      (me/spec-cockpit-refresh)
+      (should (string-match-p " agentes 1 · " header-line-format))
+      (should (string-match-p "^Agentes  1  2 subagentes$" (buffer-string)))
+      (should (string-match-p
+               "claude: main.*\n +Apply c1 +sonnet 5\\.5 · Bash make check +12m\n +nnn.*…"
+               (buffer-string)))
+      (goto-char (point-min))
+      (re-search-forward "^ +Apply c1")
+      (should (eq (oref (magit-current-section) type) 'subagent))
+      (should (equal (oref (magit-current-section) value) (cons session "1")))
+      (should-not (me/spec-cockpit--on-p 'agent))
+      (let (shown)
+        (cl-letf (((symbol-function 'pop-to-buffer) (lambda (buffer &rest _) (setq shown buffer))))
+          (me/spec-cockpit-visit))
+        (should (eq shown session)))
+      (setq me/spec-cockpit--focus t)
+      (me/spec-cockpit-refresh)
+      (should-not (string-match-p "^ +Apply c1 " (buffer-string))))))
+
+(ert-deftest me-spec-agents-cockpit-subagent-narrow ()
+  "No row is wider than an 80-column window, and an old call stands out."
+  (let ((subs (me-spec-agents-tests--subs)))
+    (me-spec-agents-tests--with-cockpit subs
+      (cl-letf (((symbol-function 'me/panel-columns) (lambda () 80)))
+        (me/spec-cockpit-refresh))
+      (goto-char (point-min))
+      (re-search-forward "^Execuções")
+      (let ((end (save-excursion (re-search-forward "^Features") (line-beginning-position))))
+        (dolist (line (seq-remove (lambda (line) (string-match-p "claude: main" line)) ;. the agent row has fixed columns after the bar, as before
+                                  (split-string (buffer-substring (point) end) "\n")))
+          (should (equal (cons line (<= (me-spec-agents-tests--columns line) 80)) (cons line t)))))
+      (goto-char (point-min))
+      (re-search-forward "^ +nnn")
+      (end-of-line)
+      (re-search-backward "Grep")
+      (should (eq (get-text-property (point) 'face) 'warning)))))
+
+(ert-deftest me-spec-agents-cockpit-subagent-run ()
+  "A subagent that applies a change gives its tasks, no next step and no pipeline."
+  (let ((subs (me-spec-agents-tests--subs)))
+    (me-spec-agents-tests--with-cockpit subs
+      (me/spec-cockpit-refresh)
+      (should (string-match-p "^Execuções  1" (buffer-string)))
+      (should (string-match-p "^  ◐ codando +c1 +sonnet 5\\.5  12m\n      7/12 tasks · último Bash make check há <1m\n\n"
+                              (buffer-string)))
+      (should-not (string-match-p "depois:\\|○ evidência" (buffer-string)))
+      (goto-char (point-min))
+      (re-search-forward "◐ codando")
+      (should (eq (oref (magit-current-section) type) 'change))
+      (should (equal (oref (magit-current-section) value) "c1")))))
+
+(ert-deftest me-spec-agents-cockpit-subagent-local-change ()
+  "A change that is not in the store is counted in the subagent's directory."
+  (let* ((dir (make-temp-file "me-spec-local" t))
+         (subs (list (list :id "1" :name "a" :start (current-time) :cwd dir
+                           :prompt "/openspec-apply-change here"))))
+    (unwind-protect
+        (progn
+          (make-directory (expand-file-name "openspec/changes/here" dir) t)
+          (with-temp-file (expand-file-name "openspec/changes/here/tasks.md" dir)
+            (insert "## 1. T\n\n- [x] 1.1 A\n- [ ] 1.2 B\n"))
+          (me-spec-agents-tests--with-cockpit subs
+            (me/spec-cockpit-refresh)
+            (should (string-match-p "^      1/2 tasks · iniciando$" (buffer-string)))))
+      (delete-directory dir t))))
+
+(ert-deftest me-spec-agents-cockpit-subagent-signature ()
+  "The cockpit redraws when a subagent starts, calls a tool and ends; g reads again."
+  (let ((subs nil))
+    (me-spec-agents-tests--with-cockpit subs
+      (let* ((idle (me/spec-cockpit--signature))
+             (started (progn (setq subs (list (list :id "1" :start (current-time) :prompt "Search")))
+                             (me/spec-cockpit--signature)))
+             (called (progn (setq subs (list (plist-put (car subs) :tool "Read a.el")))
+                            (me/spec-cockpit--signature))))
+        (should-not (equal idle started))
+        (should-not (equal started called))
+        (setq subs nil)
+        (should (equal (me/spec-cockpit--signature) idle)))
+      (puthash session t me/spec-agents--reads)
+      (let ((noninteractive nil)) ;. batch makes no call interactive
+        (call-interactively #'me/spec-cockpit-refresh))
+      (should (zerop (hash-table-count me/spec-agents--reads))))))
 
 ;;; Headless runs
 

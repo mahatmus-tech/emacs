@@ -368,6 +368,22 @@ is 2026-12-24 and it is 10:42.  The variable `root' is the directory."
                        (:title "codando" :start 600))
                      (plist-get (me/day-data) :runs))))))
 
+(defconst me-day-tests--runs (and (require 'me-spec-agents nil t) (symbol-function 'me/spec-runs))
+  "The real function: the macro of the Org root stubs it.")
+
+(ert-deftest me-day-runs-has-the-change-a-subagent-applies ()
+  (me-day-tests--with '(("loja.org" . "* TODO Tarefa\n"))
+    (let ((me/spec-runs--cache (cons (current-time) nil)))
+      (cl-letf (((symbol-function 'me/spec-runs) me-day-tests--runs)
+                ((symbol-function 'me/spec-agents)
+                 (lambda ()
+                   (list (list :subagents
+                               (list (list :id "1" :cwd "/tmp/w"
+                                           :start (me-day-tests--time "2026-12-24" "14:00")
+                                           :prompt "/openspec-apply-change checkout-v2")))))))
+        (setq me/day-now "14:20")
+        (should (equal '((:title "checkout-v2" :start 840)) (plist-get (me/day-data) :runs)))))))
+
 (ert-deftest me-day-milestones-order-and-details ()
   (cl-flet ((milestone (title deadline done todo)
               (concat "* " title " :milestone:\n"

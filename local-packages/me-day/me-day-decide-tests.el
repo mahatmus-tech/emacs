@@ -47,6 +47,13 @@
                ((symbol-function 'me/spec-cockpit--worktree-dir) #'ignore))
        ,@body)))
 
+(require 'me-spec-agents nil t)
+(defvar me/claude-attention-buffers)
+(defvar me/spec-agents-interval)
+
+(defconst me-day-decide-tests--agents (and (fboundp 'me/spec-agents) (symbol-function 'me/spec-agents))
+  "The real function: the macro of the Org root stubs it.")
+
 (defconst me-day-decide-tests--waiting (symbol-function 'me/spec-cockpit-waiting)
   "The real function: the macro of the Org root stubs it.")
 
@@ -72,6 +79,25 @@
           (should (= (length (delete-dups (mapcar (lambda (item) (plist-get item :key))
                                                   (me/day-decisions))))
                      10)))))))
+
+(ert-deftest me-day-decide-queue-leaves-out-a-session-with-a-subagent ()
+  "A session that ended its turn is in the queue only once its subagent is done."
+  (me-day-decide-tests--with me-day-decide-tests--files
+    (let ((buffer (get-buffer-create " *sub*"))
+          (subs (list (list :id "1")))
+          (me/claude-attention-buffers nil)
+          (me/spec-agents-interval 0))
+      (with-current-buffer buffer (setq default-directory "/tmp/sub/"))
+      (push (cons buffer 'finished) me/claude-attention-buffers)
+      (cl-letf (((symbol-function 'me/spec-agents) me-day-decide-tests--agents)
+                ((symbol-function 'me/spec-agents--claude-buffers) (lambda () (list buffer)))
+                ((symbol-function 'me/spec-agents--session) (lambda (_buffer) '("s")))
+                ((symbol-function 'me/spec-agents--last) #'ignore)
+                ((symbol-function 'me/spec-agents--subagents) (lambda (_file _since) subs)))
+        (should-not (assq 'finished (me-day-decide-tests--queue)))
+        (setq subs nil)
+        (should (equal (assq 'finished (me-day-decide-tests--queue)) '(finished . "sub"))))
+      (kill-buffer buffer))))
 
 (ert-deftest me-day-decide-queue-follows-the-scope ()
   (me-day-decide-tests--with

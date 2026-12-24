@@ -65,29 +65,65 @@
   "Return the sort rank of STATE: the sessions that need the user first."
   (pcase state ('waiting 0) ('finished 1) ('busy 2) (_ 3)))
 
+(defvar me/spec-agents--prompts)
+
+(defvar me/spec-agents-interval 1 ;> seconds the reading of a session is reused; one check reads it more than once
+  "Seconds `me/spec-agents' reuses what it read of a session.")
+
+(defvar me/spec-agents--reads (make-hash-table :test #'eq :weakness 'key)
+  "(TIME LAST . SUBAGENTS) read of the session in each agent buffer.")
+
+(defun me/spec-agents--read (buffer)
+  "Return (LAST . SUBAGENTS) of the session in agent BUFFER.
+LAST is from `me/spec-agents--last' and SUBAGENTS from
+`me/spec-agents--subagents'.  A reading younger than
+`me/spec-agents-interval' seconds is reused."
+  (let ((kept (gethash buffer me/spec-agents--reads)))
+    (if (and kept (< (float-time (time-since (car kept))) me/spec-agents-interval))
+        (cdr kept)
+      (let* ((session (me/spec-agents--session buffer))
+             (read (cons (me/spec-agents--last buffer (car session))
+                         (and session (me/spec-agents--subagents (car session) (cdr session))))))
+        (puthash buffer (cons (current-time) read) me/spec-agents--reads)
+        read))))
+
 (defun me/spec-agents ()
   "Return the claude-code-ide sessions of this Emacs, most urgent first.
 Each is a plist (:buffer BUFFER :name NAME :kind claude :dir DIR :state
-STATE :model MODEL :context CONTEXT).  DIR is the buffer's
-`default-directory'.  STATE is `waiting' or `finished' from
-`me/claude-attention-buffers', else `busy' while the session file shows
-a turn running, else `idle'.  MODEL is \"MODEL · EFFORT\" and CONTEXT
+STATE :model MODEL :context CONTEXT :subagents SUBAGENTS).  DIR is the
+buffer's `default-directory' and SUBAGENTS what runs under the session,
+from `me/spec-agents--subagents'.  STATE is `waiting' from
+`me/claude-attention-buffers', else `busy' while a subagent runs, else
+`finished' from that list, else `busy' while the session file shows a
+turn running, else `idle'.  MODEL is \"MODEL · EFFORT\" and CONTEXT
 \(USED . SIZE) context tokens, from the session's last answer (see
 `me/spec-agents--last'); each is nil before the first answer."
-  (seq-sort-by
-   (lambda (agent) (me/spec-agents--rank (plist-get agent :state)))
-   #'<
-   (mapcar (lambda (buffer)
-             (let ((last (me/spec-agents--last buffer)))
-               (list :buffer buffer :name (buffer-name buffer) :kind 'claude
-                     :dir (buffer-local-value 'default-directory buffer)
-                     :state (or (alist-get buffer (bound-and-true-p me/claude-attention-buffers)
-                                           nil nil #'eq)
-                                (and (plist-get last :busy) 'busy)
-                                'idle)
-                     :model (plist-get last :model)
-                     :context (plist-get last :context))))
-           (me/spec-agents--claude-buffers))))
+  (let* ((agents
+          (seq-sort-by
+           (lambda (agent) (me/spec-agents--rank (plist-get agent :state)))
+           #'<
+           (mapcar (lambda (buffer)
+                     (pcase-let ((`(,last . ,subagents) (me/spec-agents--read buffer))
+                                 (mark (alist-get buffer (bound-and-true-p me/claude-attention-buffers)
+                                                  nil nil #'eq)))
+                       (list :buffer buffer :name (buffer-name buffer) :kind 'claude
+                             :dir (buffer-local-value 'default-directory buffer)
+                             :state (cond ((eq mark 'waiting) 'waiting)
+                                          (subagents 'busy)
+                                          (mark)
+                                          ((plist-get last :busy) 'busy)
+                                          (t 'idle))
+                             :model (plist-get last :model)
+                             :context (plist-get last :context)
+                             :subagents subagents)))
+                   (me/spec-agents--claude-buffers))))
+         (running (mapcan (lambda (agent)
+                            (mapcar (lambda (sub) (plist-get sub :file)) (plist-get agent :subagents)))
+                          agents)))
+    (maphash (lambda (file _) ;. forget the prompts of those that no longer run
+               (unless (member file running) (remhash file me/spec-agents--prompts)))
+             me/spec-agents--prompts)
+    agents))
 
 (defconst me/spec-agents--state-words
   '((waiting . "espera") (finished . "terminou") (busy . "ocupado") (idle . "livre"))
@@ -170,6 +206,71 @@ directory first, and show it; nothing is submitted."
      (format "Em %s:%s: %s" (car place) (cdr place)
              (replace-regexp-in-string "\n" " " comment)))))
 
+;;; Subagents
+
+;; Claude Code keeps SESSION/subagents/agent-ID.jsonl and agent-ID.meta.json
+;; beside a session file.  The format is its own: whatever cannot be read
+;; leaves that subagent out.
+
+(defvar me/spec-agents--prompts (make-hash-table :test #'equal)
+  "(:start :prompt :cwd) of each running subagent, by its file: they never change.")
+
+(defun me/spec-agents--prompt (file)
+  "Return (:start TIME :prompt TEXT :cwd DIR) of the subagent FILE, or nil.
+They come from its first user entry, after the attachments, and are read
+once."
+  (or (gethash file me/spec-agents--prompts)
+      (with-temp-buffer
+        (insert-file-contents file nil 0 65536) ;. ponytail: a longer first prompt hides the subagent; read more if one ever does
+        (let (found)
+          (while (and (not found) (not (eobp)))
+            (when-let* ((entry (ignore-errors
+                                 (json-parse-string (buffer-substring (point) (line-end-position))
+                                                    :object-type 'alist :array-type 'list)))
+                        ((equal (alist-get 'type entry) "user"))
+                        (content (alist-get 'content (alist-get 'message entry))))
+              (setq found (list :start (encode-time (iso8601-parse (alist-get 'timestamp entry)))
+                                :prompt (if (stringp content)
+                                            content
+                                          (mapconcat (lambda (part) (or (alist-get 'text part) "")) content "\n"))
+                                :cwd (alist-get 'cwd entry))))
+            (forward-line 1))
+          (and found (puthash file found me/spec-agents--prompts))))))
+
+(defun me/spec-agents--subagent (file since)
+  "Return the plist of the subagent whose conversation is FILE, if it runs.
+It runs when FILE was written after SINCE (when non-nil), its meta.json
+does not say finished and the end of FILE shows a turn running."
+  (when-let* (((or (not since) (time-less-p since (me/spec-runs--mtime file))))
+              (meta (with-temp-buffer
+                      (insert-file-contents (concat (file-name-sans-extension file) ".meta.json"))
+                      (json-parse-buffer :object-type 'alist :false-object nil)))
+              ((not (eq (alist-get 'finished meta) t)))
+              (last (or (me/spec-runs--last-1 file) ;. nil before the first answer: read the prompt's turn
+                        (me/spec-runs--last-window file (file-attribute-size (file-attributes file)) 262144)))
+              ((plist-get last :busy))
+              (prompt (me/spec-agents--prompt file)))
+    (append (list :id (string-remove-prefix "agent-" (file-name-base file))
+                  :file file
+                  :name (or (alist-get 'description meta) (alist-get 'agentType meta) "subagente")
+                  :model (me/spec-runs--model (plist-get last :model))
+                  :tool (plist-get last :tool)
+                  :time (plist-get last :time))
+            prompt)))
+
+(defun me/spec-agents--subagents (file since)
+  "Return the running subagents of the session FILE, oldest first.
+SINCE is when the session's process started, or nil.  Each is a plist
+\(:id :file :name :model :tool :time :start :prompt :cwd); see
+`me/spec-agents--subagent'.  One that cannot be read is left out."
+  (seq-sort-by
+   (lambda (sub) (float-time (plist-get sub :start)))
+   #'<
+   (delq nil (mapcar (lambda (one) (ignore-errors (me/spec-agents--subagent one since)))
+                     (ignore-errors
+                       (directory-files (expand-file-name "subagents" (file-name-sans-extension file))
+                                        t "\\`agent-.*\\.jsonl\\'"))))))
+
 ;;; Past sessions
 
 (defun me/spec-agents--sessions-dir (dir)
@@ -221,14 +322,15 @@ CLAUDE_UNATTENDED, so they do not count."
          (progn (goto-char (point-min))
                 (not (search-forward "\0CLAUDE_UNATTENDED=" nil t))))))
 
-(defun me/spec-agents--session-file (buffer)
-  "Return the session file of the Claude session in agent BUFFER, or nil.
-Claude Code writes sessions/PID.json under its config directory while a
-session runs, with the session id and directory.  The session of a
-claude-code-ide terminal is the one whose process runs under the
-buffer's process or, when the terminal has no process id (ghostel), the
-one on its MCP port."
-  (let* (id
+(defun me/spec-agents--session (buffer)
+  "Return (FILE . SINCE) of the Claude session in agent BUFFER, or nil.
+FILE is its session file and SINCE the time its process started, nil
+when unknown.  Claude Code writes sessions/PID.json under its config
+directory while a session runs, with the session id and directory.  The
+session of a claude-code-ide terminal is the one whose process runs
+under the buffer's process or, when the terminal has no process id
+\(ghostel), the one on its MCP port."
+  (let* (id since
          (root (and (get-buffer-process buffer)
                     (process-id (get-buffer-process buffer))))
          (port (and (not root) (me/spec-agents--ide-port buffer)))
@@ -241,7 +343,8 @@ one on its MCP port."
                               (let ((pid (string-to-number (file-name-base file))))
                                 (cond (root (me/spec-agents--descends-p pid root))
                                       (t (me/spec-agents--port-p pid port)))))
-                     (setq id .sessionId)
+                     (setq id .sessionId
+                           since (and (numberp .startedAt) (seconds-to-time (/ .startedAt 1000.0))))
                      .cwd)))
                (and (or root port)
                     (mapcan (lambda (dir)
@@ -250,9 +353,15 @@ one on its MCP port."
                                      (directory-files sessions t "\\`[0-9]+\\.json\\'"))))
                             me/spec-agents-config-dirs)))))
     (when id
-      (expand-file-name (concat id ".jsonl")
-                        (me/spec-agents--sessions-dir
-                         (or cwd (buffer-local-value 'default-directory buffer)))))))
+      (cons (expand-file-name (concat id ".jsonl")
+                              (me/spec-agents--sessions-dir
+                               (or cwd (buffer-local-value 'default-directory buffer))))
+            since))))
+
+(defun me/spec-agents--session-file (buffer)
+  "Return the session file of the Claude session in agent BUFFER, or nil.
+See `me/spec-agents--session'."
+  (car (me/spec-agents--session buffer)))
 
 (defvar me/spec-agents-context-size nil ;> the tokens a session may use before it compacts; nil reads autoCompactWindow
   "Context tokens a Claude session may use, the SIZE of its context gauge.
@@ -271,13 +380,14 @@ nil means the autoCompactWindow of the Claude settings, else 1000000.")
         (and (natnump window) (> window 0) window))
       1000000))
 
-(defun me/spec-agents--last (buffer)
+(defun me/spec-agents--last (buffer &optional file)
   "Return what the session file of agent BUFFER shows last, as a plist.
 :model is \"MODEL · EFFORT\" of the last answer, :context (USED . SIZE)
 its context tokens and :busy non-nil while a turn runs (see
 `me/spec-runs--last-1').  nil without a session file.  The subagents'
-files are left out, so a running subagent does not show."
-  (when-let* ((file (me/spec-agents--session-file buffer))
+files are left out: see `me/spec-agents--subagents'.  FILE is the
+session file, when the caller already found it."
+  (when-let* ((file (or file (me/spec-agents--session-file buffer)))
               ((file-readable-p file))
               (last (me/spec-runs--last-1 file)))
     (list :model (when-let* ((model (plist-get last :model)))
@@ -682,23 +792,44 @@ line.  An evidence check runs no session and gets none of them."
                   :time (plist-get last :time))
             step)))
 
+(defun me/spec-runs--of-subagents ()
+  "Return a step for each running subagent that applies an OpenSpec change.
+Only the first line of its prompt is read, as `me/spec-runs--classify'
+reads the prompt of a headless apply.  Each is a plist (:kind apply
+:change NAME :subagent ID :start :cwd :model :tool :time), with no :pid."
+  (mapcan (lambda (agent)
+            (seq-keep (lambda (sub)
+                        (let ((step (me/spec-runs--classify
+                                     (list "-p" (car (split-string (or (plist-get sub :prompt) "") "\n"))))))
+                          (when (eq (car step) 'apply)
+                            (list :kind 'apply :change (cdr step) :subagent (plist-get sub :id)
+                                  :start (plist-get sub :start) :cwd (plist-get sub :cwd)
+                                  :model (plist-get sub :model) :tool (plist-get sub :tool)
+                                  :time (plist-get sub :time)))))
+                      (plist-get agent :subagents)))
+          (me/spec-agents)))
+
 (defun me/spec-runs ()
-  "Return the steps of the headless OpenSpec runs active now, oldest first.
-A run is a supervisor (supervise.sh) or an autopilot loop (autopilot.sh)
-started by hand; a step is the session or script it runs now.  Each is
-a plist with :kind (see `me/spec-runs--steps'), :change, :feature, :pid,
-:start, and what `me/spec-runs--enrich' adds.  A scan younger than
-`me/spec-runs-interval' seconds is reused."
-  (if (and me/spec-runs--cache
-           (< (float-time (time-since (car me/spec-runs--cache))) me/spec-runs-interval))
-      (cdr me/spec-runs--cache)
-    (let* ((steps (me/spec-runs--build (me/spec-runs--processes)))
-           (live (mapcar (lambda (step) (plist-get step :pid)) steps)))
-      (maphash (lambda (pid _) ;. a pid may come back as another process
-                 (unless (memq pid live) (remhash pid me/spec-runs--files)))
-               me/spec-runs--files)
-      (cdr (setq me/spec-runs--cache
-                 (cons (current-time) (mapcar #'me/spec-runs--enrich steps)))))))
+  "Return the steps of the OpenSpec runs active now.
+First the headless ones, oldest first.  A run is a supervisor
+\(supervise.sh) or an autopilot loop (autopilot.sh) started by hand; a
+step is the session or script it runs now.  Each is a plist with :kind
+\(see `me/spec-runs--steps'), :change, :feature, :pid, :start, and what
+`me/spec-runs--enrich' adds.  A scan younger than
+`me/spec-runs-interval' seconds is reused.  Then the subagents that apply
+a change, from `me/spec-runs--of-subagents', read on each call."
+  (append
+   (if (and me/spec-runs--cache
+            (< (float-time (time-since (car me/spec-runs--cache))) me/spec-runs-interval))
+       (cdr me/spec-runs--cache)
+     (let* ((steps (me/spec-runs--build (me/spec-runs--processes)))
+            (live (mapcar (lambda (step) (plist-get step :pid)) steps)))
+       (maphash (lambda (pid _) ;. a pid may come back as another process
+                  (unless (memq pid live) (remhash pid me/spec-runs--files)))
+                me/spec-runs--files)
+       (cdr (setq me/spec-runs--cache
+                  (cons (current-time) (mapcar #'me/spec-runs--enrich steps))))))
+   (me/spec-runs--of-subagents)))
 
 ;;; Embark: actions on an ID in any buffer
 
