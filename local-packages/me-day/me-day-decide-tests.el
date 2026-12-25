@@ -668,7 +668,10 @@
     (with-current-buffer "*Zerar*"
       (setq me/decide--kind 'today)
       (org-with-point-at (plist-get me/decide--item :target)
-        (let ((org-log-done 'time)) (org-todo "DONE")))
+        (let ((org-log-done 'time))
+          (cl-letf (((symbol-function 'org-current-effective-time) ;. the day of the tests, not the day they run
+                     (lambda () (encode-time 0 42 10 24 12 2026))))
+            (org-todo "DONE"))))
       (me/decide-refresh))
     (me-day-decide-tests--has "Amanhã" "Fechadas hoje (1)" "Hoje")))
 
