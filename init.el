@@ -726,6 +726,9 @@
    '((daily today require-timed)
      (800 1000 1200 1400 1600 1800 2000)
      " ┄┄┄┄┄ " "┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄"))
+  (org-agenda-current-time-string "← agora ─────────────────────────────────────────────")
+  (org-agenda-scheduled-leaders '("Agendada:  " "Há %3d d.: ")) ;. the texts keep the width of the original ones, so the titles stay aligned
+  (org-agenda-deadline-leaders '("Prazo:     " "Em %3d d.: " "Venc.%3dd: "))
   ;; Capture templates — "i"/"t" here; "e"/"E" (one per me/gcal-calendars entry, see
   ;; me/gcal-capture-entries) and one per me/org-agenda-categories item appended
   (org-capture-templates
